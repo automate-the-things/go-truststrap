@@ -194,6 +194,12 @@ on:
     branches: [main]                    # trunk-based: main is the ONLY trunk
   pull_request:
     branches: [main]
+  # The merge queue (ruling 1878): a queued change runs every job, CI Gate
+  # with all it needs, as on a same-repository pull request, so the gate is
+  # reported on the queue entry's merge commit. No job here tests the event,
+  # so none is skipped on it; the per-ref group gives each entry its own run.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:                    # re-fire a whole workflow; also the
                                         # only retry when a run was never
                                         # created (see v1.3 correction above)
@@ -313,19 +319,20 @@ jobs:
 
       - name: actionlint
         run: actionlint
-      # The code-review template's tests: drafts, only code reviewed, the trusted-PR guard.
+      # The code-review template's tests, vendored from the handbook's
+      # testdata: drafts, only code reviewed, the trusted-PR guard and the
+      # re-run on CI (v5.18.0). The suites that read the handbook's
+      # CHANGELOG-code-review.md or README.md (v5.12.10, v5.22.0,
+      # code-review-claude v1.3.4) are not vendored: those files stay in the
+      # handbook. automerge v13.7 removed the approver list and its merge
+      # job, and the handbook its automerge-approvers-tests.py with them.
       - name: Code review template tests
         run: |
+          # code-review-v5130-tests.py is vendored only as v51213's helper; its V2 check needs the handbook changelog, so it does not run here.
           python3 -I .github/workflows/testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
-
-      # automerge v13.2's approver-list check, run as the workflow runs it
-      # (Codex round 5 on #109): the handbook template's regression cases,
-      # vendored byte for byte beside the workflow they read. Both list
-      # sources, invalid and scalar lists, and the exact-login match.
-      - name: Automerge approver-list tests (vendored handbook cases)
-        run: python3 -I .github/workflows/testdata/automerge-approvers-tests.py
+          python3 -I .github/workflows/testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
 
   security:
     name: Security
