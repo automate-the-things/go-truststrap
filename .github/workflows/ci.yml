@@ -194,6 +194,12 @@ on:
     branches: [main]                    # trunk-based: main is the ONLY trunk
   pull_request:
     branches: [main]
+  # The merge queue (ruling 1878): a queued change runs every job, CI Gate
+  # with all it needs, as on a same-repository pull request, so the gate is
+  # reported on the queue entry's merge commit. No job here tests the event,
+  # so none is skipped on it; the per-ref group gives each entry its own run.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:                    # re-fire a whole workflow; also the
                                         # only retry when a run was never
                                         # created (see v1.3 correction above)
@@ -313,18 +319,19 @@ jobs:
 
       - name: actionlint
         run: actionlint
-      # The code-review template's tests: drafts, only code reviewed, the
-      # trusted-PR guard; v5.18.0 (the re-run on CI) and the Claude
-      # fallback, v1.1.1. automerge v13.7 removed
-      # the approver list and its merge job, and the handbook its
-      # automerge-approvers-tests.py with them.
+      # The code-review template's tests, vendored from the handbook's
+      # testdata: drafts, only code reviewed, the trusted-PR guard and the
+      # re-run on CI (v5.18.0). The suites that read the handbook's
+      # CHANGELOG-code-review.md or README.md (v5.12.10, v5.13.0, v5.22.0,
+      # code-review-claude v1.3.4) are not vendored: those files stay in the
+      # handbook. automerge v13.7 removed the approver list and its merge
+      # job, and the handbook its automerge-approvers-tests.py with them.
       - name: Code review template tests
         run: |
           python3 -I .github/workflows/testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
-          python3 -I .github/workflows/testdata/code-review-claude-v111-tests.py
 
   security:
     name: Security
