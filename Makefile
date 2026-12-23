@@ -114,6 +114,21 @@ LDFLAGS     := -ldflags="-s -w -X main.version=$(BUILD_VERSION)"
 GOTEST      := $(GO) test -count=1 -race
 GOBENCH     := $(GO) test -bench=. -benchmem -count=1
 
+# GO_BUILD_TAGS: extra build tags for build, build-cli, vet, lint, gosec,
+# vuln, test, coverage and the integration targets, space or comma separated
+# (`make test GO_BUILD_TAGS="a b"` or `GO_BUILD_TAGS=a,b`). A target that has
+# tags of its own (integration) keeps them and adds these. Unset or empty,
+# no -tags flag is added and every command is the one it was before.
+# $(call go_tags,<own tags>) gives ` -tags=<all>`, leading space included,
+# or nothing; $(call go_tag_csv) gives the bare comma list for a tool that
+# takes `-tags <list>` (gosec, govulncheck).
+GO_BUILD_TAGS ?=
+GO_TAGS_COMMA := ,
+GO_TAGS_EMPTY :=
+GO_TAGS_SPACE := $(GO_TAGS_EMPTY) $(GO_TAGS_EMPTY)
+go_tag_csv = $(subst $(GO_TAGS_SPACE),$(GO_TAGS_COMMA),$(strip $(1) $(subst $(GO_TAGS_COMMA),$(GO_TAGS_SPACE),$(GO_BUILD_TAGS))))
+go_tags = $(if $(call go_tag_csv,$(1)),$(GO_TAGS_SPACE)-tags=$(call go_tag_csv,$(1)))
+
 # Tool pins
 # The version the ci-runner image bakes (infra/gitea/ci-runner/Dockerfile is
 # the authority; the image build fails closed if a tool's self-report
@@ -183,13 +198,13 @@ all: deps fmt vet build test ## Build and test everything
 
 build: ## Build all packages
 	@printf "$(CYAN)Building packages...$(NC)\n"
-	@$(GO_ENV) $(GO) build ./...
+	@$(GO_ENV) $(GO) build$(call go_tags) ./...
 	@printf "$(GREEN)Build successful$(NC)\n"
 
 build-cli: ## Build CLI binary (CGO_ENABLED=0)
 	@printf "$(CYAN)Building CLI binary...$(NC)\n"
 	@mkdir -p $(BUILD_DIR)
-	@$(GO_ENV) $(GO) build $(LDFLAGS) -o $(CLI_BINARY) ./cmd/truststrap
+	@$(GO_ENV) $(GO) build$(call go_tags) $(LDFLAGS) -o $(CLI_BINARY) ./cmd/truststrap
 	@printf "$(GREEN)CLI binary: $(CLI_BINARY)$(NC)\n"
 
 clean: ## Remove build artifacts
@@ -214,7 +229,7 @@ tidy: ## Tidy go.mod and go.sum
 
 test: check-insecure-tls ## Run all unit tests
 	@printf "$(CYAN)Running all unit tests...$(NC)\n"
-	@$(GOTEST) ./...
+	@$(GOTEST)$(call go_tags) ./...
 	@printf "$(GREEN)All tests passed$(NC)\n"
 
 test-dane: ## Run dane package tests
@@ -271,7 +286,7 @@ coverage: ## Enforce per-package coverage thresholds (pkg/* >= 90%)
 	printf "%-40s %10s %8s\n" "Package" "Coverage" "Status"; \
 	printf "%-40s %10s %8s\n" "-------" "--------" "------"; \
 	for pkg in dane noiseproto p256proto spkipin truststrap; do \
-		$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... 2>/dev/null; \
+		$(GO) test$(call go_tags) -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... 2>/dev/null; \
 		COV=$$($(GO) tool cover -func=$(COVERAGE_DIR)/$$pkg.out 2>/dev/null | grep total | awk '{print $$3}' | tr -d '%'); \
 		if [ -z "$$COV" ]; then COV="0.0"; fi; \
 		INT=$$(echo "$$COV" | cut -d. -f1); \
@@ -283,7 +298,7 @@ coverage: ## Enforce per-package coverage thresholds (pkg/* >= 90%)
 		fi; \
 	done; \
 	printf "\n"; \
-	$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/coverage.out -covermode=atomic ./... 2>/dev/null; \
+	$(GO) test$(call go_tags) -count=1 -race -coverprofile=$(COVERAGE_DIR)/coverage.out -covermode=atomic ./... 2>/dev/null; \
 	TOTAL=$$($(GO) tool cover -func=$(COVERAGE_DIR)/coverage.out | grep total | awk '{print $$3}'); \
 	printf "$(CYAN)Total: %s$(NC)\n" "$$TOTAL"; \
 	$(GO) tool cover -html=$(COVERAGE_DIR)/coverage.out -o $(COVERAGE_DIR)/coverage.html; \
@@ -401,7 +416,7 @@ integration-test: ## Run all integration tests (containerised)
 		--secret id=gomodauth,src="$$secret_dir/gomodauth" \
 		-t $(INTEGRATION_IMAGE) .
 	@printf "$(CYAN)Running all integration tests...$(NC)\n"
-	@$(DOCKER) run --rm $(INTEGRATION_IMAGE)
+	@$(DOCKER) run --rm $(INTEGRATION_IMAGE)$(if $(call go_tag_csv), make integration-test-host GO_BUILD_TAGS=$(call go_tag_csv))
 	@printf "$(GREEN)All integration tests passed$(NC)\n"
 
 # The uncontainerised path, kept for iterating inside the image (it is what the
@@ -409,12 +424,12 @@ integration-test: ## Run all integration tests (containerised)
 # NOT the §4 contract: CI calls integration-test.
 integration-test-host: build-cli ## Run integration tests directly (needs coredns on PATH)
 	@printf "$(CYAN)Running all integration tests...$(NC)\n"
-	@$(GOTEST) -v -tags=integration -timeout 120s ./test/integration/...
+	@$(GOTEST) -v$(call go_tags,integration) -timeout 120s ./test/integration/...
 	@printf "$(GREEN)All integration tests passed$(NC)\n"
 
 integration-test-bootstrap: build-cli ## Run bootstrap integration tests (needs coredns on PATH)
 	@printf "$(CYAN)Running bootstrap integration tests...$(NC)\n"
-	@$(GOTEST) -v -tags=integration -timeout 120s ./test/integration/...
+	@$(GOTEST) -v$(call go_tags,integration) -timeout 120s ./test/integration/...
 	@printf "$(GREEN)Bootstrap integration tests passed$(NC)\n"
 
 ## ============================================================================
@@ -472,14 +487,14 @@ check-releasability: ## Fail on lab values or internal-only files in the tracked
 
 vet: ## Run go vet
 	@printf "$(CYAN)Running go vet...$(NC)\n"
-	@$(GO) vet ./...
+	@$(GO) vet$(call go_tags) ./...
 	@printf "$(GREEN)go vet passed$(NC)\n"
 
 lint: ## Run golangci-lint and actionlint
 	@printf "$(CYAN)Running linter...$(NC)\n"
 	@GOLANGCI_LINT_BIN=$$(command -v golangci-lint 2>/dev/null || echo "$$HOME/go/bin/golangci-lint"); \
 	if [ -x "$$GOLANGCI_LINT_BIN" ]; then \
-		if $$GOLANGCI_LINT_BIN run --timeout=5m ./...; then \
+		if $$GOLANGCI_LINT_BIN run$(if $(call go_tag_csv), --build-tags=$(call go_tag_csv)) --timeout=5m ./...; then \
 			printf "$(GREEN)Lint passed$(NC)\n"; \
 		else \
 			printf "$(RED)Linting failed$(NC)\n"; \
@@ -510,7 +525,7 @@ gosec: ## Run gosec security scanner (fails on medium+ severity)
 	@mkdir -p $(BUILD_DIR)
 	@GOSEC_BIN=$$(command -v gosec 2>/dev/null || echo "$$HOME/go/bin/gosec"); \
 	if [ -x "$$GOSEC_BIN" ]; then \
-		$$GOSEC_BIN -exclude=$(GOSEC_EXCLUDE) -severity medium -confidence medium \
+		$$GOSEC_BIN$(if $(call go_tag_csv), -tags $(call go_tag_csv)) -exclude=$(GOSEC_EXCLUDE) -severity medium -confidence medium \
 			-exclude-dir=test -exclude-dir=testdata -exclude-dir=vendor \
 			-exclude-generated \
 			-fmt=text -out=$(BUILD_DIR)/gosec-report.txt ./... && \
@@ -528,7 +543,7 @@ vuln: ## Run govulncheck vulnerability scanner
 	@printf "$(CYAN)Running vulnerability scanner...$(NC)\n"
 	@GOVULNCHECK_BIN=$$(command -v govulncheck 2>/dev/null || echo "$$HOME/go/bin/govulncheck"); \
 	if [ -x "$$GOVULNCHECK_BIN" ]; then \
-		$$GOVULNCHECK_BIN ./... && \
+		$$GOVULNCHECK_BIN$(if $(call go_tag_csv), -tags $(call go_tag_csv)) ./... && \
 		printf "$(GREEN)Vulnerability scan passed$(NC)\n"; \
 	else \
 		printf "$(RED)govulncheck is required but not installed$(NC)\n"; \
