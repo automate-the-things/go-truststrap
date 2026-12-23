@@ -322,12 +322,13 @@ jobs:
       # The code-review template's tests, vendored from the handbook's
       # testdata: drafts, only code reviewed, the trusted-PR guard and the
       # re-run on CI (v5.18.0). The suites that read the handbook's
-      # CHANGELOG-code-review.md or README.md (v5.12.10, v5.13.0, v5.22.0,
+      # CHANGELOG-code-review.md or README.md (v5.12.10, v5.22.0,
       # code-review-claude v1.3.4) are not vendored: those files stay in the
       # handbook. automerge v13.7 removed the approver list and its merge
       # job, and the handbook its automerge-approvers-tests.py with them.
       - name: Code review template tests
         run: |
+          # code-review-v5130-tests.py is vendored only as v51213's helper; its V2 check needs the handbook changelog, so it does not run here.
           python3 -I .github/workflows/testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
