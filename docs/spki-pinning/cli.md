@@ -1,0 +1,62 @@
+# SPKI pinning bootstrap: CLI
+
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Related: [architecture.md](architecture.md), [user.md](user.md). Global flags and exit codes: [CLI reference](../cli/cli.md). To combine SPKI pinning with other methods, use [`truststrap fetch`](../auto-bootstrap/cli.md).
+
+## `truststrap spki fetch`
+
+Fetch a CA bundle using SPKI-pinned TLS.
+
+```bash
+truststrap spki fetch \
+  --server-url https://kms.example.com:8443 \
+  --pin <hex-sha256> \
+  --output ca-bundle.pem
+```
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `--server-url` | Yes | -- | Server HTTPS URL |
+| `--pin` | Yes | -- | Hex-encoded SHA-256 SPKI pin (64 chars) |
+
+- The bundle goes to stdout, or to the global `--output` file, which is created with mode `0600`. Logs go to stderr. The command does not install the bundle into a trust store.
+- The bundle is written as the server sent it, up to 1 MB. The command does not check that it contains certificates.
+- The command has a 15-second timeout, and the HTTP request within it has a 10-second timeout. Neither is configurable.
+- The endpoint path is always `/v1/ca/bootstrap`, and no filters are sent.
+
+## `truststrap spki show`
+
+Compute and display the SPKI pin for a certificate.
+
+```bash
+truststrap spki show --cert-file server.pem
+```
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `--cert-file` | Yes | -- | Path to PEM-encoded certificate |
+
+It prints the pin, the subject and the issuer to stdout, and ignores `--output`:
+
+```
+SPKI SHA-256: <64 hex characters>
+Subject:      CN=kms.example.com
+Issuer:       CN=Example CA
+```
+
+Only the first PEM block in the file is read, and it must be a certificate. The command makes no network connection.
+
+## Example: extract a pin and fetch
+
+```bash
+# 1. Get the server's SPKI pin from its certificate file
+truststrap spki show --cert-file server.pem
+
+# 2. Fetch the CA bundle using the pin
+truststrap spki fetch \
+  --server-url https://kms.example.com:8443 \
+  --pin <sha256-hex> \
+  --output ca-bundle.pem
+```
