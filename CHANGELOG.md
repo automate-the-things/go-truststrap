@@ -16,6 +16,47 @@ All notable changes to this project will be documented in this file.
   symlink is refused) of at most 1 MiB.
 - ci: the labstrings gate fails on a push to main when RELEASABILITY_PATTERNS is empty
 
+## [0.7.1-alpha] - 2026-11-07
+
+No changes. This tag names the same commit as v0.7.0-alpha, so the `VERSION`
+file in it reads `0.7.0-alpha`.
+
+## [0.7.0-alpha] - 2026-10-25
+
+### Changed — BREAKING
+
+- **go-enclave v0.8.0-alpha → v0.10.0-alpha** (#102). go-enclave's constructors
+  now return interfaces, so every exported signature that took or returned a
+  `*enclave.MemoryEnclave` takes or returns an `enclave.ByteAccess`:
+  `p256proto.NewStaticKey`, `p256proto.EncodeStaticKey` and
+  `p256proto.DecodeStaticKey`. Callers build the value with
+  `enclave.NewMemorySized` (was `NewMemoryEnclaveSized`). The scalar is still
+  frozen read-only, now through go-enclave's `Freezer` capability.
+
+### Changed
+
+- **Go 1.27.1 → 1.27.3** (#96, #102) in `go.mod`, the workflows and the
+  `golang:` image bases. `golang.org/x/sys` moves from v0.48.0 to v0.49.0.
+- **`make lint` lints the workflows** (#98). After golangci-lint it runs
+  actionlint with `.github/actionlint.yaml`, and it requires shellcheck on PATH,
+  because without it actionlint silently skips its SC* rules.
+- The automerge workflow runs its sweep every 30 minutes instead of every 10, and
+  a repository variable can replace its list of approvers.
+- The pages under `docs/` carry a status banner and the date they were last
+  verified (#92).
+
+### Added
+
+- `ROADMAP.md` (#97).
+
+### Fixed
+
+- **`make security` no longer passes vacuously** (#94). The `trivy` and
+  `trivy-image` targets printed "skipping" and exited 0 when trivy was not on
+  PATH; they now fail with an install hint (`make install-trivy`). `make vuln`
+  discarded govulncheck's exit status and reported a pass on any failure; it now
+  fails when govulncheck does.
+
 ## [0.6.0-alpha] - 2026-10-08
 
 **Breaking API change:** truststrap now builds on go-enclave v0.8.0-alpha, and
@@ -29,20 +70,19 @@ that pass enclaves to these functions must build against go-enclave v0.8.0-alpha
 
 ### Added
 
-- **A public-releasability gate** (#75, owner ruling 2026-09-25).
-  `internal/labstrings` reads the git index and fails `make test` on any tracked
-  line naming the private development fleet (its subnet, hostnames, or the
-  owner's home and NFS paths), and on any tracked file that must never be
-  published: agent context and notes, shell scripts (by extension, and by a
-  shell `#!` line for scripts with none), SDK build output, and internal-only
-  workflows. Every tracked file is scanned to its end, binary and large files
-  included, with bounded memory, and every pattern matches case-insensitively.
-  A tracked binary file (a NUL byte in its first 8 KiB) or one over 1 MiB fails
-  the gate unless `releasability-exempt.txt` lists it with a one-line reason;
-  the list is empty today. `make check-releasability` runs it alone. It is
-  proven to fail on planted violations of every kind, and pins the values the
-  #75 audit found. The rule, the waiver syntax and the allow-list are in
-  `docs/release/public-releasability.md`, modelled on go-quicbaas's.
+- **A public-releasability gate** (#75). `internal/labstrings` reads the git
+  index and fails `make test` on any tracked line naming private infrastructure
+  (its subnet, hostnames, or home and NFS paths), and on any tracked file that
+  must never be published: agent context and notes, shell scripts (by extension,
+  and by a shell `#!` line for scripts with none), SDK build output, and
+  internal-only workflows. Every tracked file is scanned to its end, binary and
+  large files included, with bounded memory, and every pattern matches
+  case-insensitively. A tracked binary file (a NUL byte in its first 8 KiB) or
+  one over 1 MiB fails the gate unless `releasability-exempt.txt` lists it with
+  a one-line reason; the list is empty today. `make check-releasability` runs it
+  alone. Its tests plant violations of every kind and check that it fails. The
+  rule, the waiver syntax and the allow-list are in
+  `docs/public-releasability/engineering.md`.
 
 ### Changed
 
@@ -54,207 +94,190 @@ that pass enclaves to these functions must build against go-enclave v0.8.0-alpha
   transport constructor reports it, and the `StaticKey.Destroy` methods, which
   return nothing, leave it to the next `WipeAll`, which reports every corruption
   `Destroy` detected. Tests use `EqualTo`, which replaces `EqualToErr`.
-- **CI tool pins moved to upstream latest, in step with the runner image** (#86).
-  golangci-lint v2.13.2 → v2.14.0, shellcheck 0.10.0 → 0.11.0 (SHA-256 for
-  x86_64 and aarch64 recomputed from the release assets), trivy 0.74.0 → 0.75.0
-  (`.trivy-version`; the installer verifies against upstream's published
-  checksums file), actionlint note v1.7.7 → v1.7.12, and Go 1.27.0 → 1.27.1 in
-  `go.mod`, the Dockerfiles, the workflows and `docs/integration.md`. govulncheck,
-  gosec and staticcheck install at `@latest` and need no pin.
+- **CI tool pins moved to upstream latest** (#86). golangci-lint v2.13.2 →
+  v2.14.0, shellcheck 0.10.0 → 0.11.0 (SHA-256 for x86_64 and aarch64 recomputed
+  from the release assets), trivy 0.74.0 → 0.75.0 (`.trivy-version`; the
+  installer verifies against upstream's published checksums file), actionlint
+  note v1.7.7 → v1.7.12, and Go 1.27.0 → 1.27.1 in `go.mod`, the Dockerfiles,
+  the workflows and the integration guide. govulncheck, gosec and staticcheck
+  install at `@latest` and need no pin.
 - **The repository carries no shell scripts** (#75). Each one was replaced by Go
-  or a Makefile recipe with the same behaviour:
-  `make install-trivy` and `make install-shellcheck` (pinned version, SHA-256
-  verified before anything runs, refusal on mismatch) replace
-  `scripts/install-trivy.sh` and `scripts/install-shellcheck.sh`, and are what
-  nightly.yml and ci.yml now call; the release-alpha recipe tests are a Go
-  test, `internal/releasealpha`, whose fake signing wrapper is the test binary
-  itself; the Gitea release publisher is `internal/gitearelease`, run by
-  release.yml as `go run ./internal/cmd/gitea-release`; and the integration
-  suite generates its PKI, Noise key and CoreDNS zone in Go
-  (`test/integration/fixtures_test.go`) into a fresh temporary directory on
-  every run, so openssl is no longer needed in its image. The two devcontainer
-  hooks were referenced by nothing and are simply gone. The Kotlin SDK's Gradle
-  wrapper (`gradlew`, `gradlew.bat` and its jar) is replaced by
-  `make test-sdk-kotlin`, which builds with the host's Gradle and refuses one
-  older than 9.
+  or a Makefile recipe with the same behaviour: `make install-trivy` and `make
+  install-shellcheck` (pinned version, SHA-256 verified before anything runs,
+  refusal on mismatch) replace `scripts/install-trivy.sh` and
+  `scripts/install-shellcheck.sh`, and are what nightly.yml and ci.yml now call;
+  the release-alpha recipe tests are a Go test, `internal/releasealpha`, whose
+  fake signing wrapper is the test binary itself; the release publisher is
+  `internal/gitearelease`, run by release.yml as `go run
+  ./internal/cmd/gitea-release`; and the integration suite generates its PKI,
+  Noise key and CoreDNS zone in Go (`test/integration/fixtures_test.go`) into a
+  fresh temporary directory on every run, so openssl is no longer needed in its
+  image. The two devcontainer hooks were referenced by nothing and are simply
+  gone. The Kotlin SDK's Gradle wrapper (`gradlew`, `gradlew.bat` and its jar)
+  is replaced by `make test-sdk-kotlin`, which builds with the host's Gradle and
+  refuses one older than 9.
 - The release publisher's failures are typed errors carrying their subject
   (`*NoNotesError` with the version, `*AssetsFailedError` with the counts,
   `*ChangelogError` with the path and the read failure); `errors.Is` against
   `ErrNoNotes` and `ErrAssetsFailed` still matches.
-- **The Gitea release publisher is stricter than the script it replaces.** A
-  failed lookup of an existing release is now an error rather than "no release
-  yet" (only HTTP 404 means absent), and a response carrying no release id
-  fails the run instead of continuing with an empty one.
+- **The release publisher is stricter than the script it replaces.** A failed
+  lookup of an existing release is now an error rather than "no release yet"
+  (only HTTP 404 means absent), and a response carrying no release id fails the
+  run instead of continuing with an empty one.
 
 ### Removed — BREAKING: SysV init script
 
 - **The SysV init script `init/truststrap.rc` is no longer shipped** (#75): it
   was a shell script. The systemd unit is unchanged. On a host without systemd,
   run `truststrap serve` under the host's own supervisor; it stays in the
-  foreground and stops cleanly on SIGTERM, and `docs/deployment.md` ("Hosts
-  without systemd") says how to configure it.
+  foreground and stops cleanly on SIGTERM, and `docs/bootstrap-server/user.md`
+  ("Hosts without systemd") says how to configure it.
 
 ### Removed
 
 - **Agent files and build output are no longer tracked** (#75). `CLAUDE.md`,
-  `.claude/` and `.serena/` stay in local checkouts and are ignored, because the
-  public GitHub commit is byte-identical to the Gitea tag's tree and they would
-  otherwise be published. `sdk/kotlin/build/` and Gradle's cache
-  `sdk/kotlin/.gradle/`, committed by accident, are untracked and ignored: its JUnit reports recorded a fleet hostname.
-- **Lab references in CI configuration.** Comments in `.github/workflows/ci.yml`
-  named a runner host and the runner image's registry address, and
-  `.github/actionlint.yaml` named a runner; all three now describe the role
-  instead.
+  `.claude/` and `.serena/` stay in local checkouts and are ignored, because
+  every tracked file is published with the source. `sdk/kotlin/build/` and
+  Gradle's cache `sdk/kotlin/.gradle/`, committed by accident, are untracked and
+  ignored.
 
 ## [0.5.0-alpha] - 2026-10-07
 
-**Breaking API change:** `p256proto` and `noiseproto` static keys are held in go-enclave
-(`*enclave.MemoryEnclave`) instead of memguard, so `p256proto.NewStaticKey`,
-`EncodeStaticKey` and `DecodeStaticKey` take enclave buffers. Consumers that ban
-memguard (go-qrdb) can now persist a P-256 responder key. Wire formats are unchanged.
+**Breaking API change:** `p256proto` and `noiseproto` static keys are held in
+go-enclave (`*enclave.MemoryEnclave`) instead of memguard, so
+`p256proto.NewStaticKey`, `EncodeStaticKey` and `DecodeStaticKey` take enclave
+buffers. Consumers that ban memguard can now persist a P-256 responder key. Wire
+formats are unchanged.
 
 ### Added
 
 - **`noiseproto.Session.ChannelBinding()` exposes the Noise handshake hash**
-  (#22, requested by go-xkms for go-xkms#129). The session captures the
-  handshake hash `h` as the handshake completes -- before the handshake state
-  is released -- and hands out a copy of it, so a consumer can bind an
-  application-layer artefact (go-xkms binds a device attestation signature) to
-  the session it was produced on. Because `h` commits to the ephemeral keys as
-  well as the static ones, the binding is unique per session rather than per
-  key pair: two handshakes between the same two identities produce different
-  values, which a derivation over the static keys alone cannot distinguish.
-  The accessor refuses with `ErrSessionNotReady` until the handshake completes,
-  rather than returning a partial hash committing to an unauthenticated peer.
-  Purely additive: no existing path changes, and `h` is a digest over public
-  transcript data, so retaining it neither discloses key material nor weakens
-  the forward secrecy that clearing the handshake state provides.
+  (#22). The session captures the handshake hash `h` as the handshake completes
+  -- before the handshake state is released -- and hands out a copy of it, so a
+  consumer can bind an application-layer artefact (such as a device attestation
+  signature) to the session it was produced on. Because `h` commits to the
+  ephemeral keys as well as the static ones, the binding is unique per session
+  rather than per key pair: two handshakes between the same two identities
+  produce different values, which a derivation over the static keys alone cannot
+  distinguish. The accessor refuses with `ErrSessionNotReady` until the
+  handshake completes, rather than returning a partial hash committing to an
+  unauthenticated peer. Purely additive: no existing path changes, and `h` is a
+  digest over public transcript data, so retaining it neither discloses key
+  material nor weakens the forward secrecy that clearing the handshake state
+  provides.
 
 - **`truststrap serve` listen address is configurable by file, environment and
-  flag** (#30, supersedes #26; conventions/configuration.md §3). The command
-  now carries a viper surface -- `SetEnvPrefix("TRUSTSTRAP")`,
-  `SetEnvKeyReplacer(".", "_")`, `AutomaticEnv`, and an optional YAML file --
-  so the address comes from `serve.listen` in `truststrap.yaml`,
-  `TRUSTSTRAP_SERVE_LISTEN`, or `--listen`, in that ascending precedence over
-  the defaults layer. The defaults layer is `bootstrap.DefaultListenAddr`
-  rather than a literal, and the flag applies only when
-  `Flags().Changed("listen")` reports it was actually given. New `--config`
-  flag names a file explicitly; without it, `truststrap.yaml` is searched for
-  in `.`, `$HOME/.truststrap` and `/etc/truststrap`, and its absence is not an
+  flag** (#30, supersedes #26). The command now carries a viper surface --
+  `SetEnvPrefix("TRUSTSTRAP")`, `SetEnvKeyReplacer(".", "_")`, `AutomaticEnv`,
+  and an optional YAML file -- so the address comes from `serve.listen` in
+  `truststrap.yaml`, `TRUSTSTRAP_SERVE_LISTEN`, or `--listen`, in that ascending
+  precedence over the defaults layer. The defaults layer is
+  `bootstrap.DefaultListenAddr` rather than a literal, and the flag applies only
+  when `Flags().Changed("listen")` reports it was actually given. New `--config`
+  flag names a file explicitly; without it, `truststrap.yaml` is searched for in
+  `.`, `$HOME/.truststrap` and `/etc/truststrap`, and its absence is not an
   error. Sample: `configs/truststrap.yaml.example`.
 
 ### Changed
 
-- **Go 1.27.0 across every declaration** (#14, this repo's half of the
-  portfolio-wide toolchain wave; devops.md §9 — latest stable, adopted
-  portfolio-wide in one pass, never piecemeal). The `go` directive, both
-  workflow `GO_VERSION` pins and all three `golang:` bases move together, so
-  no declaration can build or test on a different toolchain than another;
-  `release.yml` reads `go-version-file: go.mod` and follows with no edit.
-  Every base is bound to the **patch** tag `golang:1.27.0-bookworm` — the
-  root `Dockerfile` was the one floating `golang:1.26-bookworm` left, and a
-  floating tag is an unpinned toolchain (devops.md §9a: that is how the
-  2026-08-20 Go 1.27.0/swiss breakage entered release builds). `ci.yml`'s
-  inline rationale for holding at 1.26 is rewritten rather than left behind:
-  the `cockroachdb/swiss` compile failure it recorded is fixed upstream at
-  `v0.0.0-20260820225851-333444432258`, and this module never required swiss
-  on any path. No dependency changed — `go mod tidy` is a no-op on both
-  `go.mod` and `go.sum` — and `gofmt` from 1.27 reformats nothing here.
-  `docs/integration.md` now states the real floor (Go 1.27+): a consumer on
-  1.26 cannot build a `go 1.27.0` module under `GOTOOLCHAIN=local`.
+- **Go 1.27.0 across every declaration** (#14). The `go` directive, both
+  workflow `GO_VERSION` pins and all three `golang:` bases move together, so no
+  declaration can build or test on a different toolchain than another;
+  `release.yml` reads `go-version-file: go.mod` and follows with no edit. Every
+  base is bound to the **patch** tag `golang:1.27.0-bookworm` — the root
+  `Dockerfile` was the one floating `golang:1.26-bookworm` left, and a floating
+  tag is an unpinned toolchain. `ci.yml`'s inline rationale for holding at 1.26
+  is rewritten rather than left behind: the `cockroachdb/swiss` compile failure
+  it recorded is fixed upstream at `v0.0.0-20260820225851-333444432258`, and
+  this module never required swiss on any path. No dependency changed — `go mod
+  tidy` is a no-op on both `go.mod` and `go.sum` — and `gofmt` from 1.27
+  reformats nothing here. The integration guide now states the real floor (Go
+  1.27+): a consumer on 1.26 cannot build a `go 1.27.0` module under
+  `GOTOOLCHAIN=local`.
 
-- **CI synced from `ci-template` v1 to v1.11, and `nightly.yml` adopted at
-  `nightly-template` v1.4** (#39, operator rulings on the same issue; drift
-  outside the marked `CUSTOMIZE` blocks is a defect under devops.md §8). What
-  this changes for a pull request:
+- **CI workflow updated, and `nightly.yml` added** (#39). What this changes for
+  a pull request:
 
-  - **Staged fail-fast (v1.9)**: `security`, `test` and `integration` now wait
-    on `lint` + `build`, so a broken push reports in minutes. The gate
+  - **Staged fail-fast**: `security`, `test` and `integration` now wait on
+    `lint` + `build`, so a broken push reports in minutes. The gate
     distinguishes SKIP (an upstream stage failed) from FAIL and fails closed on
     both, so a blocked run can no longer read as a test failure.
-  - **Tool installs are retried three times (v1.8/v1.9)**, which is the fix for
-    the intermittent `sum.golang.org` install failures tracked in #29/#35.
-    `gosec` and `govulncheck` now triage their own exit codes: a signal death
-    (128+N, e.g. an OOM kill) is reported as such instead of masquerading as a
-    security or vulnerability finding.
-  - **`actionlint` runs in the lint job (v1.10/v1.11)** with a pinned,
-    checksum-verified `shellcheck` (`scripts/install-shellcheck.sh`), so the
-    workflow files are no longer the one thing in the repo no CI check reads
-    and actionlint's `SC*` rules actually run. Ships with
-    `.github/actionlint.yaml`.
+  - **Tool installs are retried three times**, which is the fix for the
+    intermittent `sum.golang.org` install failures tracked in #29/#35. `gosec`
+    and `govulncheck` now triage their own exit codes: a signal death (128+N,
+    e.g. an OOM kill) is reported as such instead of masquerading as a security
+    or vulnerability finding.
+  - **`actionlint` runs in the lint job** with a pinned, checksum-verified
+    `shellcheck` (`scripts/install-shellcheck.sh`), so the workflow files are no
+    longer the one thing in the repo no CI check reads and actionlint's `SC*`
+    rules actually run. Ships with `.github/actionlint.yaml`.
   - **`fips` and `trivy` moved off the push path** into the new
-    `.github/workflows/nightly.yml` (schedule + `workflow_dispatch`), per the
-    owner ruling of 2026-08-20. The FIPS mandate is unchanged and the job still
-    runs `-tags fips` under `GOFIPS140=latest GODEBUG=fips140=only`, exactly as
-    `make test-fips` does; trivy is now installed from a pinned,
+    `.github/workflows/nightly.yml` (schedule + `workflow_dispatch`). The FIPS
+    job still runs `-tags fips` under `GOFIPS140=latest GODEBUG=fips140=only`,
+    exactly as `make test-fips` does; trivy is now installed from a pinned,
     checksum-verified release artifact (`scripts/install-trivy.sh`,
     `.trivy-version`) instead of `curl … | sh`, and `trivy-action` is pinned to
     a commit SHA rather than `@master`. `make install-trivy` runs the same
     script, so CI's scanner and a developer's cannot drift.
-  - **Kept as marked repo customizations**: the containerised `integration`
-    job (still in the required gate), the CLI build + binary verification in
-    `build`, the `GOSEC_EXCLUDE` justifications, the coverage threshold and the
-    test timeout.
-  - **Triggers narrowed to `[main]`**: `develop` is not a sanctioned trunk
-    (owner ruling 2026-08-19, GitHub Flow), and nothing else in the repo
-    referenced it.
+  - **Unchanged**: the containerised `integration` job (still in the required
+    gate), the CLI build + binary verification in `build`, the `GOSEC_EXCLUDE`
+    justifications, the coverage threshold and the test timeout.
+  - **Triggers narrowed to `[main]`**: `develop` is not used, and nothing else
+    in the repo referenced it.
 
 ### Fixed
 
 - **A FIPS 140-only refusal of X25519 is no longer reported as an invalid key
-  size** (#62, filed from go-qrdb#485). `noiseproto`'s `StaticKey` constructors
-  wrapped every public-key derivation failure in `ErrInvalidKeySize` unless it
-  was already `ErrFIPSUnsupported`, which only the `-tags fips` build produces.
-  In the **untagged** build under `GODEBUG=fips140=only` the primitive is
-  compiled in and the Go Cryptographic Module refuses it at run time instead, so
-  `GenerateStaticKey`, `LoadStaticKey` and `DecodeStaticKey` returned
-  `noise: invalid key size: crypto/ecdh: use of X25519 is not allowed in FIPS
-  140-only mode` — the leading clause, the one an operator acts on, sending them
-  after a key-length bug that does not exist. Both configurations now report
+  size** (#62). `noiseproto`'s `StaticKey` constructors wrapped every public-key
+  derivation failure in `ErrInvalidKeySize` unless it was already
+  `ErrFIPSUnsupported`, which only the `-tags fips` build produces. In the
+  **untagged** build under `GODEBUG=fips140=only` the primitive is compiled in
+  and the Go Cryptographic Module refuses it at run time instead, so
+  `GenerateStaticKey`, `LoadStaticKey` and `DecodeStaticKey` returned `noise:
+  invalid key size: crypto/ecdh: use of X25519 is not allowed in FIPS 140-only
+  mode` — the leading clause, the one an operator acts on, sending them after a
+  key-length bug that does not exist. Both configurations now report
   `ErrFIPSUnsupported`. For the runtime refusal the classifier consults
   `crypto/fips140.Enabled()` only after derivation has failed, and never matches
   the module's message. `Enabled()` alone does not mean X25519 is refused:
-  `fips140=on` still permits it. Outside FIPS mode the
-  classification is unchanged. Both classifications are the package's existing
-  typed error naming the failing constructor, so `errors.Is` matches the
-  sentinel **and** the module's own refusal. `ErrFIPSUnsupported`'s own text
-  says "under FIPS" rather than "in FIPS build" now that a non-`fips` build can
-  return it; the sentinel's identity, and every `errors.Is` against it, is unchanged.
+  `fips140=on` still permits it. Outside FIPS mode the classification is
+  unchanged. Both classifications are the package's existing typed error naming
+  the failing constructor, so `errors.Is` matches the sentinel **and** the
+  module's own refusal. `ErrFIPSUnsupported`'s own text says "under FIPS" rather
+  than "in FIPS build" now that a non-`fips` build can return it; the sentinel's
+  identity, and every `errors.Is` against it, is unchanged.
 
 - **Shell quoting in the workflows, newly caught by the armed `shellcheck`**
-  (#39 review round 2). `release.yml` now runs `sha256sum -- *` so an artifact
-  named with a leading dash is hashed rather than parsed as an option (SC2035;
-  `--` rather than `./*` keeps the published `SHA256SUMS.txt` format), and
-  quotes `"$GITHUB_OUTPUT"` in the registry-resolution step (SC2086 ×2). The
-  coverage gate in `ci.yml` quotes its command substitution (SC2046). All three
-  are behaviour-preserving; the SC2046 line is verbatim `ci-template` v1.11
-  text, so the same fix is owed upstream — see the note above that step.
+  (#39). `release.yml` now runs `sha256sum -- *` so an artifact named with a
+  leading dash is hashed rather than parsed as an option (SC2035; `--` rather
+  than `./*` keeps the published `SHA256SUMS.txt` format), and quotes
+  `"$GITHUB_OUTPUT"` in the registry-resolution step (SC2086 ×2). The coverage
+  gate in `ci.yml` quotes its command substitution (SC2046). All three are
+  behaviour-preserving.
 
 ## [0.4.0-alpha] - 2026-08-24
 
-MINOR: adds a new capability — per-connection bootstrap suite negotiation
-wiring the FIPS-approved P-256 handshake into the bootstrap Server/Client —
-and makes a breaking change to the bootstrap wire (a two-byte suite header on
-every connection). Pre-1.0, MINOR is where added API and behaviour changes
-live (conventions/release-versioning.md §1). Closes #20; unblocks the
-downstream FIPS gates go-qrdb #18/#20 and go-xkms #23.
+MINOR: adds a new capability — per-connection bootstrap suite negotiation wiring
+the FIPS-approved P-256 handshake into the bootstrap Server/Client — and makes a
+breaking change to the bootstrap wire (a two-byte suite header on every
+connection). Pre-1.0, MINOR is where added API and behaviour changes live.
+Closes #20.
 
 ### Added
 
-- **Per-connection suite negotiation in `pkg/noiseproto/bootstrap`** (#20, owner
-  ruling 2026-08-24, OPTION B). The bootstrap Server/Client now speak either
-  suite on one listener, selected per connection using p256proto's reserved wire
-  bytes (`SuiteNoiseNK = 0x01`, `SuiteP256AESGCM = 0x02`): a client commits to one
-  suite and drives that suite's handshake, and the server accepts or refuses. This
-  wires the FIPS-approved `TSBOOT1_P256_AESGCM_SHA256` handshake (shipped as the
-  protocol core in v0.3.0-alpha) into the bootstrap path go-qrdb `clusterenroll`
-  (#18/#20) and go-xkms (#23) actually consume, so a consumer gets a FIPS-clean
+- **Per-connection suite negotiation in `pkg/noiseproto/bootstrap`** (#20). The
+  bootstrap Server/Client now speak either suite on one listener, selected per
+  connection using p256proto's reserved wire bytes (`SuiteNoiseNK = 0x01`,
+  `SuiteP256AESGCM = 0x02`): a client commits to one suite and drives that
+  suite's handshake, and the server accepts or refuses. This wires the
+  FIPS-approved `TSBOOT1_P256_AESGCM_SHA256` handshake (shipped as the protocol
+  core in v0.3.0-alpha) into the bootstrap path, so a consumer gets a FIPS-clean
   bootstrap end to end. Design, wire format, downgrade analysis and key
-  persistence: [docs/bootstrap-negotiation.md](docs/bootstrap-negotiation.md).
+  persistence: [suite negotiation](docs/suite-negotiation/architecture.md).
 
-  - **Selection policy** mirrors the B2/#15 ruling: non-FIPS defaults to Noise
-    with P-256 selectable; under a `-tags fips` build or `GODEBUG=fips140=only`
-    the peer REQUIRES P-256 (0x02) and REFUSES Noise (0x01) with a typed
+  - **Selection policy** (#15): non-FIPS defaults to Noise with P-256
+    selectable; under a `-tags fips` build or `GODEBUG=fips140=only` the peer
+    REQUIRES P-256 (0x02) and REFUSES Noise (0x01) with a typed
     `ErrFIPSUnsupported` **before any key agreement**.
   - **Downgrade resistance**: the suite byte is authenticated on both sides --
     folded into the p256 transcript, and set as the Noise prologue -- and a FIPS
@@ -287,44 +310,41 @@ downstream FIPS gates go-qrdb #18/#20 and go-xkms #23.
 
 MINOR rather than PATCH: this release adds a new exported package
 (`pkg/p256proto`) and new exported API (`bootstrap.ErrShutdownIncomplete`,
-`main.ErrServerStop`), and changes `bootstrap.Server` behaviour — the server
-is now single-use and `Stop`'s `nil` return is a drain certificate. Pre-1.0,
-MINOR is where added API and behaviour changes live
-(conventions/release-versioning.md §1).
+`main.ErrServerStop`), and changes `bootstrap.Server` behaviour — the server is
+now single-use and `Stop`'s `nil` return is a drain certificate. Pre-1.0, MINOR
+is where added API and behaviour changes live.
 
 ### Added
 
 - **`pkg/p256proto` — `TSBOOT1_P256_AESGCM_SHA256`, the FIPS-approved
-  trust-bootstrap handshake** (#15, owner ruling 2026-08-23). It gives the same
-  properties as Noise_NK — anonymous initiator, responder authenticated by a
-  static key the initiator already holds, forward secrecy from an
-  ephemeral-ephemeral exchange — built entirely from primitives inside the Go
-  Cryptographic Module boundary: P-256 ECDH, AES-GCM, SHA-256 and HKDF. Design,
-  wire format, key schedule and downgrade analysis:
-  [docs/approved-handshake.md](docs/approved-handshake.md).
+  trust-bootstrap handshake** (#15). It gives the same properties as Noise_NK —
+  anonymous initiator, responder authenticated by a static key the initiator
+  already holds, forward secrecy from an ephemeral-ephemeral exchange — built
+  entirely from primitives inside the Go Cryptographic Module boundary: P-256
+  ECDH, AES-GCM, SHA-256 and HKDF. Design, wire format, key schedule and
+  downgrade analysis: [approved handshake](docs/approved-handshake/architecture.md).
 
   It is deliberately **not** a Noise variant. Noise requires the AEAD nonce to
   be the message counter and to never travel on the wire (spec rev. 34 §5.1),
   and under `GODEBUG=fips140=only` the only approved AES-GCM construction Go
   exposes to third-party code is `cipher.NewGCMWithRandomNonce`, which refuses a
   caller-supplied nonce and prepends its own. No approved AEAD can drive a Noise
-  cipher state, so the approved path had to be a separate protocol — which is
-  what #15's title said and what #10, now closed as superseded, could not have
-  delivered.
+  cipher state, so the approved path had to be a separate protocol. #15
+  supersedes #10.
 
   The same code runs in both build modes and produces byte-identical wire
   output: every primitive is ordinary `crypto/*`, not a FIPS-only entry point.
   There is no second implementation to keep in step.
 
-  Key material is held per the Layer 0 protected-memory mandate: chaining
-  keys, AEAD keys and both transport keys live in `memguard` LockedBuffers,
-  every ECDH and HKDF intermediate is wiped as it is consumed, `NewStaticKey`
-  accepts a `*memguard.LockedBuffer` and nothing else, and the handshake's key
-  schedule is destroyed on completion. Two residuals are documented rather than
-  glossed: `crypto/ecdh`'s `PrivateKey` and `crypto/aes`'s round-key schedule
-  keep their own heap copies and expose no API to lock or wipe them; avoiding
-  them would mean leaving the Go Cryptographic Module and forfeiting the FIPS
-  validation this suite exists to obtain.
+  Key material is held in protected memory: chaining keys, AEAD keys and both
+  transport keys live in `memguard` LockedBuffers, every ECDH and HKDF
+  intermediate is wiped as it is consumed, `NewStaticKey` accepts a
+  `*memguard.LockedBuffer` and nothing else, and the handshake's key schedule is
+  destroyed on completion. Two residuals are documented rather than glossed:
+  `crypto/ecdh`'s `PrivateKey` and `crypto/aes`'s round-key schedule keep their
+  own heap copies and expose no API to lock or wipe them; avoiding them would
+  mean leaving the Go Cryptographic Module and forfeiting the FIPS validation
+  this suite exists to obtain.
 
   `Initiator` and `Responder` own locked pages from construction and expose an
   idempotent, nil-safe `Destroy` that callers must defer and that latches the
@@ -337,48 +357,43 @@ MINOR is where added API and behaviour changes live
 
   Errors are a typed `ProtocolError` carrying the operation, the classifying
   sentinel and the cause, with a multi-error `Unwrap` so `errors.Is` matches
-  both. The package contains no `fmt.Errorf` (conventions/errors.md §2); the
-  go-qrdb error framework is not reachable from Layer 0, so this is the
-  minimal local equivalent rather than a fork of it.
+  both. The package contains no `fmt.Errorf`.
 
   This package is the protocol core only. Wiring it into the bootstrap
   server/client, and the static-key persistence that needs, follow separately
   so that this change does not overlap the `Server` lifecycle rework in #13.
 
-- **The `p256proto` `Transport` is one-shot per direction** (#17, owner
-  ruling `#18 = A`). A completed handshake yields a `Transport` that seals or
-  opens exactly one record in each direction; a second use of a direction is
-  refused with the typed `ErrTransportConsumed`. This matches the
-  trust-bootstrap exchange, which carries a single request and a single
-  response, and keeps the AEAD nonce discipline trivially sound without a
-  message counter on the wire.
+- **The `p256proto` `Transport` is one-shot per direction** (#17). A completed
+  handshake yields a `Transport` that seals or opens exactly one record in each
+  direction; a second use of a direction is refused with the typed
+  `ErrTransportConsumed`. This matches the trust-bootstrap exchange, which
+  carries a single request and a single response, and keeps the AEAD nonce
+  discipline trivially sound without a message counter on the wire.
 
-- **The responder admission cap is derived from `RLIMIT_MEMLOCK`** (#17, Codex
-  review 945). A responder locks a key schedule for unauthenticated message 1
-  input before its tag is checked, and `memguard` exhaustion purges every
-  protected buffer in the process and panics. The pre-authentication schedule
-  count is bounded by admission control whose ceiling is derived at init from
-  the process's actual `RLIMIT_MEMLOCK` — a conservative fraction of the limit
-  over a schedule's locked footprint, clamped to `[1, 256]` — so the bound
-  holds on a low-memlock deployment where a fixed count would not.
-  `SetMaxConcurrentResponders` overrides it. The residual (a limit below one
-  schedule's own footprint; locked memory allocated elsewhere in the process)
-  is closed by the pending go-enclave adoption (#7, #19).
+- **The responder admission cap is derived from `RLIMIT_MEMLOCK`** (#17). A
+  responder locks a key schedule for unauthenticated message 1 input before its
+  tag is checked, and `memguard` exhaustion purges every protected buffer in the
+  process and panics. The pre-authentication schedule count is bounded by
+  admission control whose ceiling is derived at init from the process's actual
+  `RLIMIT_MEMLOCK` — a conservative fraction of the limit over a schedule's
+  locked footprint, clamped to `[1, 256]` — so the bound holds on a low-memlock
+  deployment where a fixed count would not. `SetMaxConcurrentResponders`
+  overrides it. The residual (a limit below one schedule's own footprint; locked
+  memory allocated elsewhere in the process) is closed by the pending go-enclave
+  adoption (#7, #19).
 
 ### Changed
 
-- **`bootstrap.Server` is now SINGLE-USE, and restart is removed** (#13,
-  owner ruling 2026-08-23). `Start` succeeds at most once; every later call
-  returns `ErrServerAlreadyStarted`, including after a `Stop` that drained
-  cleanly. A caller that needs to listen again builds a new `Server` — which
-  is what the only non-test caller (`truststrap serve`) already did, and what
-  go-xkms's re-export does. Restart was the source of three of the six
-  defects found reviewing this lifecycle: a reused rate limiter whose cleanup
-  goroutine had already exited, a second run installed alongside the surviving
-  workers of an incomplete shutdown, and a `Stop` racing the second `Start`
-  being handed the first run's `nil`. A `Start` that fails to bind installs
-  nothing and does not consume the Server, so a caller may still retry on
-  another address.
+- **`bootstrap.Server` is now SINGLE-USE, and restart is removed** (#13).
+  `Start` succeeds at most once; every later call returns
+  `ErrServerAlreadyStarted`, including after a `Stop` that drained cleanly. A
+  caller that needs to listen again builds a new `Server` — which is what the
+  only non-test caller (`truststrap serve`) already did. Restart was the source
+  of three defects: a reused rate limiter whose cleanup goroutine had already
+  exited, a second run installed alongside the surviving workers of an
+  incomplete shutdown, and a `Stop` racing the second `Start` being handed the
+  first run's `nil`. A `Start` that fails to bind installs nothing and does not
+  consume the Server, so a caller may still retry on another address.
 - **`Server.Stop`'s error is now a safety certificate.** It returns
   `ErrShutdownIncomplete` when the drain deadline expires with handshake
   workers still running, where it previously returned `nil` on both paths. A
@@ -396,42 +411,34 @@ MINOR is where added API and behaviour changes live
   `Server` that is never started no longer leaks a cleanup goroutine.
 - `truststrap serve` wraps a shutdown failure in a new `ErrServerStop` rather
   than `ErrServerStart`; the two say different things about the static key.
-- Go 1.26.7 in `go.mod` and both Dockerfiles, completing the bump `2e16def`
-  made to CI alone. The integration container was building and testing on
-  1.26.6 while CI ran 1.26.7 — the piecemeal adoption devops.md §9 warns
-  against.
+- Go 1.26.7 in `go.mod` and both Dockerfiles, completing the bump `2e16def` made
+  to CI alone. The integration container was building and testing on 1.26.6
+  while CI ran 1.26.7.
 
 ### Added
 
 - `bootstrap.ErrShutdownIncomplete` — the typed signal that `Stop`'s drain
-  deadline expired while workers were still running. go-xkms re-exports this
-  server through `pkg/trust/bootstrap`, and callers key their retain-or-release
-  decision on it, so it is part of the SDK contract.
+  deadline expired while workers were still running. Callers key their
+  retain-or-release decision on it, so it is part of the SDK contract.
 - `main.ErrServerStop` in the `truststrap` CLI.
 
 ### Fixed
 
-- **Releases now publish on Gitea.** `release.yml` published through
-  `softprops/action-gh-release`, which talks to the GitHub Releases API;
-  Gitea answers HTTP 405, so every tag in this repository's history produced
-  a resolvable Go module and no Release object, binaries or checksums. The
-  GitHub path is unchanged and a Gitea path (`.github/scripts/gitea-release.sh`)
-  publishes through `/api/v1`, taking the release body from this file's
-  section for the tag. Re-running a release replaces its assets rather than
-  duplicating them.
+- **Releases now publish on hosts other than GitHub.** `release.yml` published
+  through `softprops/action-gh-release`, which talks to the GitHub Releases API;
+  the release host answered HTTP 405, so every tag in this repository's history
+  produced a resolvable Go module and no Release object, binaries or checksums.
+  The GitHub path is unchanged and a second path
+  (`.github/scripts/gitea-release.sh`) publishes through `/api/v1`, taking the
+  release body from this file's section for the tag. Re-running a release
+  replaces its assets rather than duplicating them.
 - **The release `docker` job no longer fails on registry auth.** It
   authenticated with the ephemeral Actions token, which carries repository
-  scopes and no package scope, so it failed at login with `unauthorized`
-  before ever building the image. Registry login and push are now GitHub-only:
-  measurement showed no credential available to a Gitea run can push here —
-  an agent token answers `200` on `/v2/` (so `docker login` would *succeed*)
-  while the registry's token endpoint refuses it for every scope including
-  bare pull. Attempting the push would log in cleanly and then fail, which is
-  a worse signal than skipping. Granting package scope is an owner decision
-  (automatethethings#5). The image is still built and still gated on Trivy
-  CRITICAL/HIGH **on both hosts**, so the security gate is unchanged; only
-  publication is skipped, and the run summary says so rather than leaving it
-  to be inferred from a green run.
+  scopes and no package scope, so it failed at login with `unauthorized` before
+  ever building the image. Registry login and push are now GitHub-only. The
+  image is still built and still gated on Trivy CRITICAL/HIGH **on both hosts**,
+  so the security gate is unchanged; only publication is skipped, and the run
+  summary says so rather than leaving it to be inferred from a green run.
 - The release job's Trivy CLI install no longer resolves its version through
   the unauthenticated `api.github.com` endpoint, which rate-limits and fails
   closed. It uses the upstream install script, as `ci.yml` already did.
@@ -441,8 +448,7 @@ MINOR is where added API and behaviour changes live
 MINOR rather than PATCH: this release adds exported API
 (`noiseproto.ErrFIPSUnsupported`, `bootstrap.ErrFIPSUnsupported`) and changes
 behaviour in `-tags fips` builds. Pre-1.0, MINOR is where added API and
-behaviour changes live (conventions/release-versioning.md §1). Default
-(untagged) builds are unaffected.
+behaviour changes live. Default (untagged) builds are unaffected.
 
 ### Removed in FIPS builds
 
@@ -479,14 +485,14 @@ Why this is an exclusion rather than a fix: Noise_NK speaks
 names the DH function in the protocol identifier and §5.3 hashes it into the
 handshake transcript, and `flynn/noise` v1.1.0 exports exactly one `DHFunc`, so
 X25519 cannot be substituted without defining a different, non-interoperable
-protocol. SP 800-56A Rev. 3 does not approve it. See [docs/fips.md](docs/fips.md).
+protocol. SP 800-56A Rev. 3 does not approve it. See [FIPS 140-3 mode](docs/fips/architecture.md).
 
 Restoring the capability on an approved P-256 DH is tracked as issue #10.
 
 ### Added
 - `noiseproto.ErrFIPSUnsupported` and `bootstrap.ErrFIPSUnsupported`, returned
   by the X25519 paths in FIPS builds.
-- `docs/fips.md` recording the Noise_NK FIPS exemption and its citations.
+- A FIPS page recording the Noise_NK FIPS exemption and its citations.
 - `make test-fips`, mirroring the CI FIPS job.
 - `validate` job in the release workflow: a tag whose `VERSION` file or
   CHANGELOG heading does not match is now rejected before anything publishes.
@@ -529,9 +535,8 @@ Restoring the capability on an approved P-256 DH is tracked as issue #10.
   instead of returning a string.
 
 ### Added
-- `github.com/awnumar/memguard` v0.23.0 as a direct dependency -- the
-  portfolio's protected-memory primitive -- and `ErrInvalidBufferSize` for an
-  undersized hex destination.
+- `github.com/awnumar/memguard` v0.23.0 as a direct dependency, for protected
+  memory, and `ErrInvalidBufferSize` for an undersized hex destination.
 
 ## [0.1.3-alpha] - 2026-08-17
 
@@ -543,30 +548,28 @@ Restoring the capability on an approved P-256 DH is tracked as issue #10.
   `TOFURejectedError`, `ErrTOFUCaptureFailed` to `TOFUCaptureFailedError`,
   and `ErrTOFUPinStoreRequired` to `TOFUPinStoreRequiredError`.
 
-  **Recorded deviation:** under conventions/release-versioning.md §1 a
-  breaking change pre-1.0 belongs in a MINOR bump, so this should have been
-  v0.2.0-alpha rather than v0.1.3-alpha. The tag is immutable and is left as
-  published; it is noted here so the history is not silently wrong.
-- Adopted `ci-template` v1 with the mandatory security suite (gosec,
-  govulncheck, `go mod verify`, Trivy), and the FIPS 140-3 build-and-test gate.
+  **Versioning note:** a breaking change pre-1.0 belongs in a MINOR bump, so
+  this should have been v0.2.0-alpha rather than v0.1.3-alpha. The tag is
+  immutable and is left as published; it is noted here so the history is not
+  silently wrong.
+- CI gains a security suite (gosec, govulncheck, `go mod verify`, Trivy), and
+  the FIPS 140-3 build-and-test gate.
 - Toolchain moved to go 1.26.6 for the stdlib fixes in GO-2026-6218 and
   GO-2026-6090; `golang.org/x/net` to v0.57.0 for CVE-2026-46600.
 - `errorlint` and `goconst` findings resolved alongside the `errname` rename.
 
 ### Added
 - Containerised integration suite wired into the CI gate.
-- `release-alpha` and `deps-latest` Makefile targets
-  (conventions/dependency-resolution.md).
-- Codex PR-review SDLC, task-worker and claude-review workflows
-  (conventions/sdlc.md §8); `.dockerignore`; `workflow_dispatch` trigger.
+- `release-alpha` and `deps-latest` Makefile targets.
+- Automated pull request review and task workflows; `.dockerignore`;
+  `workflow_dispatch` trigger.
 - `GOWORK=off` exported in CI, so builds are immune to stray `go.work` files.
 
 ## [0.1.2-alpha] - 2026-08-13
 
 ### Changed
-- Cross-repo Go dependencies resolve from Gitea as tagged modules rather than
-  through filesystem paths, as part of the portfolio-wide
-  dependency-resolution cutover (conventions/dependency-resolution.md).
+- Cross-repo Go dependencies resolve as tagged modules rather than through
+  filesystem paths.
 
 ## [0.1.1-alpha] - 2026-02-19
 

@@ -1,14 +1,13 @@
 ### Changed
 
 - **BREAKING: `pkg/noiseproto` holds Noise static keys in go-enclave, and
-  `memguard` leaves `go.mod`** (#7, owner rulings 2026-08-23 and 2026-09-22;
-  second PR of the go-enclave adoption wave after #19). `StaticKey`'s private
-  scalar moves from a memguard `LockedBuffer` to a go-enclave `MemoryEnclave`,
-  admitted against the process's locked-memory budget
-  (`enclave.ProcessAllocator`) and frozen read-only once filled. An exhausted
-  budget is now a returned error, `noiseproto.ErrProtectedMemory` wrapping
-  `enclave.ErrBudgetExhausted` or `enclave.ErrLockedMemoryUnavailable`, where
-  memguard purged every protected buffer in the process and panicked.
+  `memguard` leaves `go.mod`** (#7, following #19). `StaticKey`'s private scalar
+  moves from a memguard `LockedBuffer` to a go-enclave `MemoryEnclave`, admitted
+  against the process's locked-memory budget (`enclave.ProcessAllocator`) and
+  frozen read-only once filled. An exhausted budget is now a returned error,
+  `noiseproto.ErrProtectedMemory` wrapping `enclave.ErrBudgetExhausted` or
+  `enclave.ErrLockedMemoryUnavailable`, where memguard purged every protected
+  buffer in the process and panicked.
 
   **Exported surface that changed.**
   - `StaticKey` no longer embeds `noise.DHKey`, so there is no `Private` or
@@ -46,5 +45,5 @@
   heap copy of the static scalar per X25519 operation. `x/crypto/curve25519`
   delegates to `crypto/ecdh.NewPrivateKey`, which clones the scalar. The key is
   in locked memory between operations, but it is not true that it never reaches
-  the heap. `docs/noise.md` lists every secret the Noise path touches and where
+  the heap. `docs/noise/engineering.md` lists every secret the Noise path touches and where
   each one lives.
