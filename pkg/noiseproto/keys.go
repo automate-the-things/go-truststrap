@@ -52,7 +52,7 @@ var readRandom = rand.Read
 // is never wiped and lives until the garbage collector reclaims it. That
 // happens for every key agreement a handshake performs with this key and once
 // when the public key is derived, and no API lets a caller lock or wipe that
-// copy. It is the Noise path's residual; see docs/noise.md.
+// copy. It is the Noise path's residual; see docs/noise/engineering.md.
 //
 // Every StaticKey must be released with Destroy once the key is no longer
 // needed. Destroy blocks until in-flight borrows return, but a handshake that

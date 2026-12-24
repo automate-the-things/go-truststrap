@@ -250,7 +250,7 @@ test-cli: ## Run CLI tests
 # Mirrors the CI `fips` job exactly. GODEBUG=fips140=only makes the Go
 # Cryptographic Module reject non-approved algorithms instead of merely
 # permitting them, and -tags fips compiles out the Noise_NK method, whose
-# protocol-mandated X25519 the module refuses. See docs/fips.md.
+# protocol-mandated X25519 the module refuses. See docs/fips/architecture.md.
 #
 # -race is deliberately omitted: this target answers "does anything on a tested
 # path use non-approved cryptography", which is what the compliance gate asks.
@@ -462,7 +462,7 @@ test-sdk-kotlin: ## Build and test the Kotlin SDK with the host's Gradle (>= 9)
 	fi
 	@$(GRADLE) --project-dir sdk/kotlin --no-daemon test
 
-# The public-releasability gate (docs/release/public-releasability.md). `make
+# The public-releasability gate (docs/public-releasability/engineering.md). `make
 # test` already runs it as part of ./...; this target runs it alone, which is
 # what to reach for before a release candidate is cut.
 check-releasability: ## Fail on lab values or internal-only files in the tracked tree

@@ -12,7 +12,7 @@ import "github.com/flynn/noise"
 // SP 800-56A Rev. 3 and which the Go Cryptographic Module rejects under
 // GODEBUG=fips140=only. Refusing here keeps every exported type and function
 // of this package available to callers while guaranteeing that a FIPS build
-// performs no X25519 operation. See docs/fips.md.
+// performs no X25519 operation. See docs/fips/engineering.md.
 
 // nkCipherSuite always returns ErrFIPSUnsupported in a FIPS build. It is a
 // variable for the same reason as its non-FIPS counterpart in dh.go.

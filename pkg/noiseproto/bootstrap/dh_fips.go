@@ -11,8 +11,9 @@ import "github.com/flynn/noise"
 // mandates X25519 key agreement, which is not an approved scheme under
 // SP 800-56A Rev. 3 and which the Go Cryptographic Module rejects under
 // GODEBUG=fips140=only. A server can still be constructed and started, and a
-// client can still be constructed and dial; the handshake is where the refusal
-// surfaces. See docs/fips.md.
+// client can still be constructed; a client's Connect refuses the Noise suite
+// before it dials, and a server refuses it at the handshake. See
+// docs/fips/engineering.md.
 
 // nkCipherSuite always returns ErrFIPSUnsupported in a FIPS build. It is a
 // variable for the same reason as its non-FIPS counterpart in dh.go.

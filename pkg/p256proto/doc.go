@@ -16,7 +16,7 @@
 // construction Go exposes to third-party code is cipher.NewGCMWithRandomNonce,
 // which refuses a caller-supplied nonce and prepends its own. No approved AEAD
 // can drive a Noise cipher state, so the approved path is a separate protocol.
-// See docs/approved-handshake.md for the full design and the measurements
+// See docs/approved-handshake/architecture.md for the full design and the measurements
 // behind it.
 //
 // The same code runs in FIPS and non-FIPS builds and produces byte-identical

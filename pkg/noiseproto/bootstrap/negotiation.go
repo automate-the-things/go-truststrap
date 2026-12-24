@@ -15,7 +15,7 @@ import (
 // The bootstrap wire negotiates one of two suites per connection. The suite
 // bytes are p256proto's reserved identifiers, re-exported here so the wire is
 // single-sourced and the two packages can never disagree on a value. See
-// docs/bootstrap-negotiation.md.
+// docs/suite-negotiation/architecture.md.
 const (
 	// SuiteNoiseNK selects Noise_NK_25519_ChaChaPoly_SHA256 (not FIPS-approved).
 	SuiteNoiseNK = p256proto.SuiteNoiseNK
@@ -38,7 +38,7 @@ const (
 // that drives the Noise handshake itself, rather than through Client, must use
 // it for both so the bytes match the server's prologue and a tampered header
 // breaks the transcript. The returned slice is a fresh copy. See
-// docs/bootstrap-negotiation.md.
+// docs/suite-negotiation/engineering.md.
 func NoiseSuiteHeader() []byte {
 	return []byte{protocolVersion, SuiteNoiseNK}
 }

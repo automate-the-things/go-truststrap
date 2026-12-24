@@ -61,10 +61,10 @@ var (
 
 	// ErrFIPSUnsupported indicates the Noise_NK suite (0x01) needs X25519 key
 	// agreement, which is refused whenever FIPS is enforced: a "fips" build (see
-	// docs/fips.md) or a process running under GODEBUG=fips140=only. The
+	// docs/fips/engineering.md) or a process running under GODEBUG=fips140=only. The
 	// negotiation returns it before any key agreement -- the client refuses to
 	// offer Noise, and the server refuses to accept it -- so a downgrade to
-	// Noise is unreachable against a FIPS peer. See docs/bootstrap-negotiation.md.
+	// Noise is unreachable against a FIPS peer. See docs/suite-negotiation/architecture.md.
 	ErrFIPSUnsupported = errors.New("bootstrap: X25519 is unavailable under FIPS; the P-256 suite is required")
 
 	// ErrUnsupportedSuite indicates the client's first frame declared a suite

@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/curve25519"
 )
 
-// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips.md.
+// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips/engineering.md.
 
 // Every assertion about private material in this file runs inside a borrow of
 // the enclave that holds it: tests may not copy secrets out of protected

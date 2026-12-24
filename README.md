@@ -10,7 +10,7 @@
 - **SPKI Pinning**: TLS with a SHA-256 SubjectPublicKeyInfo pin. [Architecture](docs/spki-pinning/architecture.md)
 - **Direct HTTPS**: an HTTPS request with Go's default TLS settings. [Architecture](docs/direct-https/architecture.md)
 - **TOFU**: trust-on-first-use, opt-in. [Semantics and caveat](#tofu-semantics-and-security-caveat)
-- **Embedded**: an in-process call with no network. [Bootstrap methods](#bootstrap-methods)
+- **Embedded**: an in-process call with no network. [Engineering](docs/embedded/engineering.md)
 - **Bootstrap server**: `truststrap serve` serves a CA bundle over Noise. [User guide](docs/bootstrap-server/user.md)
 - **FIPS 140-3 mode**: a build in which the library's Noise method uses the approved P-256 handshake. [Architecture](docs/fips/architecture.md)
 - **CLI**: fetches bundles, generates and shows Noise keys, shows SPKI pins, and generates and verifies TLSA records. [Reference](docs/cli/cli.md)
@@ -448,6 +448,7 @@ assets/                      logo.svg, the project logo
 | Approved handshake | [architecture](docs/approved-handshake/architecture.md), [engineering](docs/approved-handshake/engineering.md) |
 | SPKI pinning | [architecture](docs/spki-pinning/architecture.md), [engineering](docs/spki-pinning/engineering.md), [CLI](docs/spki-pinning/cli.md), [user guide](docs/spki-pinning/user.md) |
 | Direct HTTPS | [architecture](docs/direct-https/architecture.md), [engineering](docs/direct-https/engineering.md) |
+| Embedded | [engineering](docs/embedded/engineering.md) |
 | Bootstrap server | [user guide](docs/bootstrap-server/user.md), [CLI](docs/bootstrap-server/cli.md), [engineering](docs/bootstrap-server/engineering.md) |
 | FIPS 140-3 mode | [architecture](docs/fips/architecture.md), [engineering](docs/fips/engineering.md) |
 | CLI | [reference](docs/cli/cli.md), [installation](docs/cli/user.md) |

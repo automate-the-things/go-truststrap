@@ -16,6 +16,7 @@ go-truststrap is a standalone Go library for PKI trust bootstrapping. It provide
 | `approved-handshake` | The `TSBOOT1_P256_AESGCM_SHA256` handshake | [architecture](approved-handshake/architecture.md), [engineering](approved-handshake/engineering.md) |
 | `spki-pinning` | TLS with a SHA-256 SubjectPublicKeyInfo pin | [architecture](spki-pinning/architecture.md), [engineering](spki-pinning/engineering.md), [cli](spki-pinning/cli.md), [user](spki-pinning/user.md) |
 | `direct-https` | An HTTPS request with Go's default TLS settings | [architecture](direct-https/architecture.md), [engineering](direct-https/engineering.md) |
+| `embedded` | Reading the bundle from a provider in the same process | [engineering](embedded/engineering.md) |
 | `bootstrap-server` | Serving a CA bundle, and running the server under systemd or Docker | [user](bootstrap-server/user.md), [cli](bootstrap-server/cli.md), [engineering](bootstrap-server/engineering.md) |
 | `fips` | Building, running and testing under the Go Cryptographic Module | [architecture](fips/architecture.md), [engineering](fips/engineering.md) |
 | `cli` | Installing the CLI, global flags, configuration sources and exit codes | [cli](cli/cli.md), [user](cli/user.md) |

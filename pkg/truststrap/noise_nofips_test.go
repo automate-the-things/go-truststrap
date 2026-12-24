@@ -19,7 +19,7 @@ import (
 	noiseboot "github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
 )
 
-// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips.md.
+// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips/engineering.md.
 
 func TestNoiseBootstrapper_FetchCABundle_Success(t *testing.T) {
 	bundle := newTestCertBundle(t)

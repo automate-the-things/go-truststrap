@@ -32,7 +32,7 @@ The caller can replace this order. A method without configuration is skipped.
 Two other bootstrappers are outside the default order:
 
 - **Trust on first use (TOFU)** is opt-in. It runs only when it is both configured and named in the method order, so a TOFU configuration alone never causes a fallback to trust-on-first-use.
-- **Embedded** is an in-process call and is not an AutoBootstrapper method.
+- **[Embedded](../embedded/engineering.md)** is an in-process call and is not an AutoBootstrapper method.
 
 ## How It Works
 
