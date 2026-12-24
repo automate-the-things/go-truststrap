@@ -344,6 +344,70 @@ Consequences for callers:
   each handshake.
   See [sizing locked memory](../bootstrap-server/engineering.md#sizing-locked-memory).
 
+### Sessions
+
+`noiseproto.Session` runs a Noise handshake over a transport that you supply. It supports the patterns `noise.HandshakeNK` and `noise.HandshakeXX` from `github.com/flynn/noise`. Most programs use the client and server above instead.
+
+```go
+import (
+    "errors"
+
+    "github.com/flynn/noise"
+
+    "github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
+)
+
+// roundTrip is your transport: it sends one message and returns the reply.
+func handshake(serverPublicKey, prologue []byte, roundTrip func([]byte) ([]byte, error)) (*noiseproto.Session, error) {
+    session, err := noiseproto.NewSession(&noiseproto.SessionConfig{
+        Pattern:       noise.HandshakeNK,
+        PeerStaticKey: serverPublicKey,
+        IsInitiator:   true,
+        Prologue:      prologue, // must be the same on both sides
+    })
+    if err != nil {
+        return nil, err
+    }
+    if err := run(session, roundTrip); err != nil {
+        session.Destroy()
+        return nil, err
+    }
+    return session, nil // the caller calls Destroy when it is finished
+}
+
+func run(session *noiseproto.Session, roundTrip func([]byte) ([]byte, error)) error {
+    if err := session.InitHandshake(); err != nil {
+        return err
+    }
+    msg1, _, err := session.HandshakeMessage(nil) // the initiator starts with nil
+    if err != nil {
+        return err
+    }
+    msg2, err := roundTrip(msg1)
+    if err != nil {
+        return err
+    }
+    _, done, err := session.HandshakeMessage(msg2)
+    if err != nil {
+        return err
+    }
+    if !done {
+        return errors.New("handshake is not complete")
+    }
+    return nil
+}
+```
+
+- When `done` is true, `Encrypt` and `Decrypt` work. Before that they return `ErrSessionNotReady`.
+- NK has two handshake messages and XX has three. If `HandshakeMessage` returns a message, send it even when `done` is true.
+- NK needs `PeerStaticKey` on the initiator. With XX it is optional: when it is set, a different peer key fails with `ErrStaticKeyMismatch`; when it is not set, check `PeerStaticPublicKey` yourself after the handshake.
+- An NK responder sets `LocalStaticKey` to its persistent key. When the field is nil, `NewSession` generates a new key, which the initiator does not know.
+- The session does not frame messages. Your transport must deliver each message whole.
+- Call `SetPrologue`, if you use it, before `InitHandshake`.
+- One message carries at most `MaxMessageSize` (65519) bytes of plaintext.
+- Messages must be decrypted in the order in which they were encrypted.
+- In a FIPS build `InitHandshake` returns `ErrFIPSUnsupported`. `NewSession` returns it too when it would have to generate a key.
+
 ### Channel Binding
 
 A completed `noiseproto.Session` exposes its Noise handshake hash:
