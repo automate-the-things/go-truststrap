@@ -9,7 +9,7 @@
 - **Noise**: fetches over an encrypted channel with a pre-shared responder public key. [Architecture](docs/noise/architecture.md)
 - **SPKI Pinning**: TLS with a SHA-256 SubjectPublicKeyInfo pin. [Architecture](docs/spki-pinning/architecture.md)
 - **Direct HTTPS**: an HTTPS request with Go's default TLS settings. [Architecture](docs/direct-https/architecture.md)
-- **TOFU**: trust-on-first-use, opt-in. [Architecture](docs/tofu/architecture.md)
+- **TOFU**: trust-on-first-use, opt-in. [Semantics and caveat](#tofu-semantics-and-security-caveat)
 - **Embedded**: an in-process call with no network. [Engineering](docs/embedded/engineering.md)
 - **Bootstrap server**: `truststrap serve` serves a CA bundle over Noise. [User guide](docs/bootstrap-server/user.md)
 - **FIPS 140-3 mode**: a build in which the library's Noise method uses the approved P-256 handshake. [Architecture](docs/fips/architecture.md)
@@ -307,11 +307,18 @@ or under `GODEBUG=fips140=only`.
 
 ### TOFU Semantics and Security Caveat
 
-`TOFUBootstrapper` records the server's public key the first time a client contacts it, and uses that record as the pin for later fetches.
+`TOFUBootstrapper` implements trust-on-first-use SPKI pinning:
 
-**Security caveat**: nothing authenticates the first connection. Whoever answers it chooses the key that is stored. Use TOFU only when no stronger method is available at first contact and the first connection is unlikely to be intercepted. Set a `ConfirmFunc` to check a new pin, and keep pins in durable storage.
+1. **First connection**: a TLS handshake is performed solely to capture the server's leaf certificate SPKI pin. No application data is exchanged over this unverified connection. The captured pin is passed to an optional `ConfirmFunc` before being persisted via the `PinStore` interface; without a `ConfirmFunc` the pin is accepted with a warning in the log.
+2. **Subsequent connections**: the stored pin is retrieved and used for the SPKI pin check, as in `SPKIBootstrapper`. On a pin mismatch, the TOFU method returns an error; a later connection does not update the stored pin.
 
-See [TOFU architecture](docs/tofu/architecture.md) and [TOFU engineering](docs/tofu/engineering.md).
+**Security caveat**: the first connection is by definition unauthenticated. An attacker who can intercept the initial dial can substitute their own certificate. TOFU is appropriate only when:
+- A stronger method (DANE, Noise, SPKI) is unavailable at the time of first contact, AND
+- The environment is trusted enough that the first dial is unlikely to be intercepted (e.g. a provisioning VLAN, localhost, or a private network segment).
+
+Downstream projects should back the `PinStore` interface with replicated, durable storage (e.g. a Raft KV store) so pins are consistent across cluster members and survive process restarts. `MemoryPinStore` is provided for ephemeral processes and unit tests.
+
+`MethodTOFU` is intentionally absent from `DefaultMethodOrder`. It participates in `AutoBootstrapper` only when the caller explicitly includes it in `MethodOrder` and provides a non-nil `TOFUConfig`, preventing an accidental fallback to TOFU.
 
 ## Architecture
 
@@ -441,7 +448,6 @@ assets/                      logo.svg, the project logo
 | Approved handshake | [architecture](docs/approved-handshake/architecture.md), [engineering](docs/approved-handshake/engineering.md) |
 | SPKI pinning | [architecture](docs/spki-pinning/architecture.md), [engineering](docs/spki-pinning/engineering.md), [CLI](docs/spki-pinning/cli.md), [user guide](docs/spki-pinning/user.md) |
 | Direct HTTPS | [architecture](docs/direct-https/architecture.md), [engineering](docs/direct-https/engineering.md) |
-| TOFU | [architecture](docs/tofu/architecture.md), [engineering](docs/tofu/engineering.md) |
 | Embedded | [engineering](docs/embedded/engineering.md) |
 | Bootstrap server | [user guide](docs/bootstrap-server/user.md), [CLI](docs/bootstrap-server/cli.md), [engineering](docs/bootstrap-server/engineering.md) |
 | FIPS 140-3 mode | [architecture](docs/fips/architecture.md), [engineering](docs/fips/engineering.md) |
