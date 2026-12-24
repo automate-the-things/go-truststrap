@@ -58,7 +58,7 @@ func TestFIPS_ApprovedConstructionsAreTheOnesAvailable(t *testing.T) {
 	t.Run("cipher.NewGCM is refused, which is why the wire carries a nonce", func(t *testing.T) {
 		if _, err := cipher.NewGCM(block); err == nil {
 			t.Fatal("cipher.NewGCM succeeded under fips140=only; the design note in " +
-				"docs/approved-handshake.md is now stale and a counter-nonce suite may be possible")
+				"docs/approved-handshake/architecture.md is now stale and a counter-nonce suite may be possible")
 		}
 	})
 

@@ -22,7 +22,7 @@
 // it was load-bearing and nothing prevented any of it. This is what prevents
 // the repeat. The rule and its model are go-quicbaas's
 // docs/release/public-releasability.md; this repository's copy of the page is
-// docs/release/public-releasability.md.
+// docs/public-releasability/engineering.md.
 //
 // WHAT IS REPORTED, and why each class is a leak rather than a style problem:
 //

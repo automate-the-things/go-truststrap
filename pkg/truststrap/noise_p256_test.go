@@ -91,7 +91,7 @@ func startTestP256NoiseServer(t *testing.T, bundlePEM []byte) (*noiseboot.Server
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		// Only a nil Stop proves every handshake worker exited; the responder
-		// key's locked pages must be retained otherwise. See docs/noise.md.
+		// key's locked pages must be retained otherwise. See docs/noise/engineering.md.
 		if err := srv.Stop(ctx); err == nil {
 			static.Destroy()
 		}
