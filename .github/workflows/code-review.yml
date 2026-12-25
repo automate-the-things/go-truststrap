@@ -928,6 +928,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
     # LOCAL: hosted on github.com; the self-hosted runner hook refuses pull_request_target.
@@ -1610,6 +1611,7 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.runner.outputs.route != 'claude'
       && (github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner'))
       && 'Code Review (codex)' || 'Codex review' }}
@@ -1625,6 +1627,7 @@ jobs:
       || (needs.scope.outputs.code == 'false' && needs.runner.outputs.codex_runner != 'absent'))
       && (github.server_url != 'https://github.com'
       || github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner'))
       && (github.server_url == 'https://github.com'
@@ -5854,6 +5857,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
       && 'Code Review (codex)' || 'Code Review (not requested)' }}
@@ -5868,6 +5872,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
     # v5.12.2: one gate per head. A newer event's gate cancels an older one, ...

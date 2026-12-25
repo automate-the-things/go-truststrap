@@ -510,7 +510,13 @@ def main():
     check(review_runs(src, context("ready_for_review" if v5205(src) else "opened", (), "false", "false")),
           "J1 a non-code PR runs the review job without labels")
     check(not review_runs(src, context("opened", (), "false", "false", draft=True)), "J2 a non-code draft does not")
-    check(not review_runs(src, context("opened", ready, "true", "false")), "J3 a code PR off a row branch does not")
+    # An opened or reopened event is a review round like synchronize: the guard accepts
+    # both, so the review job runs on them, off a row branch too (v5.21.0).
+    for action in ("opened", "reopened"):
+        check(review_runs(src, context(action, ready, "true", "false")),
+              f"J3 a code PR off a row branch: {action} runs the review job")
+        check(review_runs(src, context(action, (), "true", "false")),
+              f"J3 an unlabelled code PR: {action} runs the review job")
     check(review_runs(src, context("synchronize", ready, "true", "true")), "J4 a labelled code row PR does")
     # v5.21.0 (Tenant): on GitHub a code head is reviewed with no label and on any branch.
     check(review_runs(src, context("synchronize", (), "true", "true")), "J5 an unlabelled code row PR does too (v5.21.0)")
