@@ -1,50 +1,17 @@
-# Noise_NK Bootstrap
+# Noise Bootstrap: Engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-10-09
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-## Overview
+How to use the Noise bootstrap method from Go, and what the code guarantees.
+The design is in [architecture.md](architecture.md) and the commands in
+[cli.md](cli.md).
 
-The Noise bootstrap method uses the [Noise Protocol Framework](https://noiseprotocol.org/) NK handshake pattern to establish an authenticated, encrypted channel over raw TCP. The client needs only the server's 32-byte Curve25519 static public key (distributed out-of-band) to authenticate the server. No TLS or PKI is required.
-
-This is the preferred method for structurally secure bootstrapping when DANE/DNSSEC is not available.
-
-> **Refused in FIPS builds.** `Noise_NK_25519_ChaChaPoly_SHA256` mandates X25519, which the Go Cryptographic Module rejects under `GODEBUG=fips140=only`. Building with `-tags fips` makes the handshake fail with `ErrFIPSUnsupported` rather than perform key agreement; the API is otherwise unchanged. The approved `TSBOOT1_P256_AESGCM_SHA256` suite runs over the same listener, the same client and the same facade — pin the responder's P-256 key instead. See [FIPS 140-3 Mode](fips.md) and [bootstrap-negotiation.md](bootstrap-negotiation.md).
-
-## How It Works
-
-The NK pattern ("N" = no static key for initiator, "K" = known static key for responder) provides one-way authentication: the client authenticates the server using its pre-shared public key.
-
-```
-Client (initiator)                Server (responder)
-  |                                 |
-  |-- TCP connect ----------------->|
-  |                                 |
-  |-- msg1 [e, es] --------------->|  Client sends ephemeral key, computes shared secret
-  |<-- msg2 [e, ee] ---------------|  Server sends ephemeral key, completes handshake
-  |                                 |
-  |== Encrypted channel ============|
-  |                                 |
-  |-- {get_ca_bundle request} ---->|  Encrypted JSON request
-  |<-- {CA bundle response} -------|  Encrypted JSON response
-  |                                 |
-  [Close]
-```
-
-**Cipher suite**: Curve25519 + ChaChaPoly + SHA-256
-
-After the 2-message handshake, both sides have symmetric encryption keys derived from the Diffie-Hellman exchange. The handshake state is cleared after completion for forward secrecy.
-
-## Pre-Shared Key Distribution
-
-The server's 32-byte Curve25519 public key must be distributed to clients before bootstrap:
-
-- Embedded in provisioning images or configuration management
-- Delivered via QR code during physical device enrollment
-- Included in signed firmware images
-- Published in a secure channel (e.g., internal wiki, sealed envelope)
-
-The key is a hex-encoded 64-character string. Only the public key is distributed -- the server's private key never leaves the server.
+| Package | Use it for |
+|---|---|
+| `pkg/truststrap` | `NoiseBootstrapper`: fetch a bundle with hex keys |
+| `pkg/noiseproto/bootstrap` | The server, and the client under the facade |
+| `pkg/noiseproto` | Curve25519 static keys, and Noise sessions of your own |
 
 ## Configuration
 
@@ -65,7 +32,10 @@ type ServerConfig struct {
 }
 ```
 
-At least one of `StaticKey` and `P256StaticKey` is required.
+At least one of `StaticKey` and `P256StaticKey` is required. The server borrows
+both keys and never destroys them. A nil `Logger` uses `slog.Default()`. Limits
+and their bounds are in
+[server limits](../bootstrap-server/engineering.md#server-limits).
 
 ### Client
 
@@ -75,15 +45,20 @@ type ClientConfig struct {
     ServerStaticKey     []byte        // Server's 32-byte Curve25519 public key (Noise suite)
     ServerP256StaticKey []byte        // Server's 65-byte uncompressed P-256 point (approved suite)
     Suite               byte          // 0x01 / 0x02; zero selects per policy
-    ConnectTimeout      time.Duration // TCP connect deadline (default: 10s)
+    ConnectTimeout      time.Duration // TCP dial; see below (default: 10s)
     OperationTimeout    time.Duration // Request/response deadline after the handshake (default: 10s)
     Logger              *slog.Logger  // Structured logger (optional)
 }
 ```
 
 At least one server key is required, and the client offers exactly one suite per
-connection. See [bootstrap-negotiation.md](bootstrap-negotiation.md) for the
-selection policy and why there is no negotiation round-trip to strip.
+connection. The suite is chosen before dialing, so a selection that cannot run
+fails without opening a connection. See the
+[suite selection policy](../suite-negotiation/architecture.md#suite-selection-policy).
+
+The two timeouts are fallbacks for a context without a deadline, with one
+exception: `ConnectTimeout` always bounds the TCP dial. When the context has a
+deadline, that deadline governs the handshake and the request.
 
 ### Facade
 
@@ -115,7 +90,8 @@ type NoiseConfig struct {
   Availability is probed — the transport tries the X25519 path itself — so
   `-tags fips` and `GODEBUG=fips140=only` both refuse Noise while the permissive
   `GODEBUG=fips140=on` keeps it. An unavailable suite is skipped, never
-  substituted for a suite the caller pinned. See [FIPS 140-3 Mode](fips.md).
+  substituted for a suite the caller pinned. See
+  [FIPS 140-3 mode](../fips/architecture.md).
 - `AutoBootstrapper`'s Noise arm takes the same `NoiseConfig` and therefore the
   same selection.
 - Each `FetchCABundle` owns the connection it opens and closes it before
@@ -128,9 +104,13 @@ type NoiseConfig struct {
   caller's context interrupts the fetch the same way, and the fetch then
   reports the context's error. Either arrives as a `NoiseInterruptedError`
   whose `Reason` is `ErrClosed` or the context's error and whose `Err` is the
-  transport's `bootstrap.ErrClientClosed`, so `errors.Is` matches any of them.
+  transport's error, so `errors.Is` matches both. The transport's error is
+  usually `bootstrap.ErrClientClosed`; it is `bootstrap.ErrConnectionFailed`
+  when the dial was cancelled.
   The bootstrapper is reusable afterwards, and `Close` with nothing in flight
   is a no-op.
+- A certificate in the response that is not valid base64 is skipped with a
+  warning; the fetch continues.
 
 ## Go API
 
@@ -138,6 +118,10 @@ type NoiseConfig struct {
 
 ```go
 import (
+    "context"
+    "fmt"
+    "time"
+
     "github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
     "github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
 )
@@ -174,20 +158,15 @@ fmt.Printf("Server public key: %x\n", key.PublicBytes())
 
 // Stop reports the drain. Only a nil return proves every handshake worker
 // exited, and only then is it safe to unmap the key's locked pages: on
-// ErrShutdownIncomplete a worker may still be reading them, so the key is
-// retained and process exit reclaims it.
+// any error a worker may still be reading them, so the key is retained and
+// process exit reclaims it.
 stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 defer cancel()
 
-switch err := server.Stop(stopCtx); {
-case err == nil:
-    key.Destroy()
-case errors.Is(err, bootstrap.ErrShutdownIncomplete):
-    slog.Warn("shutdown incomplete, key material released at process exit")
-default:
-    key.Destroy()
-    return err
+if err := server.Stop(stopCtx); err != nil {
+    return err // Keep the key mapped.
 }
+key.Destroy()
 ```
 
 ### Server lifecycle contract
@@ -196,7 +175,7 @@ default:
   `ErrServerAlreadyStarted`, whether the server is running or already stopped.
   A `Start` that fails to bind installs nothing and does not consume the
   Server, so a caller may retry on another address.
-- **`Stop`'s error is a safety certificate, not a status line.** `nil` means
+- **`Stop`'s error decides whether the key may be destroyed.** `nil` means
   every handshake worker exited; `ErrShutdownIncomplete` means the drain
   deadline expired first and material those workers read — notably the static
   key's protected pages — must be retained rather than destroyed.
@@ -211,7 +190,11 @@ default:
 ### Client
 
 ```go
-import "github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
+import (
+    "fmt"
+
+    "github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
+)
 
 client, err := bootstrap.NewClient(&bootstrap.ClientConfig{
     ServerAddr:      "kms.example.com:8445",
@@ -234,6 +217,17 @@ if err != nil {
 fmt.Printf("CA bundle:\n%s\n", resp.BundlePEM)
 ```
 
+The last two arguments of `GetCABundle` are the store type and algorithm
+filters; see [Request format](#request-format). A connection serves one request.
+For another, call `Close` and then `Connect` again.
+
+`Close` may be called from any goroutine. It interrupts a handshake or a request
+in flight, which then reports `ErrClientClosed`. It does not interrupt a dial:
+the `Connect` in progress fails with `ErrClientClosed` once the dial succeeds. Cancel
+the context to stop the dial itself. A request in flight honours the context's
+deadline but not its cancellation; use `Close` for that. `Connect` works again
+after `Close`.
+
 ### Key Management
 
 ```go
@@ -245,12 +239,21 @@ import (
 
 // Generate a new key pair
 key, err := noiseproto.GenerateStaticKey()
+if err != nil {
+    return err
+}
 defer key.Destroy()
 
 // Encode to hex for storage. The destination is caller-owned and should be
 // protected memory too: the hex form is as sensitive as the key itself.
 allocator, err := enclave.ProcessAllocator()
+if err != nil {
+    return err
+}
 buf, err := allocator.NewSized(noiseproto.HexKeySize)
+if err != nil {
+    return err
+}
 defer buf.Destroy()
 err = buf.WithBytes(func(hexKey []byte) error {
     if err := noiseproto.EncodeStaticKey(hexKey, key); err != nil {
@@ -264,18 +267,27 @@ err = buf.WithBytes(func(hexKey []byte) error {
     defer restored.Destroy()
     return nil
 })
+if err != nil {
+    return err
+}
 
 // Load from raw private key bytes
 loaded, err := noiseproto.LoadStaticKey(privateKeyBytes)
+if err != nil {
+    return err
+}
 defer loaded.Destroy()
 ```
+
+The CLI's key file defaults are listed in [cli.md](cli.md#key-files). Storing a
+P-256 key is covered in
+[suite negotiation](../suite-negotiation/engineering.md#p-256-static-key-persistence).
 
 ### Private Key Memory Protection
 
 `GenerateStaticKey`, `LoadStaticKey` and `DecodeStaticKey` place the private
 scalar in a [go-enclave](https://github.com/jeremyhahn/go-enclave)
-memory enclave -- the portfolio's protected-memory primitive -- admitted
-against the process's locked-memory budget (`enclave.ProcessAllocator`, which
+memory enclave, admitted against the process's locked-memory budget (`enclave.ProcessAllocator`, which
 `cmd/truststrap` sizes at startup). A generated scalar is drawn straight into
 the locked pages; a loaded or decoded one is copied or hex-decoded straight
 into them. The pages are then frozen read-only. The key never passes through an
@@ -297,16 +309,15 @@ Every secret the Noise path touches, and where it lives:
 | Static private scalar (the `StaticKey` itself) | Locked, frozen go-enclave pages, for the key's whole lifetime |
 | The `noise.DHKey` flynn/noise's `HandshakeState` retains | A slice **header** aliasing those same locked pages -- not a copy of the scalar. `Session` and the bootstrap server read through it only under a `WithDHKey` borrow, and the server drops the handshake state before its borrow ends |
 | The scalar during each X25519 operation | **Ordinary heap.** `x/crypto/curve25519` delegates to `crypto/ecdh`, whose `NewPrivateKey` copies the scalar into a heap allocation that is never wiped and lives until the garbage collector reclaims it. One such copy per key agreement using the static key, and one when the public key is derived. No API lets a caller lock or wipe it. |
-| Ephemeral private keys, DH outputs, chaining and cipher keys | **Ordinary heap**, inside flynn/noise's handshake and cipher states |
+| Ephemeral private keys, DH outputs, chaining and cipher keys | **Ordinary heap**, inside flynn/noise's handshake and cipher states. When the handshake completes the state is dropped, not zeroed, and stays in memory until the garbage collector reclaims it |
 | Hex-encoded key (key files) | Wherever the caller's buffer is; `cmd/truststrap` uses a go-enclave buffer |
 
 So the Noise static key is held in locked memory **between** operations, but it
 is **not** true that it never reaches the heap: each key agreement leaves one
 unwiped heap copy behind. That is the residual of the `flynn/noise` path, which
-this repository does not replace (never hand-roll cryptography); the
-approved suite in `pkg/p256proto` keeps its scalar in a single long-lived
+this repository does not replace. The approved suite in `pkg/p256proto` keeps its scalar in a single long-lived
 `crypto/ecdh` key instead of making a copy per handshake -- see
-[approved-handshake.md](approved-handshake.md).
+[approved handshake](../approved-handshake/engineering.md#protected-memory).
 
 Consequences for callers:
 
@@ -327,13 +338,79 @@ Consequences for callers:
 - Locked memory is a finite per-process resource (`RLIMIT_MEMLOCK` on Unix).
   An exhausted budget is a returned error (`ErrProtectedMemory` wrapping
   `enclave.ErrBudgetExhausted` or `enclave.ErrLockedMemoryUnavailable`), never a
-  process-wide purge. The Noise server allocates no locked memory per
-  connection: the only allocation is the static key, made once by its owner.
+  process-wide purge. With the Noise suite the server allocates no locked
+  memory per connection: the only allocation is the static key, made once by
+  its owner. The P-256 suite allocates its key schedule and transport keys for
+  each handshake.
+  See [sizing locked memory](../bootstrap-server/engineering.md#sizing-locked-memory).
+
+### Sessions
+
+`noiseproto.Session` runs a Noise handshake over a transport that you supply. It supports the patterns `noise.HandshakeNK` and `noise.HandshakeXX` from `github.com/flynn/noise`. Most programs use the client and server above instead.
+
+```go
+import (
+    "errors"
+
+    "github.com/flynn/noise"
+
+    "github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
+)
+
+// roundTrip is your transport: it sends one message and returns the reply.
+func handshake(serverPublicKey, prologue []byte, roundTrip func([]byte) ([]byte, error)) (*noiseproto.Session, error) {
+    session, err := noiseproto.NewSession(&noiseproto.SessionConfig{
+        Pattern:       noise.HandshakeNK,
+        PeerStaticKey: serverPublicKey,
+        IsInitiator:   true,
+        Prologue:      prologue, // must be the same on both sides
+    })
+    if err != nil {
+        return nil, err
+    }
+    if err := run(session, roundTrip); err != nil {
+        session.Destroy()
+        return nil, err
+    }
+    return session, nil // the caller calls Destroy when it is finished
+}
+
+func run(session *noiseproto.Session, roundTrip func([]byte) ([]byte, error)) error {
+    if err := session.InitHandshake(); err != nil {
+        return err
+    }
+    msg1, _, err := session.HandshakeMessage(nil) // the initiator starts with nil
+    if err != nil {
+        return err
+    }
+    msg2, err := roundTrip(msg1)
+    if err != nil {
+        return err
+    }
+    _, done, err := session.HandshakeMessage(msg2)
+    if err != nil {
+        return err
+    }
+    if !done {
+        return errors.New("handshake is not complete")
+    }
+    return nil
+}
+```
+
+- When `done` is true, `Encrypt` and `Decrypt` work. Before that they return `ErrSessionNotReady`.
+- NK has two handshake messages and XX has three. If `HandshakeMessage` returns a message, send it even when `done` is true.
+- NK needs `PeerStaticKey` on the initiator. With XX it is optional: when it is set, a different peer key fails with `ErrStaticKeyMismatch`; when it is not set, check `PeerStaticPublicKey` yourself after the handshake.
+- An NK responder sets `LocalStaticKey` to its persistent key. When the field is nil, `NewSession` generates a new key, which the initiator does not know.
+- The session does not frame messages. Your transport must deliver each message whole.
+- Call `SetPrologue`, if you use it, before `InitHandshake`.
+- One message carries at most `MaxMessageSize` (65519) bytes of plaintext.
+- Messages must be decrypted in the order in which they were encrypted.
+- In a FIPS build `InitHandshake` returns `ErrFIPSUnsupported`. `NewSession` returns it too when it would have to generate a key.
 
 ### Channel Binding
 
-A completed `noiseproto.Session` exposes its Noise handshake hash, the value
-the Noise specification designates for channel binding:
+A completed `noiseproto.Session` exposes its Noise handshake hash:
 
 ```go
 binding, err := session.ChannelBinding()
@@ -342,17 +419,8 @@ if err != nil {
 }
 ```
 
-Both ends of a handshake compute the same value and neither can choose it
-alone. Because the hash commits to the ephemeral keys as well as the static
-ones, it identifies the **session**, not the pair of identities: two handshakes
-between the same two keys produce different bindings.
-
-That is what makes it useful for binding an application-layer artefact -- a
-signature, an attestation, a challenge response -- to the connection it was
-produced on. A peer that relays a challenge onto a second session cannot pass
-the answer off as its own, because the answer commits to the other session's
-binding. A derivation over the static keys alone closes relaying to a different
-identity but cannot separate two concurrent sessions between the same keys.
+Why it identifies a session and not a pair of keys is in
+[architecture.md](architecture.md#channel-binding).
 
 Three properties of the accessor:
 
@@ -362,33 +430,40 @@ Three properties of the accessor:
   own binding.
 - The value is a digest over public handshake transcript data, not key
   material. It is safe to sign over or transmit, and holding onto it does not
-  weaken the forward secrecy that clearing the handshake state provides.
-
-## CLI Usage
-
-```bash
-# Generate a server key pair
-truststrap noise generate
-
-# Fetch CA bundle via Noise_NK
-truststrap noise fetch \
-  --server-addr kms.example.com:8445 \
-  --server-key <server-public-key-hex>
-
-# Show the server public key from a private key file
-truststrap noise show --key-file server.key
-```
+  weaken forward secrecy.
 
 ## Wire Protocol
 
-The Noise bootstrap protocol uses length-prefixed framing over TCP:
+Every message is one length-prefixed frame over TCP: a 2-byte big-endian
+length, then up to 65535 bytes of payload.
 
-- **Frame header**: 2 bytes, big-endian uint16 payload length
-- **Frame payload**: Up to 65535 bytes (Noise protocol maximum)
-- **Message format**: JSON-encoded `Request` and `Response` structs
-- **Encryption**: ChaChaPoly AEAD after handshake completion
+| Frame | Direction | Payload |
+|---|---|---|
+| 1 | client to server | `version (0x01)`, `suite`, then the suite's first handshake message |
+| 2 | server to client | The suite's second handshake message, without a header |
+| 3 | client to server | Encrypted JSON request |
+| 4 | server to client | Encrypted JSON response; the server then closes the connection |
 
-### Request Format
+The server checks the version first (`ErrUnsupportedVersion`), then the suite
+(`ErrUnsupportedSuite`). A first frame without the header is refused. For the
+Noise suite the two header bytes are not part of the Noise message: they are
+stripped and used as the Noise prologue. For the P-256 suite they belong to the
+handshake message itself. `NoiseSuiteHeader` returns the bytes for a program
+that drives the Noise handshake itself.
+
+The suite selects the AEAD of frames 3 and 4, and with it the overhead:
+
+| Suite | AEAD | Overhead per message | Largest JSON message |
+|---|---|---|---|
+| `0x01` | ChaCha20-Poly1305 | 16 bytes (tag) | 65519 bytes |
+| `0x02` | AES-GCM | 28 bytes (nonce and tag) | 65507 bytes |
+
+The response must fit in frame 4. It carries every certificate twice, in
+`bundle_pem` and in `certificates`. When it does not fit, the server logs
+`ErrFrameTooLarge` and closes the connection, and the client sees a failed read
+instead of an error message.
+
+### Request format
 
 ```json
 {
@@ -398,7 +473,16 @@ The Noise bootstrap protocol uses length-prefixed framing over TCP:
 }
 ```
 
-### Response Format
+| Field | Values |
+|---|---|
+| `method` | `get_ca_bundle`, the only method |
+| `store_type` | Optional: `root`, `intermediate`, `leaf` or `end-entity`, in any case |
+| `algorithm` | Optional: `RSA`, `ECDSA`, `Ed25519` or `DSA`, spelled exactly so |
+
+An unknown filter value matches no certificate. The result is an empty bundle,
+not an error.
+
+### Response format
 
 ```json
 {
@@ -410,11 +494,57 @@ The Noise bootstrap protocol uses length-prefixed framing over TCP:
 
 A failed request carries the reason in an `error` field instead.
 
-## Security Considerations
+## Errors
 
-- The NK pattern provides **server authentication only**. The server does not authenticate the client. This is appropriate for bootstrap because the CA bundle is public information.
-- Forward secrecy is achieved: ephemeral Diffie-Hellman keys are used, and the handshake state is zeroed after completion.
-- The server public key is the root of trust. If an attacker substitutes the public key, they can impersonate the server. Distribute it through a trusted channel.
-- Connection limits (`MaxConnections`) and timeouts protect against denial-of-service.
-- The Noise cipher suite (Curve25519 + ChaChaPoly + SHA-256) provides 128-bit security.
-- No certificates or certificate chains are involved in the transport layer -- trust is purely based on the Curve25519 key.
+| Error | Where | Meaning |
+|---|---|---|
+| `bootstrap.ClientError` | client | Carries the `Stage`, the `Kind` sentinel and the cause |
+| `bootstrap.ServerError` | client | The server answered with an `error` field |
+| `bootstrap.ErrAlreadyConnected` | client | `Connect` on a connected client |
+| `bootstrap.ErrConnectionFailed` | client | The dial or the exchange failed, or `GetCABundle` was called without a completed `Connect` |
+| `bootstrap.ErrHandshakeIncomplete` | client | The server's message did not complete the Noise handshake |
+| `truststrap.NoiseConfigError` | facade | Refused configuration; wraps `ErrInvalidConfig` |
+| `truststrap.NoiseFetchError` | facade | Failed fetch; `Op` names the stage; wraps `ErrFetchFailed` |
+| `noiseproto.ErrProtectedMemory` | keys | Locked memory could not be allocated or read |
+| `noiseproto.ErrStaticKeyMismatch` | session | The peer's static key is not the configured `PeerStaticKey` |
+
+`noiseproto.ErrFIPSUnsupported` and `bootstrap.ErrFIPSUnsupported` are separate
+sentinels. Match the one of the package you call.
+
+A connection refused by the rate limit or the connection limit is closed without
+a reply, so the client reports a handshake failure.
+
+## Testing
+
+Let the operating system choose the port, and read it back with `Addr`:
+
+```go
+server, err := bootstrap.NewServer(&bootstrap.ServerConfig{
+    ListenAddr: "127.0.0.1:0",
+    StaticKey:  key,
+    CABundler:  bundler,
+})
+if err != nil {
+    t.Fatal(err)
+}
+if err := server.Start(); err != nil {
+    t.Fatal(err)
+}
+t.Cleanup(func() {
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    if err := server.Stop(ctx); err != nil {
+        t.Errorf("bootstrap server did not drain: %v", err)
+        return // Keep the key: a worker may still be using it.
+    }
+    key.Destroy()
+})
+
+addr := server.Addr().String() // Use this in the client configuration.
+```
+
+A server is single-use, and the error from `Stop` decides whether the key may be
+destroyed; see the [lifecycle contract](#server-lifecycle-contract).
+
+Tests that need X25519 fail in a FIPS build. Put them in files with the
+`//go:build !fips` constraint.

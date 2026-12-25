@@ -241,7 +241,7 @@ func assertFIPSOnlyRefusal(t *testing.T) {
 	if err == nil {
 		key.Destroy()
 		t.Fatal("GenerateStaticKey() succeeded under GODEBUG=fips140=only: the Go Cryptographic " +
-			"Module no longer refuses X25519, and docs/fips.md is stale")
+			"Module no longer refuses X25519, and docs/fips/architecture.md is stale")
 	}
 	if errors.Is(err, ErrInvalidKeySize) {
 		t.Errorf("GenerateStaticKey() error = %v, want it not to claim an invalid key size", err)

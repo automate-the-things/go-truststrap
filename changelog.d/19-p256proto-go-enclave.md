@@ -1,11 +1,10 @@
 ### Changed
 
 - **BREAKING: `pkg/p256proto` holds every secret in go-enclave, and the interim
-  responder admission cap is retired** (#19, owner ruling 2026-09-22; closes the
-  residual `CHANGELOG.md` deferred to this issue, and absorbs #27). The package's
-  protected memory moves from `memguard` to
-  `github.com/jeremyhahn/go-enclave v0.6.0-alpha` — this repository's first
-  internal first-party dependency.
+  responder admission cap is retired** (#19; closes the residual the
+  v0.3.0-alpha notes left to this issue, and absorbs #27). The package's
+  protected memory moves from `memguard` to `github.com/jeremyhahn/go-enclave
+  v0.6.0-alpha`, a new direct dependency.
 
   **Why it had to move.** `memguard` does not report an `mlock` failure. On
   exhaustion it purges every protected buffer in the process — tearing key
@@ -21,7 +20,7 @@
 
   **Exported surface that changed.** `NewStaticKey`, `EncodeStaticKey` and
   `DecodeStaticKey` now take `*enclave.MemoryEnclave` where they took
-  `*memguard.LockedBuffer`. The guarantee at `docs/approved-handshake.md` is
+  `*memguard.LockedBuffer`. The guarantee at `docs/approved-handshake/engineering.md` is
   unchanged and only its type moves: `NewStaticKey` accepts a
   `*enclave.MemoryEnclave` and **nothing else**, so a long-term scalar cannot
   enter through unprotected memory. A `StaticKey`'s scalar is additionally
@@ -43,7 +42,7 @@
   each holding their own allocator each stay inside their own budget while
   together exceeding the one ceiling they share. This package therefore declares
   **no setter of its own** and never calls `enclave.SetAllocator` or
-  `enclave.WipeAll` — both reach across the whole process, which is not a Layer 0
+  `enclave.WipeAll` — both reach across the whole process, which is not a
   library's decision to make. It draws from `enclave.ProcessAllocator()` and
   nothing else, and a source-level test enforces that. `cmd/truststrap` installs
   the budget (three quarters of the discovered ceiling, leaving headroom for
@@ -97,59 +96,54 @@
   protected memory can be unavailable: budget, kernel, or destroyed.
 
   **A responder now refuses a static credential wiped after it was built.**
-  Found in review of this change and fixed here, because the adoption is what
-  makes it reachable. `NewResponder` checked that the static key was alive at
-  construction, and nothing checked again: `crypto/ecdh` keeps its own heap copy
-  of the scalar for the key's lifetime — the residual this package has always
-  documented — and that copy outlives the enclave whenever the enclave is
-  destroyed by anything that does not go through `StaticKey.Destroy`. A
-  shutdown sweep (`enclave.WipeAll`, which belongs to the consuming binary) is
-  exactly that, so a responder built before the sweep went on authenticating
-  peers out of a heap copy of a credential the process had already wiped —
-  completing handshakes on released credentials instead of failing that one
-  connection. Re-reading a predicate would have had the same problem one
-  instruction later, so the key agreement now runs INSIDE a borrow of the
-  credential's protected storage (`StaticKey.withScalar`): the check and the use
-  are one thing, a concurrent destruction waits for the operation in flight, and
-  one that already happened fails that connection with `ErrProtectedMemory`
-  carrying `enclave.ErrEnclaveDestroyed`. `alive()` keeps its narrower job —
-  refusing a key that is already dead when a handshake is constructed — and its
-  doc now says so rather than claiming to be the guard.
+  Moving to go-enclave is what makes this reachable. `NewResponder` checked that
+  the static key was alive at construction, and nothing checked again:
+  `crypto/ecdh` keeps its own heap copy of the scalar for the key's lifetime —
+  the residual this package has always documented — and that copy outlives the
+  enclave whenever the enclave is destroyed by anything that does not go through
+  `StaticKey.Destroy`. A shutdown sweep (`enclave.WipeAll`, which belongs to the
+  consuming binary) is exactly that, so a responder built before the sweep went
+  on authenticating peers out of a heap copy of a credential the process had
+  already wiped — completing handshakes on released credentials instead of
+  failing that one connection. Re-reading a predicate would have had the same
+  problem one instruction later, so the key agreement now runs INSIDE a borrow
+  of the credential's protected storage (`StaticKey.withScalar`): the check and
+  the use are one thing, a concurrent destruction waits for the operation in
+  flight, and one that already happened fails that connection with
+  `ErrProtectedMemory` carrying `enclave.ErrEnclaveDestroyed`. `alive()` keeps
+  its narrower job — refusing a key that is already dead when a handshake is
+  constructed — and its doc now says so rather than claiming to be the guard.
 
   **`memguard` remains a direct dependency** of `pkg/noiseproto`; it leaves
   `go.mod` when the sibling Noise swap (#7) lands. One release carries both, so
   consumers see a single API break.
 
-- **Container builds can resolve internal first-party modules** (#27, absorbed
-  into #19 by the same ruling — #27 could not prove itself without the `require`
-  this change adds). Both `Dockerfile` and `test/integration/Dockerfile` did a
-  bare `go mod download`, and neither inherited the runner's `GOPRIVATE` or
-  `insteadOf` rewrite, so the first `github.com/jeremyhahn/*` requirement would
-  have reddened the required **CI Gate** on every pull request (the `integration`
-  job builds the second image). Both now read an **optional** BuildKit secret
-  carrying only the tokenised `GIT_CONFIG_KEY_0` value, mounted for the single
-  `RUN go mod download` and read through a quoted command substitution rather
-  than sourced, so a credential containing shell metacharacters is assigned
-  literally and the token reaches neither a layer, image metadata, nor a command
-  line (conventions/dependency-resolution.md §6; go-objstore PR #33 is the worked
-  reference). `make integration-test` stages the file under `TMPDIR` — outside
-  the build context — and `release.yml` stages it under `RUNNER_TEMP`, reading
-  `GIT_CONFIG_KEY_0` straight from the shell environment rather than through
-  `${{ env.X }}`, which reads the workflow's own `env:` block and would write a
-  blank. `.dockerignore` excludes `gomodauth*` and `*.secret` as a second guard.
-  Because the mount is optional, the same Dockerfiles still build against the
-  public proxy wherever no credential exists.
+- **Container builds can resolve modules that need git credentials** (#27,
+  absorbed into #19, which adds the first such `require`). Both `Dockerfile` and
+  `test/integration/Dockerfile` did a bare `go mod download`, and neither
+  inherited the runner's `GOPRIVATE` or `insteadOf` rewrite, so the first
+  `github.com/jeremyhahn/*` requirement would have reddened the required **CI
+  Gate** on every pull request (the `integration` job builds the second image).
+  Both now read an **optional** BuildKit secret carrying only the tokenised
+  `GIT_CONFIG_KEY_0` value, mounted for the single `RUN go mod download` and
+  read through a quoted command substitution rather than sourced, so a
+  credential containing shell metacharacters is assigned literally and the token
+  reaches neither a layer, image metadata, nor a command line. `make
+  integration-test` stages the file under `TMPDIR` — outside the build context —
+  and `release.yml` stages it under `RUNNER_TEMP`, reading `GIT_CONFIG_KEY_0`
+  straight from the shell environment rather than through `${{ env.X }}`, which
+  reads the workflow's own `env:` block and would write a blank. `.dockerignore`
+  excludes `gomodauth*` and `*.secret` as a second guard. Because the mount is
+  optional, the same Dockerfiles still build against the public proxy wherever
+  no credential exists.
 
-- **`cmd/truststrap` key-file errors are typed** (#19, `conventions/errors.md`
-  §2 — no new `fmt.Errorf` in `cmd/`, and convert the ones in a function you
-  touch). The key-file paths that move onto go-enclave now build a
-  `CommandError` carrying the operation, the classifying sentinel, optional
-  detail and the cause, with `Unwrap() []error` so `errors.Is` finds both: a
-  handler still tests `ErrKeyOperation` or `ErrKeyFileMalformed`, and a locked
-  memory refusal still reaches `enclave.ErrBudgetExhausted` or
-  `enclave.ErrLockedMemoryUnavailable` underneath it — which an opaque
-  `fmt.Errorf` string could not offer. It mirrors `p256proto.ProtocolError`
-  rather than inventing a second shape, because go-truststrap is Layer 0 and
-  cannot import the go-qrdb error framework. The remaining `fmt.Errorf` call
-  sites in that package are untouched by this change and convert as they are
-  next edited, not in a churn pass of their own.
+- **`cmd/truststrap` key-file errors are typed** (#19). The key-file paths that
+  move onto go-enclave now build a `CommandError` carrying the operation, the
+  classifying sentinel, optional detail and the cause, with `Unwrap() []error`
+  so `errors.Is` finds both: a handler still tests `ErrKeyOperation` or
+  `ErrKeyFileMalformed`, and a locked memory refusal still reaches
+  `enclave.ErrBudgetExhausted` or `enclave.ErrLockedMemoryUnavailable`
+  underneath it — which an opaque `fmt.Errorf` string could not offer. It
+  mirrors `p256proto.ProtocolError` rather than inventing a second shape. The
+  remaining `fmt.Errorf` call sites in that package are untouched by this
+  change.

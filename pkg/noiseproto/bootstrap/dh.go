@@ -11,7 +11,7 @@ import "github.com/flynn/noise"
 // and server build their own Noise handshake state rather than going through
 // noiseproto, so the cipher suite is constructed here and nowhere else: a
 // "fips" build swaps this file out and no X25519 key agreement remains. The
-// exported API is unaffected in either build. See docs/fips.md.
+// exported API is unaffected in either build. See docs/fips/engineering.md.
 
 // nkCipherSuite returns the Noise_NK cipher suite spoken by this package:
 // 25519_ChaChaPoly_SHA256. It is a variable so that tests can inject the

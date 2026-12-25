@@ -48,7 +48,7 @@ var (
 	// X25519 at run time. Every entry point of this package that performs key
 	// agreement returns it in a "fips" build; the StaticKey constructors return
 	// it under fips140=only too, wrapping the module's own refusal. See
-	// docs/fips.md.
+	// docs/fips/engineering.md.
 	ErrFIPSUnsupported = errors.New("noise: X25519 is unavailable under FIPS")
 
 	// ErrProtectedMemory indicates a static key's private scalar could not be

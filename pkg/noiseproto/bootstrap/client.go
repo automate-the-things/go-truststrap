@@ -76,7 +76,7 @@ type Client struct {
 // Noise suite) or ServerP256StaticKey (uncompressed P-256 point, approved
 // suite). A configured key must be the exact size for its suite. The suite the
 // client offers is chosen at Connect per Suite and FIPS policy
-// (see docs/bootstrap-negotiation.md).
+// (see docs/suite-negotiation/architecture.md).
 func NewClient(cfg *ClientConfig) (*Client, error) {
 	noiseLen := len(cfg.ServerStaticKey)
 	p256Len := len(cfg.ServerP256StaticKey)

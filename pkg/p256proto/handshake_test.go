@@ -589,7 +589,7 @@ func TestNewResponder_RejectsNilStaticKey(t *testing.T) {
 }
 
 // The transcript is what binds the exchange, so it is asserted element by
-// element against the formula in docs/approved-handshake.md rather than only
+// element against the formula in docs/approved-handshake/architecture.md rather than only
 // through its effects. Two mutants motivated this: dropping the pre-message
 // mix of the responder's static key, and dropping the mix of the
 // version||suite header, BOTH left every other test in this package green.
