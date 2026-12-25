@@ -20,14 +20,18 @@
 # or one branch into two bases); closing one never cancels the other's runs.
 # A push, merge_group, schedule or dispatch run is never cancelled, nor is
 # any other pull_request_target workflow (automerge, signatures), nor this
-# run. The merge queue's runs are on the queue's own commit, never the PR
-# head, so they are not listed.
+# run. A pull request can be reopened before this runs, on the same head: a
+# run created at or after the close event is never cancelled, and the live
+# pull request is read before each cancel, so once it is open again no
+# further run is. The merge queue's runs are on the queue's own commit, never
+# the PR head, so they are not listed.
 #
 # It runs on pull_request_target so its token can cancel a fork PR's runs;
 # it checks out nothing and reads only the event's PR number and head sha.
-# The token is `actions: write` on this job only. A cancel that fails
-# prints a warning; the run stays green. On github.com only.
-# testdata/ci-v181-tests.py part P runs the step against a fake `gh`.
+# The token is `actions: write` and `pull-requests: read`, on this job only.
+# A cancel that fails prints a warning; the run stays green. A pull request that cannot be read
+# cancels nothing and fails. On github.com only.
+# testdata/pr-closed-tests.py runs the step against a fake `gh`.
 name: PR closed
 
 on:
@@ -49,11 +53,13 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      pull-requests: read  # the live state: reopened, nothing is cancelled
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      CLOSED_AT: ${{ github.event.pull_request.closed_at }}
       SELF_RUN: ${{ github.run_id }}
     steps:
       - name: Cancel queued and running runs on the head
@@ -61,14 +67,28 @@ jobs:
           set -euo pipefail
           case "$HEAD_SHA" in *[!0-9a-f]*|'') echo "::error::head sha '$HEAD_SHA' is not a hex sha"; exit 1;; esac
           case "$PR_NUMBER" in *[!0-9]*|'') echo "::error::pull request number '$PR_NUMBER' is not a number"; exit 1;; esac
+          [[ $CLOSED_AT =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+            { echo "::error::the close time '$CLOSED_AT' is not a UTC timestamp"; exit 1; }
+          still_closed() { # 0 closed, 1 open again; exits when unread
+            local state
+            state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" | jq -r '.state // empty') ||
+              { echo "::error::cannot read pull request $PR_NUMBER; no further run is cancelled"; exit 1; }
+            case "$state" in
+              closed) return 0 ;;
+              open) echo "pull request $PR_NUMBER is open again; no further run is cancelled"; return 1 ;;
+              *) echo "::error::pull request $PR_NUMBER has the state '$state'; no further run is cancelled"; exit 1 ;;
+            esac
+          }
+          still_closed || exit 0
           # Only this pull request's runs: a ci.yml pull_request run and a
           # code-review.yml pull_request_target run, each by the PR number in
           # its run-name (never by the pull_requests list, which holds every
-          # open PR on the head).
+          # open PR on the head), created before the close.
           ids=$(for st in queued waiting pending requested in_progress; do
                   gh api --paginate "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&status=$st&per_page=100"
-                done | jq -r --argjson pr "$PR_NUMBER" '
+                done | jq -r --argjson pr "$PR_NUMBER" --arg closed "$CLOSED_AT" '
                   .workflow_runs[]
+                  | select((.created_at // "") as $c | $c != "" and $c < $closed)
                   | select(
                       (.event == "pull_request"
                         and ((.path // "") | endswith("/ci.yml"))
@@ -80,6 +100,7 @@ jobs:
           n=0
           for id in $ids; do
             [ "$id" = "$SELF_RUN" ] && continue
+            still_closed || break
             if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null; then
               echo "cancelled run $id"; n=$((n+1))
             else
