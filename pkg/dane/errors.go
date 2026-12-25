@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package dane provides RFC 6698 DANE/TLSA verification primitives for
 // DNS-Based Authentication of Named Entities (DANE). It supports TLSA record

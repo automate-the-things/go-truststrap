@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Command gitea-release publishes the release for the current tag to the Gitea
 // instance the workflow runs on. It is what the "Create Gitea Release" step of

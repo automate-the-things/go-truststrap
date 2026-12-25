@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package gitearelease publishes a release to a Gitea instance: it creates (or
 // reuses) the release object for a tag, then uploads every file in dist/ as an
