@@ -339,6 +339,7 @@ jobs:
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
+          python3 -I .github/workflows/testdata/pr-closed-tests.py .github/workflows/pr-closed.yml
 
   security:
     name: Security
