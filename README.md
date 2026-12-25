@@ -473,4 +473,5 @@ assets/                      logo.svg, the project logo
 
 ## License
 
-[MIT](LICENSE)
+Copyright 2026 Jeremy Hahn. Licensed under the Apache License, Version 2.0.
+See [LICENSE](LICENSE).
