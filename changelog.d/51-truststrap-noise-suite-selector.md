@@ -1,8 +1,7 @@
 ### Added
 
 - **`truststrap.NoiseConfig` gains `ServerP256StaticKey` and `Suite`, so the
-  facade can bootstrap under FIPS** (#51, reported by the go-xkms agent for
-  go-xkms#435 / go-trusted-platform#209). `v0.4.0-alpha` gave
+  facade can bootstrap under FIPS** (#51). `v0.4.0-alpha` gave
   `noiseboot.ClientConfig` both fields but the facade never got them, so a
   consumer reaching the transport through `NewNoiseBootstrapper` could only ever
   offer Noise_NK — unavailable under both FIPS mechanisms (`-tags fips`, and
@@ -51,14 +50,14 @@
   fetch the same way and is reported as the context's error. Both arrive as a
   typed `NoiseInterruptedError` — `Reason` is `ErrClosed` or the context's
   error, `Err` the transport's own closure — so `errors.Is` matches the reason
-  and the transport cause alike. Previously a
-  `Close` that landed during the handshake cleared the connected flag while no
-  client was yet recorded, and the connection the handshake went on to
-  establish was never closed (#51 review). A second concurrent `FetchCABundle`
-  is refused with `ErrAlreadyConnected` as before; the bootstrapper remains
-  reusable after `Close`. Pinned by tests that stall the responder in the
-  handshake and in the response, call `Close`, and — without ever releasing the
-  peer — verify the fetch returns and its connection closes.
+  and the transport cause alike. Previously a `Close` that landed during the
+  handshake cleared the connected flag while no client was yet recorded, and the
+  connection the handshake went on to establish was never closed (#51). A second
+  concurrent `FetchCABundle` is refused with `ErrAlreadyConnected` as before;
+  the bootstrapper remains reusable after `Close`. Pinned by tests that stall
+  the responder in the handshake and in the response, call `Close`, and —
+  without ever releasing the peer — verify the fetch returns and its connection
+  closes.
 
 - **`bootstrap.Client.Close` interrupts a `Connect` or `GetCABundle` in
   flight**, and is safe to call from any goroutine while either is blocked in
@@ -74,9 +73,8 @@
   `GetCABundle` after a completed `Close` still reports `ErrConnectionFailed`,
   and a closed client may `Connect` again, as before.
 
-- **Typed client errors** (handbook errors §2, applied to every function this
-  change touched): `Client.Connect` and `Client.GetCABundle` now fail with
-  **`bootstrap.ClientError`** — `Stage` names where, `Kind` is the sentinel
+- **Typed client errors**: `Client.Connect` and `Client.GetCABundle` now fail
+  with **`bootstrap.ClientError`** — `Stage` names where, `Kind` is the sentinel
   (`ErrConnectionFailed`, `ErrHandshakeFailed`, `ErrClientClosed`,
   `ErrInvalidRequest`), `Err` the cause — and a server-reported failure is
   **`bootstrap.ServerError`** carrying the server's message. New sentinels
@@ -95,4 +93,4 @@
   sentinel of the layer that decides it, so a caller matching
   `errors.Is(err, noiseproto.ErrFIPSUnsupported)` must now match
   `errors.Is(err, bootstrap.ErrFIPSUnsupported)`. `ErrFetchFailed` still wraps
-  it and `docs/fips.md` records the change. No exported declaration is removed.
+  it and `docs/fips/engineering.md` records the change. No exported declaration is removed.

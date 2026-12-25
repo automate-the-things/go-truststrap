@@ -5,7 +5,7 @@ package truststrap_test
 
 // This file is deliberately untagged and in an external test package: it
 // compiles under both the default and the "fips" build and therefore fails the
-// build if either one drops or changes an exported declaration. docs/fips.md
+// build if either one drops or changes an exported declaration. docs/fips/engineering.md
 // promises that the FIPS exemption removes no API -- a FIPS build refuses at
 // the point of use instead -- and this is what holds that promise to account.
 //

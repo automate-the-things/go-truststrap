@@ -52,7 +52,7 @@ const (
 // suite bytes, re-exported here so a caller configuring this facade needs no
 // import of the transport packages beneath it. The values are single-sourced in
 // pkg/p256proto, so the layers cannot drift apart. See
-// docs/bootstrap-negotiation.md.
+// docs/suite-negotiation/architecture.md.
 const (
 	// SuiteNoiseNK selects Noise_NK_25519_ChaChaPoly_SHA256. It is not
 	// FIPS-approved: the pattern mandates X25519 key agreement.

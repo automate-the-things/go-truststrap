@@ -13,13 +13,13 @@ import (
 )
 
 // The expectations below are derived from the formulas written in
-// docs/approved-handshake.md, computed here from crypto/sha256 and crypto/hkdf
+// docs/approved-handshake/architecture.md, computed here from crypto/sha256 and crypto/hkdf
 // directly rather than by calling the code under test. A change to a seed, an
 // info string, or the order of the two HKDF output halves therefore turns
 // these red, which is what makes them a specification and not a mirror.
 
 // mustMixKeyChainingKey re-derives, from the formulas in
-// docs/approved-handshake.md, the chaining key a fresh state holds after one
+// docs/approved-handshake/architecture.md, the chaining key a fresh state holds after one
 // mixKey over ikm. It is the test's own EXPECTATION, computed independently of
 // the code under test -- not a copy of anything read out of protected memory.
 func mustMixKeyChainingKey(t *testing.T, ikm []byte) []byte {
@@ -170,7 +170,7 @@ func TestSymmetricState_SplitMatchesTheSpecifiedSchedule(t *testing.T) {
 	}
 
 	// The chaining key split expands is DERIVED here from the same formulas
-	// docs/approved-handshake.md states, rather than read out of the state.
+	// docs/approved-handshake/architecture.md states, rather than read out of the state.
 	// Nothing copies a live chaining key onto the Go heap, and the expectation
 	// stays independent of the code under test.
 	ck := mustMixKeyChainingKey(t, bytes.Repeat([]byte{0x5c}, 32))

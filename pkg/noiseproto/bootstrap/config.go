@@ -72,7 +72,7 @@ type ServerConfig struct {
 	// component (PublicBytes). May be nil in a Noise-only deployment; a
 	// connection that then selects the P-256 suite is refused with
 	// ErrUnsupportedSuite. At least one of StaticKey or P256StaticKey must be
-	// set. See docs/bootstrap-negotiation.md for persistence.
+	// set. See docs/suite-negotiation/engineering.md for persistence.
 	P256StaticKey *p256proto.StaticKey
 
 	// CABundler provides the CA certificate bundle for distribution.

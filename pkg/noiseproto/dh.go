@@ -14,7 +14,7 @@ import (
 // X25519 operation goes through one of the two helpers below, so a "fips"
 // build swaps this file out and no non-approved key agreement remains. The
 // exported API is unaffected -- the same types, functions and methods exist in
-// both builds; the FIPS build refuses at the point of use. See docs/fips.md.
+// both builds; the FIPS build refuses at the point of use. See docs/fips/engineering.md.
 
 // nkCipherSuite returns the Noise cipher suite used by this package:
 // 25519_ChaChaPoly_SHA256. Its embedded DH function is also what generates a

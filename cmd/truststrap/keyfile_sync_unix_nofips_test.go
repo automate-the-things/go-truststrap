@@ -16,7 +16,7 @@ import (
 	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
 )
 
-// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips.md.
+// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips/engineering.md.
 
 // TestWriteStaticKeyFile_DirectorySyncErrors proves a key write is never
 // reported as successful when the directory entry that publishes it could not

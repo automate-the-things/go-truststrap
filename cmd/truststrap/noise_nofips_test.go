@@ -17,7 +17,7 @@ import (
 	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
 )
 
-// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips.md.
+// These tests need a real X25519 key pair or handshake, which a FIPS build refuses; the refusal itself is covered by the fips-tagged tests. See docs/fips/engineering.md.
 
 func TestNoiseGenerate_WritesKeyFile(t *testing.T) {
 	tmpDir := t.TempDir()

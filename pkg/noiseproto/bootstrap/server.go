@@ -385,7 +385,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 // performHandshake reads the client's first frame, dispatches on the negotiated
 // suite, runs that suite's 2-message handshake as responder, and returns the
 // established session. The first frame is version||suite||body; the version is
-// validated and the suite selects the core (see docs/bootstrap-negotiation.md).
+// validated and the suite selects the core (see docs/suite-negotiation/architecture.md).
 func (s *Server) performHandshake(conn net.Conn) (secureSession, error) {
 	readDeadline := time.Now().Add(s.config.ReadTimeout)
 	frame1, err := ReadFrame(conn, readDeadline)
