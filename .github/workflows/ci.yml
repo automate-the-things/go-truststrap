@@ -339,6 +339,11 @@ jobs:
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
+          # The Claude fallback: the executor handoff and a stale head (v134), a scoped
+          # follow-up round and its verdict (v5220). Both are vendored without their
+          # handbook README and changelog checks.
+          python3 -I .github/workflows/testdata/code-review-claude-v134-tests.py
+          python3 -I .github/workflows/testdata/code-review-v5220-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/pr-closed-tests.py .github/workflows/pr-closed.yml
 
   security:
