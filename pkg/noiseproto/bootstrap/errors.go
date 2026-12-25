@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package bootstrap implements a Noise_NK bootstrap server and client for
 // secure CA bundle distribution over TCP.

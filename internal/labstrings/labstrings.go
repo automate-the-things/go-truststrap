@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package labstrings is the release gate that keeps this repository publicly
 // releasable. It reports two things about the files in the git index:
