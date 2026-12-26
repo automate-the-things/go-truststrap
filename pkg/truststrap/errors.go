@@ -55,6 +55,25 @@ var (
 	ErrMethodSkipped = errors.New("truststrap: method skipped")
 )
 
+// UnknownFilterError is returned when a CABundleRequest filter has a value that
+// names no store type or key algorithm. It wraps ErrFetchFailed.
+type UnknownFilterError struct {
+	// Filter is the filter that was refused: "store type" or "algorithm".
+	Filter string
+	// Value is the value the caller gave.
+	Value string
+}
+
+// Error names the filter and quotes its value.
+func (e *UnknownFilterError) Error() string {
+	return fmt.Sprintf("%v: unknown %s %q", ErrFetchFailed, e.Filter, e.Value)
+}
+
+// Unwrap returns ErrFetchFailed.
+func (e *UnknownFilterError) Unwrap() error {
+	return ErrFetchFailed
+}
+
 // PinNotFoundError is returned by PinStore.Get when no pin exists for the
 // given host and port.
 type PinNotFoundError struct {

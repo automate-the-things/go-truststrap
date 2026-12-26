@@ -5,8 +5,8 @@ package spkipin
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -39,9 +39,30 @@ type ClientConfig struct {
 
 	// BundlePath is the REST API path for the CA bundle endpoint. Default: CABundlePath.
 	BundlePath string
+
+	// Certificate is the client's own certificate and key. When set, the client
+	// uses the two-sided form and presents it to the server. Nil means the
+	// one-sided form.
+	Certificate *tls.Certificate
+
+	// KeyExchangeGroups are the key-exchange groups to offer. Empty means the
+	// standard library's default, which puts hybrid post-quantum groups first.
+	KeyExchangeGroups []tls.CurveID
 }
 
-// Client fetches CA bundles from an xKMS server using SPKI-pinned TLS.
+// tlsConfig builds the pinned configuration of the form cfg asks for.
+func (cfg *ClientConfig) tlsConfig() (*tls.Config, error) {
+	if cfg.Certificate == nil {
+		return NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
+	}
+	return NewMutualClientTLSConfig(&MutualConfig{
+		Certificate:       *cfg.Certificate,
+		PeerPin:           cfg.SPKIPinSHA256,
+		KeyExchangeGroups: cfg.KeyExchangeGroups,
+	})
+}
+
+// Client fetches CA bundles from a bootstrap server using SPKI-pinned TLS.
 type Client struct {
 	config     *ClientConfig
 	httpClient *http.Client
@@ -69,7 +90,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 		cfg.BundlePath = CABundlePath
 	}
 
-	tlsConfig, err := NewPinnedTLSConfig(cfg.SPKIPinSHA256)
+	tlsConfig, err := cfg.tlsConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -113,17 +134,9 @@ func (c *Client) FetchCABundle(ctx context.Context, storeType, algorithm string)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned %d", ErrFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseSize))
+	body, err := ReadBundleResponse(resp)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-
-	if len(body) == 0 {
-		return nil, ErrEmptyResponse
 	}
 
 	c.logger.Info("CA bundle fetched successfully", "size", len(body))
