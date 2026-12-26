@@ -22,8 +22,8 @@ import (
 // non-approved primitive fails closed, and asserting that the mode is actually
 // on while it happens.
 //
-// Under `make test-fips` (GOFIPS140=latest GODEBUG=fips140=only) the subtests
-// below assert the approved posture. Outside it they assert the mode is off
+// Under `make test-fips` (GODEBUG=fips140=only, with GOFIPS140=v1.26.0 and then
+// latest) the subtests below assert the approved posture. Outside it they assert the mode is off
 // and skip, so the file never reports a FIPS result it did not measure.
 
 func TestFIPS_HandshakeCompletesInApprovedMode(t *testing.T) {
