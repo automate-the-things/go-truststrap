@@ -39,15 +39,7 @@ type AllowRule struct {
 // stay is waived in place with `lab-string-ok: <reason>`, next to the line it
 // explains; an entry here is for a whole tree or a file that cannot carry a
 // comment, and it has to say why.
-var DefaultAllowList = []AllowRule{
-	{
-		Path:    "internal/labstrings/*_test.go",
-		Classes: []Class{ClassLabAddress, ClassLabHost},
-		Reason: "The gate's own fixtures: the planted fleet addresses and " +
-			"hostnames it must catch. Nothing is dialed. Owner paths are NOT " +
-			"allowed here; the tests assemble that prefix at run time.",
-	},
-}
+var DefaultAllowList = []AllowRule{}
 
 // ValidateAllowList reports the first unusable entry. Called by Scan, so a
 // malformed rule fails the gate instead of quietly widening it.

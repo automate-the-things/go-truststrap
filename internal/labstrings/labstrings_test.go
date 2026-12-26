@@ -19,9 +19,9 @@ import (
 // file: the same classes and shapes, with values that name no real machine.
 const testPatternsFile = "# neutral test patterns\n" +
 	"lab-address\t\\b198\\.51\\.100\\.\\d{1,3}\\b\n" +
-	"lab-host\t(?i)\\bci-node-\\d{1,3}\\b\n" +
-	"lab-host\t(?i)\\bvm-host-\\d{1,3}\\b\n" +
-	"lab-host\t(?i)\\bgpu-host(\\.internal)?\\b\n" +
+	"lab-host\t(?i)\\bnode-\\d{1,3}\\b\n" +
+	"lab-host\t(?i)\\bbench-\\d{1,3}\\b\n" +
+	"lab-host\t(?i)\\bgpu-01(\\.example)?\\b\n" +
 	"owner-path\t(?i)/home/owner\\b\n" +
 	"owner-path\t(?i)/mnt/labshare\n"
 
@@ -79,23 +79,23 @@ func TestScan_ReportsEveryClassWithItsLineAndMatch(t *testing.T) {
 		},
 		{
 			name:      "fleet hostname in a doc",
-			content:   "# Runbook\n\nRun it on GPU-HOST first.\n",
+			content:   "# Runbook\n\nRun it on GPU-01 first.\n",
 			wantClass: ClassLabHost,
-			wantMatch: "GPU-HOST",
+			wantMatch: "GPU-01",
 			wantLine:  3,
 		},
 		{
 			name:      "runner hostname in a captured log",
-			content:   "2026-09-12T00:00:00Z ci-node-2(version:v3.1.0)\n",
+			content:   "2026-09-12T00:00:00Z node-2(version:v3.1.0)\n",
 			wantClass: ClassLabHost,
-			wantMatch: "ci-node-2",
+			wantMatch: "node-2",
 			wantLine:  1,
 		},
 		{
 			name:      "agent hostname in a comment",
-			content:   "// observed on vm-host-4\n",
+			content:   "// observed on bench-4\n",
 			wantClass: ClassLabHost,
-			wantMatch: "vm-host-4",
+			wantMatch: "bench-4",
 			wantLine:  1,
 		},
 		{
@@ -170,19 +170,19 @@ func TestScan_AcceptsWhatItShould(t *testing.T) {
 		},
 		{
 			name:    "a waiver on the offending line",
-			content: "Measured on gpu-host. <!-- lab-string-ok: measurement provenance -->\n",
+			content: "Measured on gpu-01. <!-- lab-string-ok: measurement provenance -->\n",
 		},
 		{
 			name:    "a waiver on the line above",
-			content: "# lab-string-ok: measurement provenance\nMeasured on gpu-host.\n",
+			content: "# lab-string-ok: measurement provenance\nMeasured on gpu-01.\n",
 		},
 		{
 			name:    "a waiver whose reason ends at a comment closer",
-			content: "x := 1 /* lab-string-ok: provenance */ // gpu-host\n",
+			content: "x := 1 /* lab-string-ok: provenance */ // gpu-01\n",
 		},
 		{
 			name:    "a hostname that merely contains a fleet name as a substring",
-			content: "ungpu-hostness is not a host, and vm-host-x has no number\n",
+			content: "ungpu-01ness is not a host, and bench-x has no number\n",
 		},
 	}
 
@@ -203,8 +203,8 @@ func TestScan_AcceptsWhatItShould(t *testing.T) {
 func TestScan_AWaiverWithNoReasonIsNotAWaiver(t *testing.T) {
 	useTestPatterns(t)
 	root, files := writeTree(t, map[string]string{
-		"bare.md":       "Measured on gpu-host. <!-- lab-string-ok: -->\n",
-		"whitespace.md": "Measured on gpu-host. # lab-string-ok:    \n",
+		"bare.md":       "Measured on gpu-01. <!-- lab-string-ok: -->\n",
+		"whitespace.md": "Measured on gpu-01. # lab-string-ok:    \n",
 	})
 	findings, err := Scan(root, files, nil)
 	if err != nil {
@@ -217,7 +217,7 @@ func TestScan_AWaiverWithNoReasonIsNotAWaiver(t *testing.T) {
 
 func TestScan_AnAllowRuleAcceptsOnlyTheClassesItNames(t *testing.T) {
 	useTestPatterns(t)
-	content := "host vm-host-4 under " + ownerPathFixture + "/sources\n"
+	content := "host bench-4 under " + ownerPathFixture + "/sources\n"
 	root, files := writeTree(t, map[string]string{"pkg/thing_test.go": content})
 
 	rules := []AllowRule{{
@@ -331,7 +331,7 @@ func TestScan_AFileLargerThanAnyBufferIsScannedToItsEnd(t *testing.T) {
 			t.Fatalf("write: %v", err)
 		}
 	}
-	host := "gpu-host"
+	host := "gpu-01"
 	if _, err := f.WriteString(" " + host + " \n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestScanStream_ALongMatchAcrossAWindowBoundaryIsReportedOnceAndWhole(t *tes
 
 func TestScanStream_AWaiverAnywhereInALongLineCoversAllOfIt(t *testing.T) {
 	useTestPatterns(t)
-	host := "gpu-host"
+	host := "gpu-01"
 	long := host + " " + strings.Repeat("z", 3*readChunk) + " " + waiverPrefix + " provenance\n" + host + "\n" + host + "\n"
 	findings, err := scanStream("f", strings.NewReader(long), nil)
 	if err != nil {
@@ -439,7 +439,7 @@ func TestPatterns_MatchesFitTheWindowOverlap(t *testing.T) {
 	}
 
 	// The loader refuses a pattern the windows could not see whole.
-	for i, expr := range []string{`/home/owner.*`, `ci-node-\d+`, strings.Repeat("a", windowLookahead)} {
+	for i, expr := range []string{`/home/owner.*`, `node-\d+`, strings.Repeat("a", windowLookahead)} {
 		_, err := parsePatterns("long", []byte("lab-host\t"+expr+"\n"))
 		var pfe *PatternsFileError
 		if !errors.As(err, &pfe) || pfe.Line != 1 {
@@ -512,8 +512,8 @@ func TestReport_SaysWhatToDoAndOnlyWhenDirty(t *testing.T) {
 		Path:     "cmd/truststrap/thing.go",
 		Line:     7,
 		Class:    ClassLabHost,
-		Match:    "vm-host-4",
-		Excerpt:  "// observed on vm-host-4",
+		Match:    "bench-4",
+		Excerpt:  "// observed on bench-4",
 		Guidance: "name the role",
 	}})
 	if err != nil {
@@ -527,7 +527,7 @@ func TestReport_SaysWhatToDoAndOnlyWhenDirty(t *testing.T) {
 			t.Errorf("report omits %q:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "vm-host-4") {
+	if strings.Contains(out.String(), "bench-4") {
 		t.Errorf("report quotes the matched text:\n%s", out.String())
 	}
 }
@@ -619,10 +619,10 @@ func TestPatterns_EveryNeedleIsImpliedByItsExpr(t *testing.T) {
 	// index in testPatternsFile. Subtests are named by index and class, never
 	// by expression, so a real patterns file never reaches a test log.
 	samples := map[int][]string{
-		0: {"198.51.100.91:3001", "at 198.51.100.51:8443"},
-		1: {"runner ci-node-2", "CI-NODE-01"},
-		2: {"agent-vm-host-4", "VM-HOST-01 rebooted"},
-		3: {"on gpu-host", "http://GPU-HOST.internal:8077"},
+		0: {"198.51.100.91", "at 198.51.100.51:8443"},
+		1: {"runner node-2", "NODE-01"},
+		2: {"agent-bench-4", "BENCH-01 rebooted"},
+		3: {"on gpu-01", "http://GPU-01.example:8077"},
 		4: {ownerPathFixture + "/sources"},
 		5: {labShareFixture + "-01/go-qrdb"},
 	}
@@ -656,7 +656,7 @@ func TestPatterns_EveryNeedleIsImpliedByItsExpr(t *testing.T) {
 
 func TestScan_AMinifiedLineIsQuotedBounded(t *testing.T) {
 	useTestPatterns(t)
-	long := "const x=\"" + strings.Repeat("padding;", 200) + "gpu-host\";"
+	long := "const x=\"" + strings.Repeat("padding;", 200) + "gpu-01\";"
 	root, files := writeTree(t, map[string]string{"dist/bundle.js": long + "\n"})
 
 	findings, err := Scan(root, files, nil)
@@ -697,7 +697,7 @@ func TestScan_AFileWhoseEveryClassIsAllowedIsNeverRead(t *testing.T) {
 func TestLoadPatterns_ReadsTheFileAndNamesTheLineOfAMalformedEntry(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "patterns")
-	if err := os.WriteFile(good, []byte("# comment\n\nlab-host\t(?i)\\bci-node-\\d{1,3}\\b\r\nowner-path\t(?i)/home/owner\\b\n"), 0o600); err != nil {
+	if err := os.WriteFile(good, []byte("# comment\n\nlab-host\t(?i)\\bnode-\\d{1,3}\\b\r\nowner-path\t(?i)/home/owner\\b\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ps, err := loadPatterns(good)
@@ -714,10 +714,10 @@ func TestLoadPatterns_ReadsTheFileAndNamesTheLineOfAMalformedEntry(t *testing.T)
 	}
 
 	for name, tc := range map[string]struct{ body, field string }{
-		"no-tab":          {"lab-host\tci-node-1\nno tab here\n", "no tab here"},
-		"malformed-class": {"lab-host\tci-node-1\nNot_A.Class\tx\n", "Not_A.Class"},
-		"empty-regexp":    {"lab-host\tci-node-1\nlab-host\t\n", ""},
-		"bad-regexp":      {"lab-host\tci-node-1\nlab-host\t(ci-node\n", "(ci-node"},
+		"no-tab":          {"lab-host\tnode-1\nno tab here\n", "no tab here"},
+		"malformed-class": {"lab-host\tnode-1\nNot_A.Class\tx\n", "Not_A.Class"},
+		"empty-regexp":    {"lab-host\tnode-1\nlab-host\t\n", ""},
+		"bad-regexp":      {"lab-host\tnode-1\nlab-host\t(node\n", "(node"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := filepath.Join(t.TempDir(), "patterns")
@@ -753,7 +753,7 @@ func TestLoadPatterns_ReadsTheFileAndNamesTheLineOfAMalformedEntry(t *testing.T)
 
 func TestLoadPatterns_TakesTheFilesClassSet(t *testing.T) {
 	const extra Class = "lab-service"
-	ps, err := parsePatterns("patterns", []byte("lab-host\t(?i)\\bci-node-\\d{1,3}\\b\nlab-service\t(?i)\\bsvc\\.lab\\.example\\b\n"))
+	ps, err := parsePatterns("patterns", []byte("lab-host\t(?i)\\bnode-\\d{1,3}\\b\nlab-service\t(?i)\\bsvc\\.lab\\.example\\b\n"))
 	if err != nil {
 		t.Fatalf("parsePatterns: %v", err)
 	}
@@ -804,7 +804,7 @@ func TestLoadPatterns_TakesTheFilesClassSet(t *testing.T) {
 func TestLoadPatterns_RefusesAPathThatIsNotAnAbsoluteRegularFile(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "patterns")
-	if err := os.WriteFile(good, []byte("lab-host\tci-node-1\n"), 0o600); err != nil {
+	if err := os.WriteFile(good, []byte("lab-host\tnode-1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link")
