@@ -497,12 +497,12 @@ func TestHostPortFromURL_HTTPSDefaultPort(t *testing.T) {
 }
 
 func TestHostPortFromURL_HTTPDefaultPort(t *testing.T) {
-	host, port, err := hostPortFromURL("http://bootstrap.internal")
+	host, port, err := hostPortFromURL("http://bootstrap.example.com")
 	if err != nil {
 		t.Fatalf("hostPortFromURL() error = %v", err)
 	}
-	if host != "bootstrap.internal" {
-		t.Errorf("host = %q, want bootstrap.internal", host)
+	if host != "bootstrap.example.com" {
+		t.Errorf("host = %q, want bootstrap.example.com", host)
 	}
 	if port != 80 {
 		t.Errorf("port = %d, want 80", port)

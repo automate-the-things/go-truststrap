@@ -96,8 +96,8 @@ func TestThePlantedViolationIsCaught(t *testing.T) {
 	useTestPatterns(t)
 	planted := map[string]string{
 		"cmd/truststrap/help.go": "const help = \"--server https://198.51.100.51:8443\"\n",
-		"docs/guide.md":          "Deploy it on gpu-host, then check " + ownerPathFixture + "/sources.\n",
-		"README.md":              "The agent on vm-host-4 serves the bundle.\n",
+		"docs/guide.md":          "Deploy it on gpu-01, then check " + ownerPathFixture + "/sources.\n",
+		"README.md":              "The agent on bench-4 serves the bundle.\n",
 	}
 	root, files := writeTree(t, planted)
 
@@ -133,7 +133,7 @@ func TestThePlantedViolationIsCaught(t *testing.T) {
 	// The same values, waived in place, are accepted -- which is what makes
 	// the gate usable for the cases where the value is the point.
 	waived := map[string]string{
-		"docs/guide.md": "Deploy it on gpu-host <!-- lab-string-ok: measurement provenance -->\n",
+		"docs/guide.md": "Deploy it on gpu-01 <!-- lab-string-ok: measurement provenance -->\n",
 	}
 	waivedRoot, waivedFiles := writeTree(t, waived)
 	rest, err := Scan(waivedRoot, waivedFiles, DefaultAllowList)
@@ -210,8 +210,8 @@ func TestForbiddenFiles_RefusesAnUnusableRule(t *testing.T) {
 	}
 }
 
-// TestTheGateWouldHaveCaughtIssue75 pins the specific values the #75 audit
-// found, in the kind of file each was found in. If a future change to the
+// TestTheGateWouldHaveCaughtIssue75 pins the shapes the #75 audit found,
+// each in the kind of file it was found in. If a future change to the
 // patterns stops matching any of these, the gate has stopped doing the job it
 // was written for.
 func TestTheGateWouldHaveCaughtIssue75(t *testing.T) {
@@ -225,37 +225,37 @@ func TestTheGateWouldHaveCaughtIssue75(t *testing.T) {
 		{
 			name:    "the runner image registry in the CI workflow",
 			file:    ".github/workflows/ci.yml",
-			content: "      # (198.51.100.91:3001/jeremyhahn/ci-runner:latest),\n",
+			content: "      # (198.51.100.91:8443/example/ci-runner:latest),\n",
 			want:    ClassLabAddress,
 		},
 		{
 			name:    "the runner host in a CI workflow comment",
 			file:    ".github/workflows/ci.yml",
-			content: "    # --memory=16g on gpu-host, `nproc` still reports 24\n",
+			content: "    # --memory=16g on gpu-01, `nproc` still reports 24\n",
 			want:    ClassLabHost,
 		},
 		{
 			name:    "a runner name in the actionlint configuration",
 			file:    ".github/actionlint.yaml",
-			content: "# Gitea runner `gpu-host-code-review` (id 48)\n",
+			content: "# Gitea runner `gpu-01-code-review` (id 48)\n",
 			want:    ClassLabHost,
 		},
 		{
 			name:    "the forge address in a release helper's usage text",
 			file:    ".github/scripts/gitea-release.sh",
-			content: "#   GITHUB_SERVER_URL   the Gitea instance, e.g. http://198.51.100.91:3001\n",
+			content: "#   GITHUB_SERVER_URL   the Gitea instance, e.g. http://198.51.100.91:8080\n",
 			want:    ClassLabAddress,
 		},
 		{
 			name:    "the handbook clone URL in agent context",
 			file:    "CLAUDE.md",
-			content: "`git clone http://198.51.100.91:3001/jeremyhahn/handbook ../handbook`.\n",
+			content: "`git clone http://198.51.100.91:8080/example/handbook ../handbook`.\n",
 			want:    ClassLabAddress,
 		},
 		{
 			name:    "an owner checkout path in agent configuration",
 			file:    ".claude/agents/go-truststrap.md",
-			content: "  `" + ownerPathFixture + "/sources/automatethethings/software/` (also\n",
+			content: "  `" + ownerPathFixture + "/sources/example/project/` (also\n",
 			want:    ClassOwnerPath,
 		},
 	}

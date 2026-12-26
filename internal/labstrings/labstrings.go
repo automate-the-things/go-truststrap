@@ -39,7 +39,7 @@
 //   - Use a documentation value: RFC 5737 addresses (192.0.2.0/24,
 //     198.51.100.0/24, 203.0.113.0/24), RFC 2606 names (example.com,
 //     *.example, *.invalid), or a role rather than a machine (`ci-runner-01`,
-//     `forge.internal`).
+//     `forge.example.com`).
 //   - Move the value out of the tree: a forge address belongs in a CI
 //     repository variable, a fleet address in the private infra repository.
 //   - If the value IS the point -- provenance for a benchmark, the host a
@@ -135,7 +135,7 @@ const defaultGuidance = "remove the value, or replace it with a documentation va
 // carries no advice, only the class a pattern belongs to.
 var classGuidance = map[Class]string{
 	ClassLabAddress: "use an RFC 5737 documentation address (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) or a name under .example.com",
-	ClassLabHost:    "name the role, not the machine: ci-runner-01, forge.internal, truststrap.example.com",
+	ClassLabHost:    "name the role, not the machine: ci-runner-01, forge.example.com, truststrap.example.com",
 	ClassOwnerPath:  "make the path relative to the repository root, or use /var/lib, /srv, /home/agent",
 }
 
