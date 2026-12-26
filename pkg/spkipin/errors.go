@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 // Package spkipin provides SPKI pin computation and verification for TLS
-// certificate pinning. It implements SHA-256 Subject Public Key Info pinning
-// as a trust-on-first-use mechanism for bootstrapping PKI trust.
+// certificate pinning. A pin is the SHA-256 hash of a peer's Subject Public Key
+// Info, checked inside a TLS 1.3 handshake against the key the peer proves. In
+// the one-sided form the client pins the server; in the two-sided form each side
+// pins the other.
 package spkipin
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
-	// ErrSPKIPinMismatch is returned when no certificate in the chain matches the expected SPKI pin.
+	// ErrSPKIPinMismatch is returned when the peer's key is not the expected SPKI pin.
 	ErrSPKIPinMismatch = errors.New("spkipin: SPKI pin mismatch")
 
 	// ErrNoPinConfigured is returned when the SPKI pin is empty or not provided.
@@ -26,4 +31,34 @@ var (
 
 	// ErrEmptyResponse is returned when the server returns an empty response body.
 	ErrEmptyResponse = errors.New("spkipin: empty response")
+
+	// ErrResponseTooLarge is returned when a response body is over MaxResponseSize.
+	ErrResponseTooLarge = errors.New("spkipin: response is over the size limit")
+
+	// ErrInvalidCertificate is returned when a side's own certificate or key
+	// cannot be used in a handshake.
+	ErrInvalidCertificate = errors.New("spkipin: invalid certificate")
+
+	// ErrExporterUnavailable is returned when a session has no exporter value.
+	ErrExporterUnavailable = errors.New("spkipin: exporter value unavailable")
 )
+
+// PinMismatchError is returned when the key a peer proved is not the pinned
+// one. It wraps ErrSPKIPinMismatch.
+type PinMismatchError struct {
+	// Expected is the configured pin.
+	Expected string
+
+	// Actual is the pin of the key the peer presented.
+	Actual string
+}
+
+// Error names both pins.
+func (e *PinMismatchError) Error() string {
+	return fmt.Sprintf("%v: expected %s, got %s", ErrSPKIPinMismatch, e.Expected, e.Actual)
+}
+
+// Unwrap returns ErrSPKIPinMismatch.
+func (e *PinMismatchError) Unwrap() error {
+	return ErrSPKIPinMismatch
+}

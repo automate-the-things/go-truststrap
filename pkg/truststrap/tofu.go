@@ -215,7 +215,7 @@ func (b *TOFUBootstrapper) captureCert(ctx context.Context) ([]byte, error) {
 	// VerifyConnection captures the leaf certificate for TOFU pin recording.
 	// No application data is exchanged over this connection.
 	captureTLS := &tls.Config{
-		MinVersion:             tls.VersionTLS12,
+		MinVersion:             tls.VersionTLS13,
 		InsecureSkipVerify:     true,
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {

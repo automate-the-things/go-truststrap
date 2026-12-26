@@ -5,6 +5,7 @@ package truststrap
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -37,6 +38,16 @@ type SPKIConfig struct {
 
 	// BundlePath is the REST API path for the CA bundle endpoint. Default: "/v1/ca/bootstrap".
 	BundlePath string
+
+	// Certificate is the client's own certificate and key. When set, the
+	// two-sided form is used: the client presents the certificate and the
+	// server checks its key against a pin of its own. Nil means the one-sided
+	// form.
+	Certificate *tls.Certificate
+
+	// KeyExchangeGroups are the key-exchange groups to offer. Empty means the
+	// standard library's default, which puts hybrid post-quantum groups first.
+	KeyExchangeGroups []tls.CurveID
 }
 
 // SPKIBootstrapper implements Bootstrapper using SPKI-pinned TLS.
@@ -77,6 +88,9 @@ func NewSPKIBootstrapper(cfg *SPKIConfig) (*SPKIBootstrapper, error) {
 		ConnectTimeout: connectTO,
 		Logger:         logger,
 		BundlePath:     cfg.BundlePath,
+
+		Certificate:       cfg.Certificate,
+		KeyExchangeGroups: cfg.KeyExchangeGroups,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
