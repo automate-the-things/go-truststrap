@@ -15,11 +15,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -347,6 +350,33 @@ func TestVerify_ConcurrentAnswers(t *testing.T) {
 	assert.Equal(t, 1, first)
 }
 
+// A copy of a Request is the same request: it does not take a second answer.
+func TestVerify_CopiedRequest(t *testing.T) {
+	id := newIdentity(t, p256)
+	client, server := pair(t, id, p256)
+
+	t.Run("identity", func(t *testing.T) {
+		req, peerReq := request(t, client, server)
+		duplicate := *req
+		auth, err := peerReq.Authenticate(id.chain, id.signer)
+		require.NoError(t, err)
+		_, err = duplicate.Verify(auth, accept)
+		require.NoError(t, err)
+		_, err = req.Verify(auth, accept)
+		require.ErrorIs(t, err, ErrAlreadyAnswered)
+	})
+	t.Run("decline", func(t *testing.T) {
+		req, peerReq := request(t, client, server)
+		duplicate := *req
+		empty, err := peerReq.Decline()
+		require.NoError(t, err)
+		_, err = req.Verify(empty, accept)
+		require.ErrorIs(t, err, ErrPeerDeclined)
+		_, err = duplicate.Verify(empty, accept)
+		require.ErrorIs(t, err, ErrAlreadyAnswered)
+	})
+}
+
 // Acceptance 3: the answering side, at the same time.
 func TestAuthenticate_Concurrent(t *testing.T) {
 	id := newIdentity(t, p256)
@@ -581,6 +611,31 @@ func TestNewConnection_NoExporter(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnsupportedCipherSuite)
 }
 
+// The five cipher suites of TLS 1.3, by the exporter of another TLS library.
+func TestNewConnectionFromExporter_CipherSuites(t *testing.T) {
+	id := newIdentity(t, p256)
+	for suite, size := range map[uint16]int{0x1301: 32, 0x1302: 48, 0x1303: 32, 0x1304: 32, 0x1305: 32} {
+		t.Run(fmt.Sprintf("%#04x", suite), func(t *testing.T) {
+			params := ExporterParams{
+				Version: tls.VersionTLS13, CipherSuite: suite,
+				Export: func(label string, _ []byte, length int) ([]byte, error) {
+					assert.Equal(t, size, length)
+					return bytes.Repeat([]byte{label[len("EXPORTER-")]}, length), nil
+				},
+			}
+			client, err := NewConnectionFromExporter(params, Config{Role: RoleClient, Schemes: []tls.SignatureScheme{p256}})
+			require.NoError(t, err)
+			server, err := NewConnectionFromExporter(params, Config{Role: RoleServer, Schemes: []tls.SignatureScheme{p256}})
+			require.NoError(t, err)
+			req, peerReq := request(t, client, server)
+			auth, err := peerReq.Authenticate(id.chain, id.signer)
+			require.NoError(t, err)
+			_, err = req.Verify(auth, accept)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestNewConnection_InvalidConfig(t *testing.T) {
 	state, _ := tlsStates(t, newIdentity(t, p256), tls.VersionTLS13)
 	_, err := NewConnection(&state, Config{Schemes: []tls.SignatureScheme{p256}})
@@ -682,6 +737,59 @@ func TestAuthenticate_Refusals(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// The key usage of the certificate, in both directions. An extension without a
+// bit allows nothing, and a certificate without the extension allows signatures.
+func TestKeyUsage(t *testing.T) {
+	signer := newSigner(t, p256)
+	good := newIdentityWithUsage(t, signer, x509.KeyUsageDigitalSignature)
+	extension := func(value ...byte) identity {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			NotAfter:     time.Date(2126, 1, 1, 0, 0, 0, 0, time.UTC),
+		}
+		template.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 15}, Critical: true, Value: value}}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, signer.Public(), signer)
+		require.NoError(t, err)
+		return identity{chain: [][]byte{der}, signer: signer}
+	}
+	for _, test := range []struct {
+		name    string
+		id      identity
+		allowed bool
+	}{
+		{"no extension", newIdentityWithUsage(t, signer, 0), true},
+		{"digitalSignature", good, true},
+		{"keyAgreement", newIdentityWithUsage(t, signer, x509.KeyUsageKeyAgreement), false},
+		{"no bits", extension(3, 1, 0), false},
+		{"zero bits", extension(3, 2, 0, 0), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, server := pair(t, good, p256)
+			req, peerReq := request(t, client, server)
+			auth, err := peerReq.Authenticate(test.id.chain, signer)
+			if test.allowed {
+				require.NoError(t, err)
+				_, err = req.Verify(auth, accept)
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidCertificate)
+
+			// A peer that does not check: its signature and Finished are right.
+			certificate, err := marshalCertificate(req.context, test.id.chain)
+			require.NoError(t, err)
+			signature, err := sign(signer, p256, signedContent(server.transcript(RoleServer, req.message, certificate)))
+			require.NoError(t, err)
+			verify, err := marshalCertificateVerify(p256, signature)
+			require.NoError(t, err)
+			auth = refinish(t, server, RoleServer, req.message, slices.Concat(certificate, verify, []byte{typeFinished, 0, 0, 0}))
+			_, err = req.Verify(auth, accept)
+			require.ErrorIs(t, err, ErrInvalidCertificate)
+		})
+	}
+}
+
 func TestSchemeFitsKey_RSASize(t *testing.T) {
 	key := func(bits uint) *rsa.PublicKey {
 		return &rsa.PublicKey{N: new(big.Int).SetBit(new(big.Int), int(bits-1), 1), E: 65537}
@@ -720,9 +828,28 @@ func TestServerName(t *testing.T) {
 
 	_, err = server.NewRequest(RequestOptions{ServerName: "other.example"})
 	require.ErrorIs(t, err, ErrInvalidServerName)
-	for _, name := range []string{"dot.example.", "192.0.2.1", "2001:db8::1", "a b", "é.example", string(bytes.Repeat([]byte{'a'}, 254))} {
+	long := strings.Repeat("a", 63)
+	for _, name := range []string{"localhost", "xn--e1afmkfd.example", "A-1.example", "1.example", long + ".example"} {
+		req, err = client.NewRequest(RequestOptions{ServerName: name})
+		require.NoError(t, err, name)
+		peerReq, err = server.ParseRequest(req.Bytes())
+		require.NoError(t, err, name)
+		assert.Equal(t, name, peerReq.ServerName())
+	}
+	for _, name := range []string{
+		"dot.example.", "192.0.2.1", "192.0.2.01", "2001:db8::1", "a b", "é.example", strings.Repeat("a", 254),
+		"../peer", "a..example", ".example", ".", long + "a.example", "-a.example", "a-.example", "a_b.example",
+		"*.example", "a/b", "a.example:443", "a\x00.example", strings.Repeat("a.", 126) + "aa",
+	} {
 		_, err = client.NewRequest(RequestOptions{ServerName: name})
 		require.ErrorIs(t, err, ErrInvalidServerName, name)
+
+		// The same name from a peer that does not check it.
+		m := requestMessage{context: []byte{1}, schemes: []tls.SignatureScheme{p256}, serverName: name}
+		message, err := m.marshal(RoleClient)
+		require.NoError(t, err)
+		_, err = server.ParseRequest(message)
+		require.ErrorIs(t, err, ErrMalformedMessage, name)
 	}
 }
 

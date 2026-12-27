@@ -6,7 +6,6 @@ package exportedauth
 import (
 	"crypto/tls"
 	"fmt"
-	"net/netip"
 	"slices"
 	"strings"
 
@@ -201,18 +200,30 @@ func parseServerName(data cryptobyte.String) (string, bool) {
 }
 
 // validServerName reports whether name can be a host_name of RFC 6066 section 3:
-// ASCII, without a trailing dot, and not an IP address.
+// a DNS host name without a trailing dot. Its labels are those of RFC 1123
+// section 2.1: 1 to 63 letters, digits and hyphens, with no hyphen at either end.
+// The last label is not all digits, so an IPv4 address is not a name.
 func validServerName(name string) bool {
-	if name == "" || len(name) > 253 || strings.HasSuffix(name, ".") {
+	if len(name) > 253 {
 		return false
 	}
-	for i := range len(name) {
-		if name[i] <= ' ' || name[i] > '~' {
+	numeric := false
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
+		numeric = true
+		for i := range len(label) {
+			switch c := label[i]; {
+			case c >= '0' && c <= '9':
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '-':
+				numeric = false
+			default:
+				return false
+			}
+		}
 	}
-	_, err := netip.ParseAddr(name)
-	return err != nil
+	return !numeric
 }
 
 // marshalCertificate encodes a Certificate message without extensions (RFC 8446

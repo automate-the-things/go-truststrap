@@ -35,6 +35,12 @@ const (
 	labelServerFinishedKey      = "EXPORTER-server authenticator finished key"
 )
 
+// The cipher suites of RFC 8446 appendix B.4 that crypto/tls does not name.
+const (
+	suiteAES128CCMSHA256  uint16 = 0x1304
+	suiteAES128CCM8SHA256 uint16 = 0x1305
+)
+
 // MaxContexts is the number of request contexts, of both directions together,
 // that one Connection accepts. It bounds the memory a peer can make it use.
 const MaxContexts = 1 << 14
@@ -208,11 +214,12 @@ func NewConnectionFromExporter(params ExporterParams, cfg Config) (*Connection, 
 }
 
 // authenticatorHash returns the hash of the cipher suite, which RFC 9261 section
-// 5.1 calls the authenticator hash. The suites are those of RFC 8446 appendix B.4
-// that crypto/tls has.
+// 5.1 calls the authenticator hash. The suites are the five of RFC 8446 appendix
+// B.4. crypto/tls does not have the CCM suites, but another TLS library can.
 func authenticatorHash(suite uint16) (crypto.Hash, error) {
 	switch suite {
-	case tls.TLS_AES_128_GCM_SHA256, tls.TLS_CHACHA20_POLY1305_SHA256:
+	case tls.TLS_AES_128_GCM_SHA256, tls.TLS_CHACHA20_POLY1305_SHA256,
+		suiteAES128CCMSHA256, suiteAES128CCM8SHA256:
 		return crypto.SHA256, nil
 	case tls.TLS_AES_256_GCM_SHA384:
 		return crypto.SHA384, nil

@@ -9,10 +9,15 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"fmt"
 	"slices"
 	"sync/atomic"
 )
+
+// oidKeyUsage is the Key Usage extension of RFC 5280 section 4.2.1.3.
+var oidKeyUsage = asn1.ObjectIdentifier{2, 5, 29, 15}
 
 // contextSize is the length of the request contexts this package makes.
 const contextSize = 32
@@ -26,12 +31,12 @@ type RequestOptions struct {
 }
 
 // Request is an authenticator request that the local endpoint made. It takes one
-// answer. It is safe for concurrent use.
+// answer, which copies of the struct share. It is safe for concurrent use.
 type Request struct {
 	conn     *Connection
 	context  []byte
 	message  []byte
-	answered atomic.Bool
+	answered *atomic.Bool // a pointer, so that a copy is not a second request
 }
 
 // ValidateFunc validates the certificate chain of an authenticator, the
@@ -75,7 +80,7 @@ func (c *Connection) newRequest(context []byte, opts RequestOptions) (*Request, 
 	if err := c.useContext(context); err != nil {
 		return nil, err
 	}
-	return &Request{conn: c, context: context, message: message}, nil
+	return &Request{conn: c, context: context, message: message, answered: new(atomic.Bool)}, nil
 }
 
 // Bytes returns the encoded request, to be sent to the peer.
@@ -183,8 +188,12 @@ func parseChain(der [][]byte) ([]*x509.Certificate, error) {
 		chain = append(chain, certificate)
 	}
 	// RFC 8446 section 4.4.2.2: the digitalSignature bit is set if the
-	// certificate has a Key Usage extension.
-	if usage := chain[0].KeyUsage; usage != 0 && usage&x509.KeyUsageDigitalSignature == 0 {
+	// certificate has a Key Usage extension. KeyUsage is zero without the
+	// extension and also for one with no bit set, so look for the extension.
+	hasKeyUsage := slices.ContainsFunc(chain[0].Extensions, func(extension pkix.Extension) bool {
+		return extension.Id.Equal(oidKeyUsage)
+	})
+	if hasKeyUsage && chain[0].KeyUsage&x509.KeyUsageDigitalSignature == 0 {
 		return nil, fmt.Errorf("%w: key usage does not allow signatures", ErrInvalidCertificate)
 	}
 	return chain, nil
