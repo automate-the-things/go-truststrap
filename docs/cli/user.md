@@ -145,19 +145,26 @@ Try the configured methods in order. The first one that succeeds gives the
 bundle.
 
 ```bash
+NOISE_KEY='<public-key-hex>'
 truststrap fetch \
   --dane-hostname kms.example.com \
   --noise-addr kms.example.com:8445 \
-  --noise-server-key <public-key-hex> \
+  --noise-server-key "$NOISE_KEY" \
   --output ca-bundle.pem
 ```
+
+This example tries DANE first. DANE is only as good as the DNS answer: use a DNS
+resolver that validates DNSSEC, over a path you trust. The command does not check
+that the answer was validated. See
+[what DANE needs](../dane/user.md#before-you-start) and
+[how to check DNSSEC validation](../dane/user.md#publish-records).
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--server-url` | none | Base URL of the server. Give an `https://` URL, such as `https://kms.example.com:8443` |
 | `--dane-hostname` | none | Hostname of the server, for the TLSA lookup |
 | `--dane-port` | `443` | Port for the TLSA lookup |
-| `--dane-dns-server` | system | DNS server for the TLSA lookup, such as `8.8.8.8:53` |
+| `--dane-dns-server` | system | DNS server for the TLSA lookup, such as `8.8.8.8:53` or `[2001:db8::53]:53`. See [DNS server addresses](#dns-server-addresses) |
 | `--noise-addr` | none | Address of the Noise server, as `host:port` |
 | `--noise-server-key` | none | Public key of the Noise server, 64 hex characters |
 | `--spki-pin` | none | SPKI pin of the server certificate, 64 hex characters |
@@ -215,19 +222,32 @@ is 10 seconds.
 truststrap dane fetch --hostname kms.example.com --output ca-bundle.pem
 ```
 
+DANE is only as good as the DNS answer: use a DNS resolver that validates DNSSEC,
+over a path you trust. The command does not check that the answer was validated.
+See [what DANE needs](../dane/user.md#before-you-start) and
+[how to check DNSSEC validation](../dane/user.md#publish-records).
+
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--hostname` | required | Hostname of the server, for the TLSA lookup |
 | `--port` | `443` | Port for the TLSA lookup |
 | `--server-url` | `https://<hostname>:<port>` | Base URL of the server. Give an `https://` URL, such as `https://kms.example.com:8443` |
-| `--dns-server` | system | DNS server, such as `8.8.8.8:53` |
-| `--dns-over-tls` | `false` | Use DNS-over-TLS for the lookup. Give `--dns-server` too |
+| `--dns-server` | system | DNS server, such as `8.8.8.8:53` or `[2001:db8::53]:53`. See [DNS server addresses](#dns-server-addresses) |
+| `--dns-over-tls` | `false` | Use DNS-over-TLS for the lookup. Give `--dns-server` too, for IPv6 as `[2001:db8::53]:853` |
 | `--dns-tls-server-name` | none | Server name to expect in the DNS server's certificate |
 
-For every command that looks up TLSA records, the system DNS server is the first
-one in `/etc/resolv.conf`. On a system without that file, name the server with
-the flag. A server given without a port uses port 53, or 853 with
-`--dns-over-tls`.
+### DNS server addresses
+
+This applies to every command that looks up TLSA records.
+
+- Without the flag, the command uses the first DNS server in `/etc/resolv.conf`.
+  If the system does not have that file, or that server has an IPv6 address, name
+  the server with the flag.
+- An IPv4 address or a hostname given without a port uses port 53, or 853 with
+  `--dns-over-tls`.
+- Give an IPv6 server in brackets with its port, such as `[2001:db8::53]:53`, or
+  `[2001:db8::53]:853` for DNS-over-TLS. No port is added to an IPv6 address. Put
+  the value in quotes, because some shells give brackets a special meaning.
 
 ## `truststrap dane generate`
 
@@ -265,7 +285,7 @@ truststrap dane verify --cert-file ca.pem --hostname kms.example.com
 | `--cert-file` | required | PEM certificate file. Only the first PEM block is read |
 | `--hostname` | required | Hostname for the TLSA lookup |
 | `--port` | `443` | Port for the TLSA lookup |
-| `--dns-server` | system | DNS server, such as `8.8.8.8:53` |
+| `--dns-server` | system | DNS server, such as `8.8.8.8:53` or `[2001:db8::53]:53`. See [DNS server addresses](#dns-server-addresses) |
 
 It prints the records, the certificate's subject, and `PASS` or `FAIL` for each
 record. If any record does not match, it exits `1`.
@@ -283,7 +303,7 @@ truststrap dane show --hostname kms.example.com
 |------|---------|-------------|
 | `--hostname` | required | Hostname for the TLSA lookup |
 | `--port` | `443` | Port for the TLSA lookup |
-| `--dns-server` | system | DNS server, such as `8.8.8.8:53` |
+| `--dns-server` | system | DNS server, such as `8.8.8.8:53` or `[2001:db8::53]:53`. See [DNS server addresses](#dns-server-addresses) |
 
 ## `truststrap noise fetch`
 
@@ -291,9 +311,10 @@ Fetch the CA bundle from a [`truststrap serve`](#truststrap-serve) server. The
 time limit is 15 seconds.
 
 ```bash
+NOISE_KEY='<public-key-hex>'
 truststrap noise fetch \
   --server-addr kms.example.com:8445 \
-  --server-key <public-key-hex> \
+  --server-key "$NOISE_KEY" \
   --output ca-bundle.pem
 ```
 
@@ -345,9 +366,10 @@ Fetch the CA bundle from a server, given the SPKI pin of its certificate. The
 request has a time limit of 10 seconds.
 
 ```bash
+SPKI_PIN='<sha256-hex>'
 truststrap spki fetch \
   --server-url https://kms.example.com:8443 \
-  --pin <sha256-hex> \
+  --pin "$SPKI_PIN" \
   --output ca-bundle.pem
 ```
 
@@ -389,5 +411,5 @@ source <(truststrap completion bash)
 |------|---------|-------------|
 | `--no-descriptions` | `false` | Leave the descriptions out of the suggestions |
 
-`truststrap completion <shell> --help` tells how to load the script in every new
-session.
+The help of each subcommand, such as `truststrap completion bash --help`, tells
+how to load the script in every new session.
