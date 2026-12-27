@@ -25,7 +25,8 @@ truststrap fetch \
 | `--dane-hostname` | No | -- | Hostname for DANE/TLSA verification |
 | `--dane-port` | No | `443` | Port for DANE/TLSA verification |
 | `--dane-dns-server` | No | system | DNS server for DANE lookups (e.g., `8.8.8.8:53`) |
-| `--spki-pin` | No | -- | Hex-encoded SHA-256 SPKI pin |
+| `--spki-pin` | No | -- | [SPKI pin](../spki-pinning/cli.md#pins-and-hashes) of the server. A pin that is refused stops the command; no other method runs |
+| `--pin-hashes` | No | all | Hashes that the pin may be under, comma-separated |
 | `--client-cert` | No | -- | PEM certificate file of this client, for [two-sided pinning](../spki-pinning/cli.md#two-sided-pinning) |
 | `--client-key` | With `--client-cert` | -- | PEM PKCS#8 private key file of that certificate |
 | `--method-order` | No | `dane,spki,direct` | Comma-separated method priority order |

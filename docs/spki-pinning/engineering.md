@@ -14,7 +14,9 @@ Two layers offer this method. `spkipin.Client` returns the PEM bytes. `truststra
 ```go
 type SPKIConfig struct {
     ServerURL      string        // Base URL (e.g., "https://kms.example.com:8443"). Required.
-    SPKIPinSHA256  string        // Hex-encoded SHA-256 of the server's SPKI (64 chars). Required.
+    SPKIPin        string        // The server's pin under any hash, e.g. "SHA-384:ab12...". Set this or SPKIPinSHA256.
+    SPKIPinSHA256  string        // The server's pin under SHA-256 (64 hex chars).
+    AllowedHashes  []spkipin.Hash // The hashes the pin may be under. Default: all of spkipin.Hashes()
     ConnectTimeout time.Duration // Timeout for the whole HTTP request. Default: 10s
     Logger         *slog.Logger  // Default: slog.Default()
     BundlePath     string        // API path. Default: spkipin.CABundlePath ("/v1/ca/bootstrap")
@@ -25,7 +27,9 @@ type SPKIConfig struct {
 ```
 
 - `BundlePath` is appended to `ServerURL` as is, so `ServerURL` has no trailing slash.
-- The pin may be upper or lower case; it is compared in lower case.
+- Exactly one of the two pin fields is set. Both is `ErrAmbiguousPin`.
+- The digest may be upper or lower case. The hash name is matched exactly.
+- `AllowedHashes` holds for both fields: a list without `spkipin.SHA256` refuses `SPKIPinSHA256`.
 - `spkipin.NewClient` writes the defaults into the `ClientConfig` it is given. `NewSPKIBootstrapper` does not change its configuration.
 - The client does not use the proxy environment variables.
 
@@ -105,17 +109,28 @@ Non-empty values are sent as the query parameters `store_type` and `algorithm`. 
 ```go
 // From an x509.Certificate
 pin := spkipin.ComputeSPKIPin(cert)
-fmt.Println(pin) // 64-char hex string
+fmt.Println(pin) // 64-char hex string, SHA-256
+
+// Under a named hash
+stated, err := spkipin.ComputePin(cert, spkipin.SHA384)
+fmt.Println(stated) // SHA-384:<96 hex chars>
 ```
+
+`spkipin.Hashes` lists the hashes, and `spkipin.ParseHash` turns a name from a flag or a file into one.
 
 ### Verifying a Pin
 
 ```go
 // certs is the list the peer presented, its own certificate first.
 err := spkipin.VerifySPKIPin(certs, expectedPin)
+
+// The same, limited to two hashes
+err = spkipin.VerifySPKIPin(certs, expectedPin, spkipin.SHA384, spkipin.SHA512)
 ```
 
-Only the first certificate counts. `VerifySPKIPin` does not validate the format of the pin. The constructors do.
+To verify more than once, parse the pin with `spkipin.ParsePin` and call its `Verify`.
+
+Only the first certificate counts.
 
 ### TLS Configurations
 
@@ -135,6 +150,8 @@ serverConfig, err := spkipin.NewMutualServerTLSConfig(&spkipin.MutualConfig{
 })
 ```
 
+`MutualConfig.AllowedHashes` limits the hashes of `PeerPin`. For `NewPinnedTLSConfig`, parse the pin with `ParsePin` and a list first, and pass the result's `String`.
+
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 
 All four require TLS 1.3 and disable session tickets. Those that check a pin do it in `VerifyConnection`, and the client ones also set `InsecureSkipVerify`. If you modify a configuration, keep those settings.
@@ -149,6 +166,12 @@ value, err := spkipin.Exporter(conn.ConnectionState()) // conn is a *tls.Conn
 
 `Exporter` returns the 32-byte (`ExporterSize`) `tls-exporter` value of RFC 9266. It is equal on both ends of one session and differs between sessions. The handshake must be complete.
 
+### Trust on First Use
+
+`TOFUConfig.PinHash` selects the hash of a captured pin, SHA-256 by default, and `TOFUConfig.AllowedHashes` limits the hashes of a pin, captured or stored. `NewTOFUBootstrapper` refuses a `PinHash` outside the list.
+
+A `Pin` record holds a SHA-256 pin in `SPKISHA256` (`spki_sha256` in JSON) and a pin under another hash in `SPKIPin` (`spki_pin`). `Pin.SPKI` returns the one that is set. A `PinStore` of your own must keep both fields.
+
 ## Errors
 
 Errors in `pkg/spkipin`:
@@ -156,7 +179,10 @@ Errors in `pkg/spkipin`:
 | Error | Returned when |
 |---|---|
 | `ErrNoPinConfigured` | The pin is empty, or `NewClient` gets a nil configuration. |
-| `ErrInvalidPinFormat` | The pin is not 64 hex characters. |
+| `ErrUnknownHash` | A pin, or a list of hashes, names a hash that is not in `Hashes`. The error is an `*UnknownHashError`. |
+| `ErrHashNotAllowed` | The pin's hash is not in the caller's list. The error is a `*HashNotAllowedError`, which names the hash and the list. |
+| `ErrAmbiguousPin` | `SPKIPin` and `SPKIPinSHA256` are both set. |
+| `ErrInvalidPinFormat` | The digest is not hex, or not of the length that its hash gives. The error is a `*PinFormatError`. |
 | `ErrNoCertificates` | The peer presented no certificate. |
 | `ErrSPKIPinMismatch` | The peer's key is not the pin. The error is a `*PinMismatchError`, which holds both pins. |
 | `ErrInvalidCertificate` | This side's own certificate cannot be used, or its private key does not belong to it. |
@@ -180,6 +206,7 @@ val config = SPKIConfig(
 )
 ```
 
+- `spkiPin` takes a pin under any `PinHash`; set it or `spkiPinSha256`. `allowedHashes` limits the hashes, and empty means all of them. A refused pin is an `UnknownPinHashException`, a `PinHashNotAllowedException` or a `PinFormatException`, each a `ConfigException`.
 - `PinnedTls.spkiPin` computes a pin, and `PinnedTls.socketFactory` gives a pinned socket factory for your own connections.
 - `TlsExporter.channelBinding` returns the RFC 9266 value. The platform must offer it: Java 25 or later, or Android API level 31 or later. Elsewhere it throws `ExporterUnavailableException`.
 - It accepts `https://` URLs and TLS 1.3 only.
