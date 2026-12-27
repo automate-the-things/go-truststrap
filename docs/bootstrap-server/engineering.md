@@ -36,6 +36,9 @@ Contract:
 - The result is PEM. Only the certificates in it are sent, encoded again. Blocks
   that are not `CERTIFICATE` never leave the process. A certificate that does not
   parse fails the request.
+- Text around the blocks, such as a comment, is accepted and not sent. A block of
+  any type that is cut off or damaged fails the request, and so does text that
+  holds the start of a PEM `BEGIN` or `END` line.
 - The server applies the client's store type and algorithm filters after
   `CABundle` returns.
 - The response may be at most `spkipin.MaxResponseSize` (1 MiB). A larger one is
@@ -136,6 +139,6 @@ cause:
 | `ErrListen` | The address cannot be bound |
 | `ErrAlreadyStarted`, `ErrNotStarted` | `Start` or `Stop` is called out of order |
 | `ErrShutdownIncomplete` | `Stop` gave up with connections still open |
-| `ErrBundleUnavailable` | The provider failed, or its data does not parse |
+| `ErrBundleUnavailable` | The provider failed, or its data does not parse or holds a broken PEM block |
 | `ErrBundleEmpty` | There is no certificate to serve |
 | `ErrBundleTooLarge` | The bundle is over 1 MiB |

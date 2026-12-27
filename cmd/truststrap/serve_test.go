@@ -168,6 +168,10 @@ func TestRunServe_UnusableBundleMakesNoKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(notADir, []byte("data"), 0o600))
 	empty := filepath.Join(t.TempDir(), "empty.pem")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	good, err := os.ReadFile(createTestCertFile(t))
+	require.NoError(t, err)
+	broken := filepath.Join(t.TempDir(), "broken.pem")
+	require.NoError(t, os.WriteFile(broken, append(good, good[:len(good)/2]...), 0o600))
 
 	for name, tc := range map[string]struct {
 		path string
@@ -179,6 +183,7 @@ func TestRunServe_UnusableBundleMakesNoKey(t *testing.T) {
 		"unreadable path": {filepath.Join(notADir, "x"), ErrBundleFileInvalid},
 		"no certificates": {notADir, ErrBundleFileInvalid},
 		"empty":           {empty, ErrBundleFileInvalid},
+		"a broken block":  {broken, ErrBundleFileInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := serveFixture(t)

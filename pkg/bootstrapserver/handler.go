@@ -103,7 +103,10 @@ func LoadBundle(ctx context.Context, provider truststrap.BundleProvider) ([]byte
 // again from the parsed certificates, so that a private key or a comment in the
 // provider's file is never sent.
 func loadBundle(ctx context.Context, provider truststrap.BundleProvider, req *truststrap.CABundleRequest) ([]byte, error) {
-	source, err := truststrap.NewEmbeddedBootstrapper(provider)
+	if provider == nil {
+		return nil, &Error{Kind: ErrInvalidConfig, Detail: "a bundle provider is required"}
+	}
+	source, err := truststrap.NewEmbeddedBootstrapper(wholeProvider{provider})
 	if err != nil {
 		return nil, &Error{Kind: ErrInvalidConfig, Err: err}
 	}
@@ -121,6 +124,18 @@ func loadBundle(ctx context.Context, provider truststrap.BundleProvider, req *tr
 			Detail: strconv.Itoa(len(bundle)) + " bytes, limit " + strconv.Itoa(spkipin.MaxResponseSize)}
 	}
 	return bundle, nil
+}
+
+// wholeProvider refuses a bundle with a block that is cut off or damaged. The
+// embedded method would leave that block out.
+type wholeProvider struct{ truststrap.BundleProvider }
+
+func (p wholeProvider) CABundle() ([]byte, error) {
+	data, err := p.BundleProvider.CABundle()
+	if err != nil {
+		return nil, err
+	}
+	return data, spkipin.CheckPEM(data)
 }
 
 // bundleHandler serves the CA bundle.

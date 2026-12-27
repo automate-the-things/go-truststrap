@@ -134,3 +134,57 @@ func TestLoadBundle(t *testing.T) {
 	_, err = LoadBundle(t.Context(), nil)
 	require.ErrorIs(t, err, ErrInvalidConfig)
 }
+
+// A bundle with one block that is cut off or damaged is not served in part, by
+// the startup check and by the handler alike.
+func TestLoadBundle_RefusesABrokenBlock(t *testing.T) {
+	cert := string(certificatePEM(testCA))
+	const begin, end = "-----BEGIN CERTIFICATE-----\n", "-----END CERTIFICATE-----\n"
+
+	for name, bundle := range map[string]string{
+		"cut in the last block":      cert + cert[:len(cert)/2],
+		"cut in the END line":        cert + strings.TrimSuffix(cert, "--\n"),
+		"cut in the BEGIN line":      cert + "-----BEG",
+		"BEGIN line only":            cert + begin,
+		"no BEGIN line":              cert + strings.TrimPrefix(cert, begin),
+		"no END line, then another":  strings.TrimSuffix(cert, end) + cert,
+		"not base64":                 cert + begin + "!!!!\n" + end,
+		"END of another type":        cert + strings.Replace(cert, "END CERTIFICATE", "END X509 CRL", 1),
+		"joined without a newline":   strings.TrimSuffix(cert, "\n") + cert,
+		"broken first":               begin + "!!!!\n" + end + cert,
+		"byte order mark":            "\ufeff" + cert + cert,
+		"indented":                   cert + "  " + cert,
+		"cut in another type":        cert + "-----BEGIN X509 CRL-----\neA==",
+		"certificate does not parse": cert + begin + "eA==\n" + end,
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := staticProvider{bundle: []byte(bundle)}
+			got, err := LoadBundle(t.Context(), provider)
+			require.ErrorIs(t, err, ErrBundleUnavailable)
+			assert.Empty(t, got)
+
+			for _, query := range []string{"", "?algorithm=ECDSA"} {
+				rec := get(t, provider, http.MethodGet, DefaultBundlePath+query)
+				assert.Equal(t, http.StatusInternalServerError, rec.Code)
+				assert.Equal(t, "the CA bundle is unavailable", strings.TrimSpace(rec.Body.String()))
+			}
+		})
+	}
+}
+
+// Text around the blocks is accepted, and is not sent.
+func TestLoadBundle_AcceptsTextAroundTheBlocks(t *testing.T) {
+	cert := string(certificatePEM(testCA))
+	for name, bundle := range map[string]string{
+		"comments":            "# Test root\n# ---------\n" + cert + "\n# Again: SHA-256\n=======\n" + cert + "# the end",
+		"CRLF":                strings.ReplaceAll("# Test root\n"+cert+"\n"+cert, "\n", "\r\n"),
+		"no final newline":    cert + strings.TrimSuffix(cert, "\n"),
+		"spaces after a line": strings.ReplaceAll(cert, "-----\n", "----- \n") + cert,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := LoadBundle(t.Context(), staticProvider{bundle: []byte(bundle)})
+			require.NoError(t, err)
+			assert.Equal(t, cert+cert, string(got))
+		})
+	}
+}
