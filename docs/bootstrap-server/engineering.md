@@ -66,8 +66,8 @@ if err := server.Stop(stopCtx); err != nil {
 }
 ```
 
-- `Certificate.PrivateKey` is a `crypto.Signer`, so the key may stay in locked
-  memory, a TPM or an HSM. `New` refuses a key that is not the certificate's.
+- `Certificate.PrivateKey` is a `crypto.Signer`, so the key may stay in a TPM or
+  an HSM. `New` refuses a key that is not the certificate's.
 - `ClientPin` turns on the two-sided form of
   [SPKI pinning](../spki-pinning/architecture.md): the server refuses, inside the
   handshake, every client whose key is not the pin. Empty means that every client

@@ -321,7 +321,7 @@ cmd/truststrap/              CLI built on cobra: fetch, dane, spki, serve, versi
   dane.go                    dane command: fetch, generate, verify, show
   spki.go                    spki command: fetch, show
   serve.go                   serve command: TLS 1.3 bootstrap server
-  tlskey.go                  TLS key and certificate files; the key stays in locked memory
+  tlskey.go                  TLS key and certificate files; the stored key bytes are in locked memory
   keyfile.go                 Atomic key file write and the locked-memory buffers
   keyfile_lock.go            Lock that makes first starts on the same files take turns
   keyfile_sync_unix.go       Directory fsync after the key rename (non-Windows)

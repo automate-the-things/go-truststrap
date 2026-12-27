@@ -55,7 +55,10 @@ a filesystem where it cannot create a file in one step without that risk, the
 first start fails and writes nothing. A relative path, including the defaults, is
 resolved against the working directory.
 
-The server holds the private key in locked memory.
+The server stores the bytes of the private key in locked memory, which is not
+written to swap. This does not cover every copy: each signature parses the key
+into ordinary memory for the time it takes to sign, and so does loading or
+generating the key. Such a copy is not wiped; the garbage collector frees it.
 
 Which certificate you need depends on how clients verify the server:
 
