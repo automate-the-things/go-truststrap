@@ -235,7 +235,7 @@ func TestExporter_EqualOnBothEndsAndDifferentPerSession(t *testing.T) {
 	client, server := newTestPeer(t), newTestPeer(t)
 	clientCfg, serverCfg := mutualPair(t, client, server, server.pin, client.pin)
 
-	var values [][]byte
+	values := make([][]byte, 0, 2)
 	for range 2 {
 		res := runHandshake(t, clientCfg, serverCfg)
 		require.NoError(t, res.clientErr)
