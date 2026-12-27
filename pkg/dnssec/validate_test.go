@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // wantStatus looks name up and asserts the status, an answer exactly when
@@ -128,15 +130,15 @@ func TestValidatorAnswerShapes(t *testing.T) {
 // An answer reached through redirections is as weak as its weakest zone.
 func TestValidatorRedirectionTakesTheWeakestZone(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
-	links := testRRs(t,
+	links := dnssectest.RRs(t,
 		"plain.links.signed. 3600 IN CNAME www.unsigned.",
 		"bogus.links.signed. 3600 IN CNAME www.bogus.",
 		"missing.links.signed. 3600 IN CNAME missing.hashed.",
 		"far.links.signed. 3600 IN CNAME alias.hashed.")
-	back := testRRs(t, "back.unsigned. 3600 IN CNAME www.signed.")
-	tr.change(func() {
-		tr.zones["signed."].rrs = append(tr.zones["signed."].rrs, links...)
-		tr.zones["unsigned."].rrs = append(tr.zones["unsigned."].rrs, back...)
+	back := dnssectest.RRs(t, "back.unsigned. 3600 IN CNAME www.signed.")
+	tr.Change(func() {
+		tr.Zones["signed."].RRs = append(tr.Zones["signed."].RRs, links...)
+		tr.Zones["unsigned."].RRs = append(tr.Zones["unsigned."].RRs, back...)
 	})
 	v := tr.validator()
 	wantStatus(t, v, "plain.links.signed.", dns.TypeA, Insecure)
@@ -177,16 +179,16 @@ func TestValidatorStrictFIPS(t *testing.T) {
 
 // addZone replaces zone bogus. of tr by origin, signed by keys and delegated
 // with DS records of digest type digest.
-func addZone(t *testing.T, tr *signedTree, origin string, digest uint8, keys ...*testKey) *signedZone {
+func addZone(t *testing.T, tr *signedTree, origin string, digest uint8, keys ...*dnssectest.Key) *dnssectest.SignedZone {
 	t.Helper()
-	ns := testRRs(t, origin+" 3600 IN NS ns.unsigned.")
-	z := newSignedZone(t, origin, keys, "www."+origin+" 3600 IN A 192.0.2.1", origin+" 3600 IN NS ns.unsigned.")
-	tr.change(func() {
-		tr.root.rrs = append(tr.root.rrs, ns...)
-		tr.root.delegate(origin, digest, keys...)
-		*tr.zones["bogus."] = *z
+	ns := dnssectest.RRs(t, origin+" 3600 IN NS ns.unsigned.")
+	z := dnssectest.NewSignedZone(t, origin, keys, "www."+origin+" 3600 IN A 192.0.2.1", origin+" 3600 IN NS ns.unsigned.")
+	tr.Change(func() {
+		tr.Root.RRs = append(tr.Root.RRs, ns...)
+		tr.Root.Delegate(origin, digest, keys...)
+		*tr.Zones["bogus."] = *z
 	})
-	return tr.zones["bogus."]
+	return tr.Zones["bogus."]
 }
 
 // A zone signed only with a number, an object identifier or a DS digest the
@@ -205,17 +207,17 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 	}
 	tr := newSignedTree(t, ed)
 	for i := range algs {
-		root := newSignedZone(t, ".", []*testKey{tr.rootKey}, "ns.unsigned. 3600 IN A 127.0.0.3")
-		tr.change(func() { *tr.root = *root })
+		root := dnssectest.NewSignedZone(t, ".", []*dnssectest.Key{tr.Root.Keys[0]}, "ns.unsigned. 3600 IN A 127.0.0.3")
+		tr.Change(func() { *tr.Root = *root })
 		key := newTestKey(t, "odd.", &algs[i])
 		z := addZone(t, tr, "odd.", dns.SHA256, key)
 		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, Insecure)
 		wantStatus(t, tr.validator(), "missing.odd.", dns.TypeA, Insecure)
 
 		good := newTestKey(t, "odd.", ed)
-		tr.change(func() {
-			tr.root.delegate("odd.", dns.SHA384, good)
-			z.keys, z.rrs = append(z.keys, good), append(z.rrs, good.dnskey)
+		tr.Change(func() {
+			tr.Root.Delegate("odd.", dns.SHA384, good)
+			z.Keys, z.RRs = append(z.Keys, good), append(z.RRs, good.DNSKEY)
 		})
 		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, Secure)
 	}
@@ -223,14 +225,13 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 	wantStatus(t, tr.validator(), "www.sha1.", dns.TypeA, Insecure)
 }
 
-// dropType removes the records of type t and their signatures.
 // The NS records a signed wildcard gives a name are data and not a zone cut:
 // the answers under it are as secure as any other wildcard's.
 func TestWildcardNSIsNoZoneCut(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
 	for _, zone := range []string{"signed.", "hashed.", "optout."} {
-		records := testRRs(t, "*.ns."+zone+" 3600 IN NS ns.unsigned.", "*.ns."+zone+" 3600 IN A 192.0.2.1")
-		tr.change(func() { tr.zones[zone].rrs = append(tr.zones[zone].rrs, records...) })
+		records := dnssectest.RRs(t, "*.ns."+zone+" 3600 IN NS ns.unsigned.", "*.ns."+zone+" 3600 IN A 192.0.2.1")
+		tr.Change(func() { tr.Zones[zone].RRs = append(tr.Zones[zone].RRs, records...) })
 	}
 	v := tr.validator()
 	for _, tc := range []struct {
@@ -266,21 +267,21 @@ func TestWildcardNSHidesNoDelegation(t *testing.T) {
 		for _, proof := range []string{"", "none.", "sub.", "plain.", "d.gap."} {
 			t.Run(zone+" with the proof for "+proof, func(t *testing.T) {
 				tr := newSignedTree(t, algByName(t, "Ed25519"))
-				parent := tr.zones[zone]
-				wild := testRRs(t, "*."+zone+" 3600 IN NS ns.unsigned.")
-				tr.change(func() {
-					parent.rrs = append(parent.rrs, wild...)
+				parent := tr.Zones[zone]
+				wild := dnssectest.RRs(t, "*."+zone+" 3600 IN NS ns.unsigned.")
+				tr.Change(func() {
+					parent.RRs = append(parent.RRs, wild...)
 					for _, child := range []string{"sub.", "plain.", "d.gap."} {
-						z := tr.zones[child+zone]
-						z.edit = func(q dns.Question, m *dns.Msg) {
-							if q.Qtype != dns.TypeNS || dns.CanonicalName(q.Name) != z.origin {
+						z := tr.Zones[child+zone]
+						z.Edit = func(q dns.Question, m *dns.Msg) {
+							if q.Qtype != dns.TypeNS || dns.CanonicalName(q.Name) != z.Origin {
 								return
 							}
 							// The wildcard's own signed records, at the name
 							// of a zone that exists.
-							m.Answer, m.Ns = parent.signed(wild, z.origin), nil
+							m.Answer, m.Ns = parent.Signed(wild, z.Origin), nil
 							if proof != "" {
-								m.Ns = parent.denials(proof + zone)
+								m.Ns = parent.Denials(proof + zone)
 							}
 						}
 					}
@@ -312,18 +313,18 @@ func TestWildcardNSMustValidate(t *testing.T) {
 		"another key": func(t *testing.T, m *dns.Msg) {
 			ns := dns.Copy(m.Answer[0])
 			ns.Header().Name = "*.ns.signed."
-			sig := newTestKey(t, "signed.", ed).signRRset(t, []dns.RR{ns}, time.Now())
+			sig := newTestKey(t, "signed.", ed).Sign([]dns.RR{ns}, time.Now())
 			sig.Hdr.Name = m.Answer[0].Header().Name
 			m.Answer = []dns.RR{m.Answer[0], sig}
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
 			tr := newSignedTree(t, ed)
-			z := tr.zones["signed."]
-			records := testRRs(t, "*.ns.signed. 3600 IN NS ns.unsigned.", "*.ns.signed. 3600 IN A 192.0.2.1")
-			tr.change(func() {
-				z.rrs = append(z.rrs, records...)
-				z.edit = func(q dns.Question, m *dns.Msg) {
+			z := tr.Zones["signed."]
+			records := dnssectest.RRs(t, "*.ns.signed. 3600 IN NS ns.unsigned.", "*.ns.signed. 3600 IN A 192.0.2.1")
+			tr.Change(func() {
+				z.RRs = append(z.RRs, records...)
+				z.Edit = func(q dns.Question, m *dns.Msg) {
 					if q.Qtype == dns.TypeNS && q.Name == "x.ns.signed." {
 						forge(t, m)
 					}
@@ -335,6 +336,7 @@ func TestWildcardNSMustValidate(t *testing.T) {
 	}
 }
 
+// dropType removes the records of type t and their signatures.
 func dropType(rrs []dns.RR, t uint16) []dns.RR {
 	var out []dns.RR
 	for _, rr := range rrs {
@@ -352,89 +354,89 @@ func TestValidatorBogus(t *testing.T) {
 	for _, tc := range []struct {
 		what, why, zone, name string
 		qtype                 uint16
-		change                func(t *testing.T, tr *signedTree, z *signedZone)
+		change                func(t *testing.T, tr *signedTree, z *dnssectest.SignedZone)
 	}{
-		{"signatures stripped", "www.signed. A in zone signed.: no signature by a key", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"signatures stripped", "www.signed. A in zone signed.: no signature by a key", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
 					m.Answer = dropType(m.Answer, dns.TypeRRSIG)
 				}
 			}
 		}},
-		{"signatures expired", "the signature is not valid at", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.at = z.at.Add(-48 * time.Hour)
+		{"signatures expired", "the signature is not valid at", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.At = z.At.Add(-48 * time.Hour)
 		}},
-		{"keys missing", "no key of zone signed. is one its parent", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) { m.Answer = dropType(m.Answer, dns.TypeDNSKEY) }
+		{"keys missing", "no key of zone signed. is one its parent", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) { m.Answer = dropType(m.Answer, dns.TypeDNSKEY) }
 		}},
-		{"a key the parent does not name", "no key of zone signed. is one its parent", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *signedZone) {
+		{"a key the parent does not name", "no key of zone signed. is one its parent", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
 			k := newTestKey(t, "signed.", ed)
-			z.rrs = append(dropType(z.rrs, dns.TypeDNSKEY), k.dnskey)
-			z.keys = []*testKey{k}
+			z.RRs = append(dropType(z.RRs, dns.TypeDNSKEY), k.DNSKEY)
+			z.Keys = []*dnssectest.Key{k}
 		}},
-		{"a key added beside the parent's", "signed. DNSKEY in zone signed.: no signature by a key", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *signedZone) {
+		{"a key added beside the parent's", "signed. DNSKEY in zone signed.: no signature by a key", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
 			k := newTestKey(t, "signed.", ed)
-			z.rrs = append(z.rrs, k.dnskey)
-			z.keys = []*testKey{k}
+			z.RRs = append(z.RRs, k.DNSKEY)
+			z.Keys = []*dnssectest.Key{k}
 		}},
-		{"the DS records removed", "does not prove that signed. is an unsigned delegation", ".", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) { m.Answer = dropType(m.Answer, dns.TypeDS) }
+		{"the DS records removed", "does not prove that signed. is an unsigned delegation", ".", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) { m.Answer = dropType(m.Answer, dns.TypeDS) }
 		}},
-		{"the DS records of a wildcard", "the DS records of signed. are expanded from a wildcard", ".", "www.signed.", dns.TypeA, func(_ *testing.T, tr *signedTree, z *signedZone) {
-			z.delegate("*.", dns.SHA256, tr.zones["signed."].keys...)
-			z.edit = func(q dns.Question, m *dns.Msg) {
-				if q.Qtype == dns.TypeDS && q.Name == "signed." {
-					m.Answer = z.signed(z.find("*.", dns.TypeDS), "signed.")
+		{"the DS records of a wildcard", "the DS records of sub.signed. are expanded from a wildcard", "signed.", "www.sub.signed.", dns.TypeA, func(_ *testing.T, tr *signedTree, z *dnssectest.SignedZone) {
+			z.Delegate("*.signed.", dns.SHA256, tr.Zones["sub.signed."].Keys...)
+			z.Edit = func(q dns.Question, m *dns.Msg) {
+				if q.Qtype == dns.TypeDS && q.Name == "sub.signed." {
+					m.Answer = z.Signed(z.Find("*.signed.", dns.TypeDS), "sub.signed.")
 				}
 			}
 		}},
-		{"an unsigned delegation without its proof", "does not prove that unsigned. is an unsigned delegation", ".", "www.unsigned.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) { m.Ns = nil }
+		{"an unsigned delegation without its proof", "does not prove that unsigned. is an unsigned delegation", ".", "www.unsigned.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) { m.Ns = nil }
 		}},
-		{"a denial without its proof", "does not prove that missing.signed. does not exist", "signed.", "missing.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) { m.Ns = nil }
+		{"a denial without its proof", "does not prove that missing.signed. does not exist", "signed.", "missing.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) { m.Ns = nil }
 		}},
-		{"a name that exists denied, NSEC", "no NSEC record covers www.signed.", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a name that exists denied, NSEC", "no NSEC record covers www.signed.", "signed.", "www.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
 					nameError(q, m)
-					m.Ns = append(z.denialAt("www.signed."), z.denialAt("missing.signed.")...)
+					m.Ns = append(z.DenialAt("www.signed."), z.DenialAt("missing.signed.")...)
 				}
 			}
 		}},
-		{"a name that exists denied, NSEC3", "no NSEC3 record covers www.hashed.", "hashed.", "www.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a name that exists denied, NSEC3", "no NSEC3 record covers www.hashed.", "hashed.", "www.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
 					nameError(q, m)
-					m.Ns = z.denials("missing.hashed.")
+					m.Ns = z.Denials("missing.hashed.")
 				}
 			}
 		}},
-		{"a type that exists denied", "www.hashed. has A records", "hashed.", "www.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a type that exists denied", "www.hashed. has A records", "hashed.", "www.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
-					m.Answer, m.Ns = nil, z.denialAt("www.hashed.")
+					m.Answer, m.Ns = nil, z.DenialAt("www.hashed.")
 				}
 			}
 		}},
-		{"a wildcard's record moved to a name that exists", "no NSEC record covers www.signed.", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *signedZone) {
-			z.rrs = append(z.rrs, testRRs(t, "*.signed. 3600 IN A 192.0.2.66")...)
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a wildcard's record moved to a name that exists", "no NSEC record covers www.signed.", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.RRs = append(z.RRs, dnssectest.RRs(t, "*.signed. 3600 IN A 192.0.2.66")...)
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
-					m.Answer = z.signed(z.find("*.signed.", dns.TypeA), "www.signed.")
-					m.Ns = z.denialAt("www.signed.")
+					m.Answer = z.Signed(z.Find("*.signed.", dns.TypeA), "www.signed.")
+					m.Ns = z.DenialAt("www.signed.")
 				}
 			}
 		}},
-		{"a wildcard's record without its proof", "no name is closer to x.wild.hashed.", "hashed.", "x.wild.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a wildcard's record without its proof", "no name is closer to x.wild.hashed.", "hashed.", "x.wild.hashed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeA {
 					m.Ns = nil
 				}
 			}
 		}},
-		{"the target of a DNAME changed", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) {
+		{"the target of a DNAME changed", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeA, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) {
 				for _, rr := range m.Answer {
 					if c, ok := rr.(*dns.CNAME); ok {
 						c.Target = "www.unsigned."
@@ -442,8 +444,8 @@ func TestValidatorBogus(t *testing.T) {
 				}
 			}
 		}},
-		{"the target of a DNAME changed, CNAME asked", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeCNAME, func(_ *testing.T, _ *signedTree, z *signedZone) {
-			z.edit = func(_ dns.Question, m *dns.Msg) {
+		{"the target of a DNAME changed, CNAME asked", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeCNAME, func(_ *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			z.Edit = func(_ dns.Question, m *dns.Msg) {
 				for _, rr := range m.Answer {
 					if c, ok := rr.(*dns.CNAME); ok {
 						c.Target = "www.unsigned."
@@ -451,17 +453,17 @@ func TestValidatorBogus(t *testing.T) {
 				}
 			}
 		}},
-		{"a CNAME added beside the one a DNAME gives", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeCNAME, func(t *testing.T, _ *signedTree, z *signedZone) {
-			added := testRRs(t, "www.moved.signed. 3600 IN CNAME www.unsigned.")
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a CNAME added beside the one a DNAME gives", "not the one the DNAME record at moved.signed. gives", "signed.", "www.moved.signed.", dns.TypeCNAME, func(t *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			added := dnssectest.RRs(t, "www.moved.signed. 3600 IN CNAME www.unsigned.")
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeCNAME {
 					m.Answer = append(m.Answer, added...)
 				}
 			}
 		}},
-		{"a delegation made up at a signed name", "the name is not a delegation", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *signedZone) {
-			ns := testRRs(t, "www.signed. 3600 IN NS ns.unsigned.")
-			z.edit = func(q dns.Question, m *dns.Msg) {
+		{"a delegation made up at a signed name", "the name is not a delegation", "signed.", "www.signed.", dns.TypeA, func(t *testing.T, _ *signedTree, z *dnssectest.SignedZone) {
+			ns := dnssectest.RRs(t, "www.signed. 3600 IN NS ns.unsigned.")
+			z.Edit = func(q dns.Question, m *dns.Msg) {
 				if q.Qtype == dns.TypeNS && q.Name == "www.signed." {
 					m.Answer, m.Ns = ns, nil
 				}
@@ -470,14 +472,14 @@ func TestValidatorBogus(t *testing.T) {
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			tr := newSignedTree(t, ed)
-			z := tr.root
+			z := tr.Root
 			if tc.zone != "." {
-				z = tr.zones[tc.zone]
+				z = tr.Zones[tc.zone]
 			}
-			tr.change(func() { tc.change(t, tr, z) })
+			tr.Change(func() { tc.change(t, tr, z) })
 			var res *Result
 			look := func() { res = wantStatus(t, tr.validator(), tc.name, tc.qtype, Bogus) }
-			if z.hashed {
+			if z.Hashed {
 				// A strict FIPS build reads no NSEC3 proof, false or not.
 				fips140.WithoutEnforcement(look)
 			} else {
@@ -499,11 +501,11 @@ func TestValidatorTrustedKey(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	tr := newSignedTree(t, ed)
 	v := tr.validator()
-	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", ed).dnskey))
+	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", ed).DNSKEY))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Bogus)
 	forbidden := *ed
 	forbidden.number = dns.RSASHA1
-	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", &forbidden).dnskey))
+	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", &forbidden).DNSKEY))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Insecure)
 	v.walker.anchors.Store(testRoot("127.0.0.2"))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Indeterminate)
@@ -518,16 +520,16 @@ func TestValidatorServerFailureIsIndeterminate(t *testing.T) {
 			m.Rcode = dns.RcodeServerFailure
 		}
 	}
-	tr.change(func() { tr.zones["signed."].edit = fail })
+	tr.Change(func() { tr.Zones["signed."].Edit = fail })
 	wantStatus(t, tr.validator(), "www.signed.", dns.TypeA, Indeterminate)
-	tr.change(func() {
-		tr.zones["signed."].edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
+	tr.Change(func() {
+		tr.Zones["signed."].Edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
 	})
 	wantStatus(t, tr.validator(), "missing.signed.", dns.TypeA, Indeterminate)
 
-	n := newTestNet(t, "127.0.0.2")
+	n := dnssectest.NewNet(t, "127.0.0.2")
 	v := tr.validator()
-	v.walker = n.walker("127.0.0.2")
+	v.walker = walkerAt(n, "127.0.0.2")
 	wantStatus(t, v, "www.signed.", dns.TypeA, Indeterminate)
 }
 
@@ -537,9 +539,9 @@ func TestValidatorIgnoresADFlag(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
 	v := tr.validator()
 	flagged := map[string]bool{}
-	setAD := func(z *signedZone) {
-		edit := z.edit
-		z.edit = func(q dns.Question, m *dns.Msg) {
+	setAD := func(z *dnssectest.SignedZone) {
+		edit := z.Edit
+		z.Edit = func(q dns.Question, m *dns.Msg) {
 			if edit != nil {
 				edit(q, m)
 			}
@@ -559,21 +561,21 @@ func TestValidatorIgnoresADFlag(t *testing.T) {
 		{"www.signed.", Secure},
 		{"www.sub.signed.", Indeterminate},
 	}
-	tr.change(func() {
-		tr.zones["sub.signed."].edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
+	tr.Change(func() {
+		tr.Zones["sub.signed."].Edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
 	})
 	for _, tc := range cases {
 		wantStatus(t, v, tc.name, dns.TypeA, tc.want)
 	}
-	tr.change(func() {
-		setAD(tr.root)
-		for _, z := range tr.zones {
+	tr.Change(func() {
+		setAD(tr.Root)
+		for _, z := range tr.Zones {
 			setAD(z)
 		}
 	})
 	for _, tc := range cases {
 		wantStatus(t, v, tc.name, dns.TypeA, tc.want)
-		tr.change(func() {
+		tr.Change(func() {
 			if !flagged[tc.name+"A"] {
 				t.Errorf("%s: no answer carried the AD flag, so the test proves nothing", tc.name)
 			}

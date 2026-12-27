@@ -6,91 +6,14 @@ package dnssec
 import (
 	"net"
 	"net/netip"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
-
-// testNet is a set of authoritative test servers on loopback addresses
-// (127.0.0.0/8), all on one port, so a walker asks them as it asks servers
-// on port 53. Each address listens on UDP and TCP.
-type testNet struct {
-	t     *testing.T
-	port  int
-	conns map[string]net.PacketConn
-	lns   map[string]net.Listener
-}
-
-// newTestNet binds UDP and TCP on one free port at every address in ips.
-func newTestNet(t *testing.T, ips ...string) *testNet {
-	t.Helper()
-	for attempt := 0; attempt < 20; attempt++ {
-		n := &testNet{t: t, conns: map[string]net.PacketConn{}, lns: map[string]net.Listener{}}
-		probe, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("probe port: %v", err)
-		}
-		n.port = probe.LocalAddr().(*net.UDPAddr).Port
-		_ = probe.Close()
-		if n.bind(ips) {
-			t.Cleanup(n.close)
-			return n
-		}
-		n.close()
-	}
-	t.Fatal("no free port on every loopback address")
-	return nil
-}
-
-func (n *testNet) bind(ips []string) bool {
-	for _, ip := range ips {
-		addr := net.JoinHostPort(ip, strconv.Itoa(n.port))
-		pc, err := net.ListenPacket("udp", addr)
-		if err != nil {
-			return false
-		}
-		n.conns[ip] = pc
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			return false
-		}
-		n.lns[ip] = ln
-	}
-	return true
-}
-
-func (n *testNet) close() {
-	for _, pc := range n.conns {
-		_ = pc.Close()
-	}
-	for _, ln := range n.lns {
-		_ = ln.Close()
-	}
-}
-
-// serve answers queries to ip with h, over UDP and TCP. An address bound
-// and never served takes queries and never answers.
-func (n *testNet) serve(ip string, h dns.Handler) {
-	n.t.Helper()
-	pc, ln := n.conns[ip], n.lns[ip]
-	if pc == nil {
-		n.t.Fatalf("address %s is not bound", ip)
-	}
-	for _, srv := range []*dns.Server{
-		{PacketConn: pc, Handler: h},
-		{Listener: ln, Handler: h},
-	} {
-		started := make(chan struct{})
-		srv.NotifyStartedFunc = func() { close(started) }
-		go func() { _ = srv.ActivateAndServe() }()
-		<-started
-		n.t.Cleanup(func() { _ = srv.Shutdown() })
-	}
-}
 
 // testRoot returns a set that holds only a root served at ip, with keys.
 func testRoot(ip string, keys ...dns.RR) *AnchorSet {
@@ -98,96 +21,14 @@ func testRoot(ip string, keys ...dns.RR) *AnchorSet {
 	return &AnchorSet{byName: map[string]*anchor{".": {zone: ".", keys: keys, servers: servers}}}
 }
 
-// walker returns a walker that starts at the root server at rootIP, with
-// short timeouts.
-func (n *testNet) walker(rootIP string) *walker {
+// walkerAt returns a walker that starts at the root server at rootIP of n and
+// asks every server on its port, with short timeouts.
+func walkerAt(n *dnssectest.Net, rootIP string) *walker {
 	w := newWalker(testRoot(rootIP))
-	w.port = uint16(n.port)
+	w.port = n.Port
 	w.queryTimeout = 300 * time.Millisecond
 	w.lookupTime = 5 * time.Second
 	return w
-}
-
-// testZone is one zone served authoritatively: its records, with the NS
-// records of its delegations and their addresses.
-type testZone struct {
-	origin string
-	rrs    []dns.RR
-}
-
-// newTestZone parses records, each in zone-file form with a full owner name.
-func newTestZone(t *testing.T, origin string, records ...string) *testZone {
-	t.Helper()
-	z := &testZone{origin: origin}
-	for _, s := range records {
-		rr, err := dns.NewRR(s)
-		if err != nil {
-			t.Fatalf("record %q: %v", s, err)
-		}
-		z.rrs = append(z.rrs, rr)
-	}
-	return z
-}
-
-// find returns the records at name of type qtype.
-func (z *testZone) find(name string, qtype uint16) []dns.RR {
-	var out []dns.RR
-	for _, rr := range z.rrs {
-		if rr.Header().Rrtype == qtype && ownerIs(rr, name) {
-			out = append(out, rr)
-		}
-	}
-	return out
-}
-
-func (z *testZone) exists(name string) bool {
-	for _, rr := range z.rrs {
-		if dns.IsSubDomain(name, dns.CanonicalName(rr.Header().Name)) {
-			return true
-		}
-	}
-	return false
-}
-
-// cut returns the delegation at or above name, below the origin, or "". The NS
-// records of a wildcard are data of the zone and delegate nothing.
-func (z *testZone) cut(name string) string {
-	best := ""
-	for _, rr := range z.rrs {
-		owner := dns.CanonicalName(rr.Header().Name)
-		if rr.Header().Rrtype == dns.TypeNS && owner != z.origin &&
-			!strings.HasPrefix(owner, "*.") && dns.IsSubDomain(owner, name) && len(owner) > len(best) {
-			best = owner
-		}
-	}
-	return best
-}
-
-func (z *testZone) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
-	m := new(dns.Msg)
-	m.SetReply(r)
-	q := r.Question[0]
-	name := dns.CanonicalName(q.Name)
-	// A delegation's DS records are the delegating zone's: DS at the cut is
-	// answered here, with authority.
-	if cut := z.cut(name); cut != "" && (q.Qtype != dns.TypeDS || cut != name) {
-		m.Ns = z.find(cut, dns.TypeNS)
-		for _, rr := range m.Ns {
-			target := rr.(*dns.NS).Ns
-			m.Extra = append(m.Extra, z.find(target, dns.TypeA)...)
-			m.Extra = append(m.Extra, z.find(target, dns.TypeAAAA)...)
-		}
-		_ = w.WriteMsg(m)
-		return
-	}
-	m.Authoritative = true
-	if m.Answer = z.find(name, q.Qtype); len(m.Answer) == 0 {
-		m.Answer = z.find(name, dns.TypeCNAME)
-	}
-	if len(m.Answer) == 0 && !z.exists(name) {
-		m.Rcode = dns.RcodeNameError
-	}
-	_ = w.WriteMsg(m)
 }
 
 // counted counts the queries h gets over UDP and over TCP.
@@ -220,77 +61,71 @@ func (tr truncating) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	_ = w.WriteMsg(m)
 }
 
-// rcodeOnly answers every query with rcode and nothing else.
-type rcodeOnly int
-
-func (rc rcodeOnly) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
-	m := new(dns.Msg)
-	m.SetRcode(r, int(rc))
-	_ = w.WriteMsg(m)
-}
-
-// silent takes queries and never answers.
-type silent struct{}
-
-func (silent) ServeDNS(dns.ResponseWriter, *dns.Msg) {}
-
 // halfServing serves zones, child among them, and gives child's NS records
 // with their addresses, but fails for the NS records of any name below
 // child: only child's own server answers those.
 type halfServing struct {
-	zones multiZone
-	child *testZone
+	zones dnssectest.Zones
+	child *dnssectest.Zone
 }
 
 func (hs halfServing) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	name := dns.CanonicalName(r.Question[0].Name)
-	if r.Question[0].Qtype != dns.TypeNS || !dns.IsSubDomain(hs.child.origin, name) {
+	if r.Question[0].Qtype != dns.TypeNS || !dns.IsSubDomain(hs.child.Origin, name) {
 		hs.zones.ServeDNS(w, r)
 		return
 	}
-	if name != hs.child.origin {
-		rcodeOnly(dns.RcodeServerFailure).ServeDNS(w, r)
+	if name != hs.child.Origin {
+		dnssectest.Rcode(dns.RcodeServerFailure).ServeDNS(w, r)
 		return
 	}
 	m := new(dns.Msg)
 	m.SetReply(r)
 	m.Authoritative = true
-	m.Answer = hs.child.find(name, dns.TypeNS)
+	m.Answer = hs.child.Find(name, dns.TypeNS)
 	for _, rr := range m.Answer {
-		m.Extra = append(m.Extra, hs.child.find(rr.(*dns.NS).Ns, dns.TypeA)...)
+		m.Extra = append(m.Extra, hs.child.Find(rr.(*dns.NS).Ns, dns.TypeA)...)
 	}
 	_ = w.WriteMsg(m)
 }
 
-// multiZone serves several zones from one address, as an authoritative server
-// that hosts a zone and a zone below it: a query is answered from the zone
-// nearest above its name, so a name in the lower zone is answered with no
-// referral from the upper one. DS records, a delegation's, are answered from
-// the zone nearest above the name's parent. A name in none of the zones is
-// refused.
-type multiZone []*testZone
-
-func (mz multiZone) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
-	i := nearestZone(r.Question[0], len(mz), func(i int) string { return mz[i].origin })
-	if i < 0 {
-		rcodeOnly(dns.RcodeRefused).ServeDNS(w, r)
-		return
-	}
-	mz[i].ServeDNS(w, r)
+// newTestKey makes a key for zone that signs as a does, under a's number and
+// object identifier.
+func newTestKey(t testing.TB, zone string, a *sigAlgorithm) *dnssectest.Key {
+	t.Helper()
+	return dnssectest.NewKey(t, zone, dnssectest.Algorithm{Name: a.name, Number: a.number, OID: a.oid})
 }
 
-// nearestZone returns which of n zones answers q: the one nearest above the
-// name asked, for DS the one nearest above its parent, or -1.
-func nearestZone(q dns.Question, n int, origin func(int) string) int {
-	name := dns.CanonicalName(q.Name)
-	if q.Qtype == dns.TypeDS {
-		name = parentName(name)
+// signedTree is the test zone tree with a resolver that asks every server on
+// the tree's port. The root server refers to the second server, as the root
+// does on the Internet, so the walk follows referrals and finds the zones below
+// the first level inside one server.
+type signedTree struct {
+	*dnssectest.Tree
+	t *testing.T
+}
+
+// newSignedTree starts a tree signed with alg.
+func newSignedTree(t *testing.T, alg *sigAlgorithm) *signedTree {
+	t.Helper()
+	tr := dnssectest.Start(t, dnssectest.Algorithm{Name: alg.name, Number: alg.number, OID: alg.oid})
+	tr.SplitRoot()
+	return &signedTree{Tree: tr, t: t}
+}
+
+// validator returns a resolver that holds the test root's key.
+func (tr *signedTree) validator() *Resolver {
+	return tr.resolver(testRoot("127.0.0.2", tr.Root.Keys[0].DNSKEY))
+}
+
+// resolver returns a resolver that starts at anchors.
+func (tr *signedTree) resolver(anchors *AnchorSet, policies ...Policy) *Resolver {
+	tr.t.Helper()
+	v, err := New(anchors, policies...)
+	if err != nil {
+		tr.t.Fatalf("New: %v", err)
 	}
-	best := -1
-	for i := range n {
-		if dns.IsSubDomain(origin(i), name) && (best < 0 || dns.CountLabel(origin(i)) > dns.CountLabel(origin(best))) {
-			best = i
-		}
-	}
-	return best
+	v.walker.port = tr.Net.Port
+	v.walker.queryTimeout, v.walker.lookupTime = 2*time.Second, 20*time.Second
+	return v
 }

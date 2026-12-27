@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // walkTree is an unsigned test zone tree on loopback:
@@ -24,15 +26,15 @@ import (
 //	trunc.example. 127.0.0.10 truncates every UDP answer
 //	far.example. 127.0.0.11  its server's name is out of example.'s bailiwick
 type walkTree struct {
-	net   *testNet
+	net   *dnssectest.Net
 	trunc *counted
 }
 
 func newWalkTree(t *testing.T) *walkTree {
 	t.Helper()
-	n := newTestNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5", "127.0.0.6",
+	n := dnssectest.NewNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5", "127.0.0.6",
 		"127.0.0.7", "127.0.0.8", "127.0.0.9", "127.0.0.10", "127.0.0.11", "127.0.0.12", "127.0.0.13", "127.0.0.14")
-	n.serve("127.0.0.2", newTestZone(t, ".",
+	n.Serve("127.0.0.2", dnssectest.NewZone(t, ".",
 		"example. 3600 IN NS ns.example.",
 		"ns.example. 3600 IN A 127.0.0.3",
 		"other. 3600 IN NS ns.other.",
@@ -63,7 +65,7 @@ func newWalkTree(t *testing.T) *walkTree {
 		// name under low.mid.hop. straight to low.mid.hop.
 		"hop. 3600 IN NS ns.multi.",
 	))
-	n.serve("127.0.0.3", newTestZone(t, "example.",
+	n.Serve("127.0.0.3", dnssectest.NewZone(t, "example.",
 		"example. 3600 IN NS ns.example.",
 		"ns.example. 3600 IN A 127.0.0.3",
 		"sub.example. 3600 IN NS ns.sub.example.",
@@ -84,35 +86,35 @@ func newWalkTree(t *testing.T) *walkTree {
 		"r4.example. 3600 IN CNAME r5.example.",
 		"r5.example. 3600 IN A 127.0.0.13",
 	))
-	n.serve("127.0.0.4", newTestZone(t, "sub.example.",
+	n.Serve("127.0.0.4", dnssectest.NewZone(t, "sub.example.",
 		"sub.example. 3600 IN NS ns.sub.example.",
 		"ns.sub.example. 3600 IN A 127.0.0.4",
 		"www.sub.example. 3600 IN A 192.0.2.1",
 		"alias.sub.example. 3600 IN CNAME www.sub.example.",
 		"chalias.sub.example. 3600 CH CNAME www.sub.example.",
 	))
-	n.serve("127.0.0.5", newTestZone(t, "other.",
+	n.Serve("127.0.0.5", dnssectest.NewZone(t, "other.",
 		"other. 3600 IN NS ns.other.",
 		"ns.other. 3600 IN A 127.0.0.11",
 	))
-	n.serve("127.0.0.7", rcodeOnly(dns.RcodeServerFailure))
-	n.serve("127.0.0.8", upwardReferral{})
-	n.serve("127.0.0.9", newTestZone(t, "lame.",
+	n.Serve("127.0.0.7", dnssectest.Rcode(dns.RcodeServerFailure))
+	n.Serve("127.0.0.8", upwardReferral{})
+	n.Serve("127.0.0.9", dnssectest.NewZone(t, "lame.",
 		"lame. 3600 IN NS ns2.lame.",
 		"www.lame. 3600 IN A 192.0.2.9",
 	))
 	tree := &walkTree{net: n}
-	tree.trunc = &counted{h: newTestZone(t, "trunc.example.",
+	tree.trunc = &counted{h: dnssectest.NewZone(t, "trunc.example.",
 		"trunc.example. 3600 IN NS ns.trunc.example.",
 		"big.trunc.example. 3600 IN A 192.0.2.10",
 	)}
-	n.serve("127.0.0.10", truncating{h: tree.trunc})
-	n.serve("127.0.0.11", newTestZone(t, "far.example.",
+	n.Serve("127.0.0.10", truncating{h: tree.trunc})
+	n.Serve("127.0.0.11", dnssectest.NewZone(t, "far.example.",
 		"far.example. 3600 IN NS ns.other.",
 		"www.far.example. 3600 IN A 192.0.2.11",
 	))
-	n.serve("127.0.0.12", multiZone{
-		newTestZone(t, "multi.",
+	n.Serve("127.0.0.12", dnssectest.Zones{
+		dnssectest.NewZone(t, "multi.",
 			"multi. 3600 IN NS ns.multi.",
 			"ns.multi. 3600 IN A 127.0.0.12",
 			"www.multi. 3600 IN A 192.0.2.12",
@@ -123,34 +125,34 @@ func newWalkTree(t *testing.T) *walkTree {
 			"inner2.multi. 3600 IN NS ns.inner2.multi.",
 			"ns.inner2.multi. 3600 IN A 127.0.0.12",
 		),
-		newTestZone(t, "inner2.multi.",
+		dnssectest.NewZone(t, "inner2.multi.",
 			"inner2.multi. 3600 IN NS ns.inner2.multi.",
 			"ns.inner2.multi. 3600 IN A 127.0.0.12",
 			"www.inner2.multi. 3600 IN A 192.0.2.16",
 		),
-		newTestZone(t, "hop.",
+		dnssectest.NewZone(t, "hop.",
 			"hop. 3600 IN NS ns.multi.",
 			"mid.hop. 3600 IN NS ns.multi.",
 		),
-		newTestZone(t, "mid.hop.",
+		dnssectest.NewZone(t, "mid.hop.",
 			"mid.hop. 3600 IN NS ns.multi.",
 			"low.mid.hop. 3600 IN NS ns.low.mid.hop.",
 			"ns.low.mid.hop. 3600 IN A 127.0.0.14",
 		),
-		newTestZone(t, "inner.multi.",
+		dnssectest.NewZone(t, "inner.multi.",
 			"inner.multi. 3600 IN NS ns.multi.",
 			"www.inner.multi. 3600 IN A 192.0.2.15",
 		),
-		newTestZone(t, "chaos.",
+		dnssectest.NewZone(t, "chaos.",
 			"chaos. 3600 IN NS ns.chaos.",
 			"www.chaos. 3600 IN A 192.0.2.14",
 		),
 	})
-	n.serve("127.0.0.13", newTestZone(t, "deep.",
+	n.Serve("127.0.0.13", dnssectest.NewZone(t, "deep.",
 		"deep. 3600 IN NS ns.redir.example.",
 		"www.deep. 3600 IN A 192.0.2.13",
 	))
-	n.serve("127.0.0.14", newTestZone(t, "low.mid.hop.",
+	n.Serve("127.0.0.14", dnssectest.NewZone(t, "low.mid.hop.",
 		"low.mid.hop. 3600 IN NS ns.low.mid.hop.",
 		"www.low.mid.hop. 3600 IN A 192.0.2.17",
 	))
@@ -171,7 +173,7 @@ func (upwardReferral) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 func (tr *walkTree) lookup(t *testing.T, name string, qtype uint16) (*walkResult, error) {
 	t.Helper()
-	return tr.net.walker("127.0.0.2").lookup(context.Background(), name, qtype)
+	return walkerAt(tr.net, "127.0.0.2").lookup(context.Background(), name, qtype)
 }
 
 // wantAddress asserts res answered with exactly one A record of addr.
@@ -403,23 +405,23 @@ func TestWalkCutInsideOneServerKeepsItsServers(t *testing.T) {
 // The first server of dead. never answers and the second serves three zones
 // below it: the dead one is asked once, not again at each cut.
 func TestWalkAsksADeadServerOnce(t *testing.T) {
-	n := newTestNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4")
-	n.serve("127.0.0.2", newTestZone(t, ".",
+	n := dnssectest.NewNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4")
+	n.Serve("127.0.0.2", dnssectest.NewZone(t, ".",
 		"dead. 3600 IN NS ns1.dead.",
 		"dead. 3600 IN NS ns2.dead.",
 		"ns1.dead. 3600 IN A 127.0.0.3",
 		"ns2.dead. 3600 IN A 127.0.0.4",
 	))
-	dead := &counted{h: silent{}}
-	n.serve("127.0.0.3", dead)
-	zones := make(multiZone, 0, 4)
+	dead := &counted{h: dnssectest.Silent{}}
+	n.Serve("127.0.0.3", dead)
+	zones := make(dnssectest.Zones, 0, 4)
 	for _, z := range []string{"dead.", "a.dead.", "b.a.dead.", "c.b.a.dead."} {
-		zones = append(zones, newTestZone(t, z, z+" 3600 IN NS ns1.dead.", z+" 3600 IN NS ns2.dead.",
+		zones = append(zones, dnssectest.NewZone(t, z, z+" 3600 IN NS ns1.dead.", z+" 3600 IN NS ns2.dead.",
 			"www."+z+" 3600 IN A 192.0.2.20"))
 	}
-	n.serve("127.0.0.4", zones)
+	n.Serve("127.0.0.4", zones)
 
-	res, err := n.walker("127.0.0.2").lookup(context.Background(), "www.c.b.a.dead.", dns.TypeA)
+	res, err := walkerAt(n, "127.0.0.2").lookup(context.Background(), "www.c.b.a.dead.", dns.TypeA)
 	if got := dead.udp.Load() + dead.tcp.Load(); got != 1 {
 		t.Errorf("the dead server was asked %d times, want 1", got)
 	}
@@ -435,21 +437,21 @@ func TestWalkAsksADeadServerOnce(t *testing.T) {
 // The parent's list names the child's server without an address; the address
 // the child's NS answer carries is used.
 func TestWalkUsesChildGlueForAServerTheParentListsWithoutOne(t *testing.T) {
-	n := newTestNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4")
-	n.serve("127.0.0.2", newTestZone(t, ".",
+	n := dnssectest.NewNet(t, "127.0.0.2", "127.0.0.3", "127.0.0.4")
+	n.Serve("127.0.0.2", dnssectest.NewZone(t, ".",
 		"half. 3600 IN NS ns1.half.",
 		"half. 3600 IN NS ns.low.half.",
 		"ns1.half. 3600 IN A 127.0.0.3",
 	))
-	low := newTestZone(t, "low.half.",
+	low := dnssectest.NewZone(t, "low.half.",
 		"low.half. 3600 IN NS ns.low.half.",
 		"ns.low.half. 3600 IN A 127.0.0.4",
 		"www.low.half. 3600 IN A 192.0.2.21",
 	)
-	n.serve("127.0.0.3", halfServing{child: low, zones: multiZone{newTestZone(t, "half.", "half. 3600 IN NS ns1.half."), low}})
-	n.serve("127.0.0.4", low)
+	n.Serve("127.0.0.3", halfServing{child: low, zones: dnssectest.Zones{dnssectest.NewZone(t, "half.", "half. 3600 IN NS ns1.half."), low}})
+	n.Serve("127.0.0.4", low)
 
-	res, err := n.walker("127.0.0.2").lookup(context.Background(), "www.low.half.", dns.TypeA)
+	res, err := walkerAt(n, "127.0.0.2").lookup(context.Background(), "www.low.half.", dns.TypeA)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -460,8 +462,8 @@ func TestWalkUsesChildGlueForAServerTheParentListsWithoutOne(t *testing.T) {
 // child's own server is asked, not cut off by the limit of servers.
 func TestWalkAsksTheChildsServerBesideSixParentServers(t *testing.T) {
 	parents := []string{"127.0.0.3", "127.0.0.4", "127.0.0.5", "127.0.0.6", "127.0.0.7", "127.0.0.8"}
-	n := newTestNet(t, append([]string{"127.0.0.2", "127.0.0.9"}, parents...)...)
-	low := newTestZone(t, "low.six.",
+	n := dnssectest.NewNet(t, append([]string{"127.0.0.2", "127.0.0.9"}, parents...)...)
+	low := dnssectest.NewZone(t, "low.six.",
 		"low.six. 3600 IN NS ns.low.six.",
 		"ns.low.six. 3600 IN A 127.0.0.9",
 		"www.low.six. 3600 IN A 192.0.2.22",
@@ -470,13 +472,13 @@ func TestWalkAsksTheChildsServerBesideSixParentServers(t *testing.T) {
 	for i, ip := range parents {
 		ns := "ns" + string(rune('1'+i)) + ".six."
 		delegation = append(delegation, "six. 3600 IN NS "+ns, ns+" 3600 IN A "+ip)
-		n.serve(ip, halfServing{child: low, zones: multiZone{newTestZone(t, "six.", "six. 3600 IN NS ns1.six."), low}})
+		n.Serve(ip, halfServing{child: low, zones: dnssectest.Zones{dnssectest.NewZone(t, "six.", "six. 3600 IN NS ns1.six."), low}})
 	}
-	n.serve("127.0.0.2", newTestZone(t, ".", delegation...))
+	n.Serve("127.0.0.2", dnssectest.NewZone(t, ".", delegation...))
 	own := &counted{h: low}
-	n.serve("127.0.0.9", own)
+	n.Serve("127.0.0.9", own)
 
-	res, err := n.walker("127.0.0.2").lookup(context.Background(), "www.low.six.", dns.TypeA)
+	res, err := walkerAt(n, "127.0.0.2").lookup(context.Background(), "www.low.six.", dns.TypeA)
 	if own.udp.Load() == 0 {
 		t.Error("the child's server was not asked")
 	}

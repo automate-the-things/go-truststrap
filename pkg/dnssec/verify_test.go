@@ -4,6 +4,7 @@
 package dnssec
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // algByName returns the table's row for an algorithm name.
@@ -62,33 +65,33 @@ func TestVerifyRRSIGEveryCheckedAlgorithm(t *testing.T) {
 		a := &sigAlgorithms[i]
 		t.Run(a.name, func(t *testing.T) {
 			k := newTestKey(t, "Example.", a)
-			rrset := testRRs(t, "WWW.example. 300 IN A 192.0.2.2", "www.example. 300 IN A 192.0.2.1")
-			sig := k.signRRset(t, rrset, now)
+			rrset := dnssectest.RRs(t, "WWW.example. 300 IN A 192.0.2.2", "www.example. 300 IN A 192.0.2.1")
+			sig := k.Sign(rrset, now)
 			if !a.fipsOnly && strictFIPS() {
-				if err := verifyRRSIG(sig, k.dnskey, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
+				if err := verifyRRSIG(sig, k.DNSKEY, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
 					t.Fatalf("under a strict FIPS build: got %v, want an unchecked algorithm", err)
 				}
 				return
 			}
-			if err := verifyRRSIG(sig, k.dnskey, rrset, now); err != nil {
+			if err := verifyRRSIG(sig, k.DNSKEY, rrset, now); err != nil {
 				t.Fatalf("a good signature: %v", err)
 			}
 			// The order of the records and a duplicate do not change the signed data.
 			again := append([]dns.RR{rrset[1], rrset[0]}, dns.Copy(rrset[0]))
-			if err := verifyRRSIG(sig, k.dnskey, again, now); err != nil {
+			if err := verifyRRSIG(sig, k.DNSKEY, again, now); err != nil {
 				t.Fatalf("the same set reordered: %v", err)
 			}
-			changed := testRRs(t, "www.example. 300 IN A 192.0.2.1", "www.example. 300 IN A 192.0.2.3")
-			if err := verifyRRSIG(sig, k.dnskey, changed, now); err == nil {
+			changed := dnssectest.RRs(t, "www.example. 300 IN A 192.0.2.1", "www.example. 300 IN A 192.0.2.3")
+			if err := verifyRRSIG(sig, k.DNSKEY, changed, now); err == nil {
 				t.Fatal("a signature over changed records verified")
 			}
 			other := newTestKey(t, "example.", a)
 			forged := *sig
-			forged.KeyTag = other.dnskey.KeyTag()
-			if err := verifyRRSIG(&forged, other.dnskey, rrset, now); err == nil {
+			forged.KeyTag = other.DNSKEY.KeyTag()
+			if err := verifyRRSIG(&forged, other.DNSKEY, rrset, now); err == nil {
 				t.Fatal("a signature verified under another key")
 			}
-			if err := verifyRRSIG(sig, k.dnskey, rrset, now.Add(2*time.Hour)); err == nil {
+			if err := verifyRRSIG(sig, k.DNSKEY, rrset, now.Add(2*time.Hour)); err == nil {
 				t.Fatal("an expired signature verified")
 			}
 		})
@@ -129,13 +132,13 @@ func TestSignedDataMatchesMiekg(t *testing.T) {
 			}{
 				{
 					name:     "upper-case rdata",
-					signed:   testRRs(t, "example. 300 IN MX 10 MAIL.Example.", "example. 300 IN MX 20 mx2.EXAMPLE."),
-					answered: testRRs(t, "example. 300 IN MX 10 MAIL.Example.", "example. 300 IN MX 20 mx2.EXAMPLE."),
+					signed:   dnssectest.RRs(t, "example. 300 IN MX 10 MAIL.Example.", "example. 300 IN MX 20 mx2.EXAMPLE."),
+					answered: dnssectest.RRs(t, "example. 300 IN MX 10 MAIL.Example.", "example. 300 IN MX 20 mx2.EXAMPLE."),
 				},
 				{
 					name:     "wildcard",
-					signed:   testRRs(t, "*.example. 300 IN TXT \"w\""),
-					answered: testRRs(t, "a.b.example. 300 IN TXT \"w\""),
+					signed:   dnssectest.RRs(t, "*.example. 300 IN TXT \"w\""),
+					answered: dnssectest.RRs(t, "a.b.example. 300 IN TXT \"w\""),
 				},
 			} {
 				sig := &dns.RRSIG{
@@ -151,11 +154,18 @@ func TestSignedDataMatchesMiekg(t *testing.T) {
 				}
 			}
 			// And miekg checks a signature made over this package's signed data.
-			tk := &testKey{alg: algByNumber(t, s.alg), dnskey: key, sign: func(data []byte) []byte {
-				return signWith(t, s.priv, s.alg, data)
-			}}
-			rrset := testRRs(t, "example. 300 IN NS NS1.Example.", "example. 300 IN NS ns2.example.")
-			sig := tk.signRRset(t, rrset, now)
+			rrset := dnssectest.RRs(t, "example. 300 IN NS NS1.Example.", "example. 300 IN NS ns2.example.")
+			sig := &dns.RRSIG{
+				Hdr:         dns.RR_Header{Name: "example.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300},
+				TypeCovered: dns.TypeNS, Algorithm: s.alg, Labels: 1, OrigTtl: 300,
+				Inception: uint32(now.Add(-time.Hour).Unix()), Expiration: uint32(now.Add(time.Hour).Unix()),
+				KeyTag: key.KeyTag(), SignerName: key.Hdr.Name,
+			}
+			data, err := signedData(sig, rrset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig.Signature = base64.StdEncoding.EncodeToString(signWith(t, s.priv, s.alg, data))
 			if err := sig.Verify(key, rrset); err != nil {
 				t.Errorf("miekg did not verify this package's signature: %v", err)
 			}
@@ -163,15 +173,22 @@ func TestSignedDataMatchesMiekg(t *testing.T) {
 	}
 }
 
-func algByNumber(t testing.TB, n uint8) *sigAlgorithm {
-	t.Helper()
-	for i := range sigAlgorithms {
-		if sigAlgorithms[i].number == n {
-			return &sigAlgorithms[i]
-		}
+// Signed data gives an answer expanded from the root's wildcard the owner "*.",
+// the one it was signed with. miekg/dns does not sign that name.
+func TestSignedDataOfTheRootsWildcard(t *testing.T) {
+	sig := &dns.RRSIG{TypeCovered: dns.TypeA, Algorithm: dns.ED25519, OrigTtl: 300, SignerName: "."}
+	signed, err := signedData(sig, dnssectest.RRs(t, "*. 300 IN A 192.0.2.1"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("no algorithm number %d in the table", n)
-	return nil
+	answered, err := signedData(sig, dnssectest.RRs(t, "a.example. 300 IN A 192.0.2.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 18 bytes of signature fields and the signer's name, a root, come first.
+	if owner := []byte{1, '*', 0}; !bytes.Equal(signed, answered) || !bytes.HasPrefix(signed[19:], owner) {
+		t.Fatalf("signed data %x and %x, want both with owner *.", signed, answered)
+	}
 }
 
 // publicKeyOf returns priv's public key in its DNSKEY form, base64.
@@ -257,7 +274,7 @@ func TestUncheckedAlgorithmsNeverValidate(t *testing.T) {
 		Flags: flagZoneKey, Protocol: protocolDNSSEC, Algorithm: dns.RSASHA1,
 	}
 	key.PublicKey = publicKeyOf(t, k)
-	rrset := testRRs(t, "www.example. 300 IN A 192.0.2.1")
+	rrset := dnssectest.RRs(t, "www.example. 300 IN A 192.0.2.1")
 	sig := &dns.RRSIG{
 		Inception: uint32(now.Add(-time.Hour).Unix()), Expiration: uint32(now.Add(time.Hour).Unix()),
 		KeyTag: key.KeyTag(), SignerName: "example.", Algorithm: dns.RSASHA1,
@@ -282,17 +299,17 @@ func TestStrictFIPSDoesNotCheckEd448(t *testing.T) {
 	now := time.Now()
 	ed448Key := newTestKey(t, "example.", algByName(t, "Ed448"))
 	ed25519Key := newTestKey(t, "example.", algByName(t, "Ed25519"))
-	rrset := testRRs(t, "www.example. 300 IN A 192.0.2.1")
-	sig448 := ed448Key.signRRset(t, rrset, now)
-	sig25519 := ed25519Key.signRRset(t, rrset, now)
+	rrset := dnssectest.RRs(t, "www.example. 300 IN A 192.0.2.1")
+	sig448 := ed448Key.Sign(rrset, now)
+	sig25519 := ed25519Key.Sign(rrset, now)
 
 	saved := strictFIPS
 	t.Cleanup(func() { strictFIPS = saved })
 	strictFIPS = func() bool { return true }
-	if err := verifyRRSIG(sig448, ed448Key.dnskey, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
+	if err := verifyRRSIG(sig448, ed448Key.DNSKEY, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
 		t.Errorf("Ed448 under a strict FIPS build: got %v, want an unchecked algorithm", err)
 	}
-	if err := verifyRRSIG(sig25519, ed25519Key.dnskey, rrset, now); err != nil {
+	if err := verifyRRSIG(sig25519, ed25519Key.DNSKEY, rrset, now); err != nil {
 		t.Errorf("Ed25519 under a strict FIPS build: %v", err)
 	}
 }
@@ -344,8 +361,8 @@ func TestMalformedKeysNeverVerify(t *testing.T) {
 func TestPrivateOIDSignatureMustCarryTheKeysIdentifier(t *testing.T) {
 	now := time.Now()
 	k := newTestKey(t, "example.", algByName(t, "ML-DSA-65"))
-	rrset := testRRs(t, "www.example. 300 IN A 192.0.2.1")
-	sig := k.signRRset(t, rrset, now)
+	rrset := dnssectest.RRs(t, "www.example. 300 IN A 192.0.2.1")
+	sig := k.Sign(rrset, now)
 	raw, _ := base64.StdEncoding.DecodeString(sig.Signature)
 	body := raw[len(oidPrefix(oidMLDSA65)):]
 	for name, s := range map[string][]byte{
@@ -354,7 +371,7 @@ func TestPrivateOIDSignatureMustCarryTheKeysIdentifier(t *testing.T) {
 	} {
 		bad := *sig
 		bad.Signature = base64.StdEncoding.EncodeToString(s)
-		if err := verifyRRSIG(&bad, k.dnskey, rrset, now); err == nil {
+		if err := verifyRRSIG(&bad, k.DNSKEY, rrset, now); err == nil {
 			t.Errorf("a signature led by %s verified", name)
 		}
 	}
@@ -370,10 +387,10 @@ func TestVerifyRRSIGRefusesKeysThatMayNotSign(t *testing.T) {
 		"protocol 2":     func(k *dns.DNSKEY) { k.Protocol = 2 },
 	} {
 		k := newTestKey(t, "example.", algByName(t, "Ed25519"))
-		change(k.dnskey)
-		rrset := testRRs(t, "www.example. 300 IN A 192.0.2.1")
-		sig := k.signRRset(t, rrset, now)
-		if err := verifyRRSIG(sig, k.dnskey, rrset, now); err == nil {
+		change(k.DNSKEY)
+		rrset := dnssectest.RRs(t, "www.example. 300 IN A 192.0.2.1")
+		sig := k.Sign(rrset, now)
+		if err := verifyRRSIG(sig, k.DNSKEY, rrset, now); err == nil {
 			t.Errorf("%s: the signature verified", name)
 		}
 	}
@@ -384,24 +401,24 @@ func TestVerifyRRSIGRefusesKeysThatMayNotSign(t *testing.T) {
 func TestDSMatches(t *testing.T) {
 	k := newTestKey(t, "sub.example.", algByName(t, "ECDSA-P256"))
 	for _, dt := range []uint8{dns.SHA256, dns.SHA384} {
-		if ds := k.dnskey.ToDS(dt); !dsMatches(ds, k.dnskey) {
+		if ds := k.DNSKEY.ToDS(dt); !dsMatches(ds, k.DNSKEY) {
 			t.Errorf("digest type %d: the key's own DS record does not match", dt)
 		}
 	}
-	if ds := toDS(k.dnskey, dns.SHA1); dsMatches(ds, k.dnskey) {
+	if ds := dnssectest.DS(k.DNSKEY, dns.SHA1); dsMatches(ds, k.DNSKEY) {
 		t.Error("a SHA-1 DS record is followed")
 	}
-	ds := k.dnskey.ToDS(dns.SHA256)
+	ds := k.DNSKEY.ToDS(dns.SHA256)
 	flip := "0"
 	if ds.Digest[len(ds.Digest)-1] == '0' {
 		flip = "1"
 	}
 	ds.Digest = ds.Digest[:len(ds.Digest)-1] + flip
-	if dsMatches(ds, k.dnskey) {
+	if dsMatches(ds, k.DNSKEY) {
 		t.Error("a DS record with another digest matches")
 	}
 	other := newTestKey(t, "sub.example.", algByName(t, "ECDSA-P256"))
-	if dsMatches(other.dnskey.ToDS(dns.SHA256), k.dnskey) {
+	if dsMatches(other.DNSKEY.ToDS(dns.SHA256), k.DNSKEY) {
 		t.Error("another key's DS record matches")
 	}
 }
