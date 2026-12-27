@@ -11,6 +11,7 @@ go-truststrap is a standalone Go library for PKI trust bootstrapping. It provide
 |---------|----------------|-------|
 | `auto-bootstrap` | Trying the configured methods in priority order | [architecture](auto-bootstrap/architecture.md), [engineering](auto-bootstrap/engineering.md), [cli](auto-bootstrap/cli.md) |
 | `dane` | Checking the server against TLSA records (RFC 6698), and when DNSSEC applies | [architecture](dane/architecture.md), [engineering](dane/engineering.md), [cli](dane/cli.md), [user](dane/user.md) |
+| `dnssec` | The DNSSEC-validating resolver, not yet used by DANE | [engineering](dnssec/engineering.md) |
 | `noise` | Fetching over an encrypted channel with a pre-shared responder public key | [architecture](noise/architecture.md), [engineering](noise/engineering.md), [cli](noise/cli.md), [user](noise/user.md) |
 | `suite-negotiation` | How the Noise client and server choose between the two suites | [architecture](suite-negotiation/architecture.md), [engineering](suite-negotiation/engineering.md) |
 | `approved-handshake` | The `TSBOOT1_P256_AESGCM_SHA256` handshake | [architecture](approved-handshake/architecture.md), [engineering](approved-handshake/engineering.md) |
