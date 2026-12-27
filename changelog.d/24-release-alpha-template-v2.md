@@ -1,83 +1,22 @@
 ### Changed
 
-- **`make release-alpha` is replaced by a stricter recipe** (#24). The old
-  recipe auto-incremented PATCH only, so an API addition would have shipped
-  labeled a bugfix; created a LIGHTWEIGHT, UNSIGNED tag as whatever local git
-  identity happened to be configured; pushed `--tags`, i.e. every local tag
-  rather than the one just cut; let `|| true` swallow a failed `VERSION` commit
-  and tagged anyway, producing a tag whose `VERSION` file disagreed with its own
-  name; and stamped no CHANGELOG.
+- **`make release-alpha` takes the version and refuses an unsafe release** (#24).
+  Run `make release-alpha VERSION=vX.Y.Z-alpha`; it no longer picks the next
+  PATCH version itself. The recipe is in `make/release-alpha.mk`. Released in
+  v0.5.0-alpha.
+  - Before it creates the tag, it checks the form of the version, that the
+    branch is `main`, that the tree is clean, that the remote resolves, that the
+    tag exists neither locally nor on the remote, and that `CHANGELOG.md` has a
+    section for the version.
+  - The release commit and the annotated tag go through the signing wrapper named
+    by `AGENT_GIT`, which is looked up on `PATH`.
+  - It pushes the release commit and that one tag in one atomic push, and no
+    other local tag. `RELEASE_REMOTE` names the remote and defaults to `dev`.
+  - A `$(shell ...)` text in one of its inputs is not executed.
 
-  The new recipe is `make/release-alpha.mk`, `include`d by the Makefile. It
-  takes `make release-alpha VERSION=vX.Y.Z-alpha` — the version is stated, never
-  guessed; every git write is routed through the `AGENT_GIT` signing wrapper;
-  the tag is ANNOTATED; and a single `push --atomic --no-follow-tags` publishes
-  the release commit and that one tag. Guards abort BEFORE the tag exists,
-  because a published tag is immutable: version grammar, release cut from `main`
-  only, a non-empty `REPO_NAME`, an executable `AGENT_GIT`, a remote that
-  resolves, no duplicate tag locally or on the remote, a clean tree, and a
-  `CHANGELOG.md` section heading matched literally, anchored at column 1 and
-  outside any fenced code block — the same string `release.yml` reconciles
-  against the tag, so a heading quoted in an example cannot clear a release the
-  file documents nowhere. The remote duplicate-tag lookup classifies `git
-  ls-remote --exit-code` by exit status, so an unreachable or unauthenticated
-  remote aborts rather than reading as "no such tag". The push is `--atomic
-  --no-follow-tags`: atomic so a branch-protection rejection cannot land the tag
-  alone, and no-follow-tags so a `push.followTags = true` in the operator's git
-  config cannot add annotated tags reachable from the release commit to the two
-  refs the refspecs name.
+- **`make test-release-alpha` tests the release recipe** (#24) against throwaway
+  repositories, with no network and no signing key. CI and `make ci-local` run it.
 
-- **Makefile wiring for the recipe** (#24): `REPO_NAME` is the literal
-  `go-truststrap` — not `$(PROJECT)`, because the recipe reads its inputs
-  through `$(value ...)`, the variable's raw text, and a reference would reach
-  the signing wrapper as the characters `$(PROJECT)`; `RELEASE_REMOTE` is `dev`
-  and can be overridden on the command line; `AGENT_GIT` resolves from `PATH`
-  with no absolute path baked in, so nothing publishes a developer's username or
-  checkout layout, and an unresolvable value fails closed before `VERSION` is
-  written.
-
-  The recipe's `unexport` is also repeated at the TOP of the Makefile. A
-  command-line variable is auto-exported and EXPANDED when make builds a
-  subprocess environment, and this Makefile evaluates `$(shell ...)` while
-  parsing, hundreds of lines before the include — so with the directive only in
-  the included file, `make version 'RELEASE_REMOTE=$(shell id >&2)x'` executed
-  the payload at the first such expansion (measured, GNU Make 4.4.1). The
-  Makefile's half of that guard has to precede its first `$(shell)`.
-  Note that `unexport` DEFINES an otherwise-undefined variable as empty, which
-  is why the wiring assigns with `:=` and not `?=`.
-
-- **The release path is now tested** (#24): `make test-release-alpha`, run by
-  CI's test job and by `ci-local`, exercises the recipe as this Makefile
-  includes and wires it, against throwaway repositories with a local bare repo
-  standing in for the remote and a fake signing wrapper — no network, no remote
-  host, no key. It pins that every guard refuses before `VERSION` is written or
-  a tag is cut (missing or malformed version, wrong branch, absent `AGENT_GIT`,
-  unknown or unreachable remote, dirty tree, missing, near-miss or code-fenced
-  CHANGELOG heading, duplicate tag locally or on the remote, failed release
-  commit); that a `$(shell ...)` payload in any of the eight settable release
-  inputs never executes and never wins its assignment; and that a successful
-  release stamps `VERSION` unprefixed, signs through the wrapper, cuts an
-  ANNOTATED tag, and publishes that one tag and nothing else — even with
-  `push.followTags = true` set and an unrelated annotated tag reachable from the
-  release commit. Verified by mutation: reintroducing each original defect one
-  at a time — lightweight tag, `--tags` blast, `|| true` on the release commit,
-  plain `git tag` instead of the signing wrapper — fails the suite, as does
-  removing the Makefile-side `unexport`.
-
-- The build-time version variable in the Makefile is now `BUILD_VERSION`
-  (#24). `VERSION` is the release argument, and a Makefile-level default for it
-  would make the "state the version explicitly" guard unreachable — a mistyped
-  argument would silently cut a release named after whatever the `VERSION` file
-  already held. The `VERSION` file itself, its unprefixed format and the
-  injected `main.version` symbol are unchanged.
-
-- The Makefile's empty `SUBMODULE_TAGS` lockstep loop is gone (#24): this
-  repository is a single module, so the loop always ran over an empty list. A
-  repo that grows a nested module adds its lockstep check back as a
-  prerequisite of `release-alpha`, where a failure aborts before any tag exists.
-
-### Notes
-
-- Folding `changelog.d/` fragments into a released section stays a manual,
-  committed step before tagging. The recipe performs no assembly, and it refuses
-  to tag a version `CHANGELOG.md` has no section for.
+- **The Makefile's build version variable is `BUILD_VERSION`** (#24). `VERSION`
+  is now only the argument of `make release-alpha`. The `VERSION` file and its
+  format did not change.
