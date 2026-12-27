@@ -20,9 +20,13 @@ type MutualConfig struct {
 	// crypto.Signer for the leaf's key. Required.
 	Certificate tls.Certificate
 
-	// PeerPin is the hex-encoded SHA-256 SPKI pin of the other side's key.
-	// Required.
+	// PeerPin is the SPKI pin of the other side's key, in the form ParsePin
+	// reads. Required.
 	PeerPin string
+
+	// AllowedHashes are the hashes PeerPin may be under. Empty means every hash
+	// of Hashes.
+	AllowedHashes []Hash
 
 	// KeyExchangeGroups are the key-exchange groups to allow. Empty means the
 	// standard library's default, which puts hybrid post-quantum groups first.
@@ -94,11 +98,11 @@ func newMutualConfig(cfg *MutualConfig) (*tls.Config, *tls.Certificate, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	tlsConfig, err := newPinnedConfig(cfg.PeerPin, cfg.KeyExchangeGroups)
+	pin, err := ParsePin(cfg.PeerPin, cfg.AllowedHashes...)
 	if err != nil {
 		return nil, nil, err
 	}
-	return tlsConfig, cert, nil
+	return newPinnedConfig(pin, cfg.KeyExchangeGroups), cert, nil
 }
 
 // checkCertificate returns cert with its leaf parsed, or an error wrapping

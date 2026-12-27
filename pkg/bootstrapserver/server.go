@@ -77,9 +77,15 @@ type Config struct {
 	// key; the caller may do so once Stop has returned nil. Required.
 	Certificate tls.Certificate
 
-	// ClientPin is the hex-encoded SHA-256 SPKI pin of the one client to serve.
-	// Setting it selects the two-sided form. Empty means the one-sided form.
+	// ClientPin is the SPKI pin of the one client to serve, in the form
+	// spkipin.ParsePin reads: a hash name, a colon and the hex digest, or a
+	// digest alone for SHA-256. Setting it selects the two-sided form. Empty
+	// means the one-sided form.
 	ClientPin string
+
+	// AllowedHashes are the hashes ClientPin may be under. Empty means every
+	// hash of spkipin.Hashes.
+	AllowedHashes []spkipin.Hash
 
 	// KeyExchangeGroups are the key-exchange groups to accept. Empty means the
 	// standard library's default, which puts hybrid post-quantum groups first.
@@ -162,6 +168,7 @@ func (cfg *Config) tlsConfig() (*tls.Config, error) {
 		tlsConfig, err = spkipin.NewMutualServerTLSConfig(&spkipin.MutualConfig{
 			Certificate:       cfg.Certificate,
 			PeerPin:           cfg.ClientPin,
+			AllowedHashes:     cfg.AllowedHashes,
 			KeyExchangeGroups: cfg.KeyExchangeGroups,
 		})
 	}

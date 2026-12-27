@@ -25,10 +25,18 @@ type SPKIConfig struct {
 	// (e.g., "https://kms.example.com:8443").
 	ServerURL string
 
-	// SPKIPinSHA256 is the hex-encoded SHA-256 hash of the server's
-	// Subject Public Key Info (SPKI). This 64-character hex string is
-	// distributed out-of-band for trust-on-first-use.
+	// SPKIPin is the hash of the server's Subject Public Key Info (SPKI),
+	// distributed out-of-band: a hash name, a colon and the hex digest, as in
+	// "SHA-384:ab12...". A digest alone is under SHA-256.
+	SPKIPin string
+
+	// SPKIPinSHA256 is the pin under SHA-256, 64 hex characters. Set either
+	// this or SPKIPin.
 	SPKIPinSHA256 string
+
+	// AllowedHashes are the hashes the pin may be under. Empty means every hash
+	// of spkipin.Hashes.
+	AllowedHashes []spkipin.Hash
 
 	// ConnectTimeout is the HTTP request timeout.
 	ConnectTimeout time.Duration
@@ -52,7 +60,7 @@ type SPKIConfig struct {
 
 // SPKIBootstrapper implements Bootstrapper using SPKI-pinned TLS.
 // It connects to the server over TLS and verifies the server
-// certificate against a pre-shared SHA-256 SPKI pin rather than using
+// certificate against a pre-shared SPKI pin rather than using
 // the system CA trust store.
 type SPKIBootstrapper struct {
 	client *spkipin.Client
@@ -60,7 +68,7 @@ type SPKIBootstrapper struct {
 }
 
 // NewSPKIBootstrapper creates a new SPKI-pinned TLS bootstrapper.
-// The SPKI pin must be a 64-character hex-encoded SHA-256 hash.
+// The SPKI pin must be one that spkipin.ParsePin reads, under an allowed hash.
 func NewSPKIBootstrapper(cfg *SPKIConfig) (*SPKIBootstrapper, error) {
 	if cfg == nil {
 		return nil, ErrInvalidConfig
@@ -68,7 +76,7 @@ func NewSPKIBootstrapper(cfg *SPKIConfig) (*SPKIBootstrapper, error) {
 	if cfg.ServerURL == "" {
 		return nil, fmt.Errorf("%w: server URL required", ErrInvalidConfig)
 	}
-	if cfg.SPKIPinSHA256 == "" {
+	if cfg.SPKIPin == "" && cfg.SPKIPinSHA256 == "" {
 		return nil, fmt.Errorf("%w: SPKI pin required", ErrInvalidConfig)
 	}
 
@@ -84,7 +92,9 @@ func NewSPKIBootstrapper(cfg *SPKIConfig) (*SPKIBootstrapper, error) {
 
 	client, err := spkipin.NewClient(&spkipin.ClientConfig{
 		ServerURL:      cfg.ServerURL,
+		SPKIPin:        cfg.SPKIPin,
 		SPKIPinSHA256:  cfg.SPKIPinSHA256,
+		AllowedHashes:  cfg.AllowedHashes,
 		ConnectTimeout: connectTO,
 		Logger:         logger,
 		BundlePath:     cfg.BundlePath,

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -40,6 +41,15 @@ type TOFUConfig struct {
 	// PinStore is the backend used to persist and retrieve TOFU pins. Required.
 	PinStore PinStore
 
+	// PinHash is the hash of a newly captured pin. Default:
+	// spkipin.DefaultHash. A pin that is already stored keeps its own hash.
+	PinHash spkipin.Hash
+
+	// AllowedHashes are the hashes a pin may be under, a stored one included. A
+	// stored pin under another hash is refused and is not captured again. Empty
+	// means every hash of spkipin.Hashes. PinHash must be in the list.
+	AllowedHashes []spkipin.Hash
+
 	// ConfirmFunc is an optional hook called before a newly captured pin is
 	// persisted. Returning an error causes the bootstrap to fail with
 	// TOFURejectedError and prevents the pin from being stored.
@@ -67,6 +77,8 @@ type TOFUBootstrapper struct {
 	host        string
 	port        int
 	pinStore    PinStore
+	pinHash     spkipin.Hash
+	allowed     []spkipin.Hash
 	confirmFunc func(ctx context.Context, pin *Pin) error
 	connectTO   time.Duration
 	logger      *slog.Logger
@@ -91,6 +103,14 @@ func NewTOFUBootstrapper(cfg *TOFUConfig) (*TOFUBootstrapper, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
 
+	pinHash := cfg.PinHash
+	if pinHash == "" {
+		pinHash = spkipin.DefaultHash
+	}
+	if err := spkipin.CheckHash(pinHash, cfg.AllowedHashes...); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+
 	connectTO := cfg.ConnectTimeout
 	if connectTO == 0 {
 		connectTO = DefaultTOFUTimeout
@@ -111,6 +131,8 @@ func NewTOFUBootstrapper(cfg *TOFUConfig) (*TOFUBootstrapper, error) {
 		host:        host,
 		port:        port,
 		pinStore:    cfg.PinStore,
+		pinHash:     pinHash,
+		allowed:     slices.Clone(cfg.AllowedHashes),
 		confirmFunc: cfg.ConfirmFunc,
 		connectTO:   connectTO,
 		logger:      logger.With("component", "tofu_bootstrapper"),
@@ -142,7 +164,7 @@ func (b *TOFUBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 		}
 	}
 
-	return b.fetchWithPin(ctx, existingPin.SPKISHA256, req)
+	return b.fetchWithPin(ctx, existingPin, req)
 }
 
 // Close releases resources held by the bootstrapper.
@@ -166,22 +188,25 @@ func (b *TOFUBootstrapper) captureAndPersistPin(ctx context.Context) (*Pin, erro
 		return nil, TOFUCaptureFailedError{Err: fmt.Errorf("parse captured certificate: %w", parseErr)}
 	}
 
-	spkiPin := spkipin.ComputeSPKIPin(leaf)
+	spkiPin, err := spkipin.ComputePin(leaf, b.pinHash)
+	if err != nil {
+		return nil, TOFUCaptureFailedError{Err: err}
+	}
 	fingerprint := computeCertFingerprint(leafDER)
 
 	pin := &Pin{
 		Host:            b.host,
 		Port:            b.port,
-		SPKISHA256:      spkiPin,
 		CertFingerprint: fingerprint,
 		FirstSeen:       time.Now(),
 		Source:          tofuPinSource,
 	}
+	pin.setSPKI(spkiPin)
 
 	b.logger.Warn("TOFU: unauthenticated first-use pin captured — verify this is the expected server",
 		"host", b.host,
 		"port", b.port,
-		"spki_sha256", spkiPin)
+		"spki_pin", spkiPin.String())
 
 	if b.confirmFunc != nil {
 		if confirmErr := b.confirmFunc(ctx, pin); confirmErr != nil {
@@ -199,7 +224,7 @@ func (b *TOFUBootstrapper) captureAndPersistPin(ctx context.Context) (*Pin, erro
 	}
 
 	b.logger.Info("TOFU: pin persisted",
-		"host", b.host, "port", b.port, "spki_sha256", spkiPin)
+		"host", b.host, "port", b.port, "spki_pin", spkiPin.String())
 
 	return pin, nil
 }
@@ -248,7 +273,7 @@ func (b *TOFUBootstrapper) captureCert(ctx context.Context) ([]byte, error) {
 
 // fetchWithPin fetches the CA bundle using strict SPKI pin verification,
 // mirroring the SPKIBootstrapper's fetch logic.
-func (b *TOFUBootstrapper) fetchWithPin(ctx context.Context, pin string, req *CABundleRequest) (*CABundleResponse, error) {
+func (b *TOFUBootstrapper) fetchWithPin(ctx context.Context, pin *Pin, req *CABundleRequest) (*CABundleResponse, error) {
 	storeType := ""
 	algorithm := ""
 	if req != nil {
@@ -258,7 +283,9 @@ func (b *TOFUBootstrapper) fetchWithPin(ctx context.Context, pin string, req *CA
 
 	client, err := spkipin.NewClient(&spkipin.ClientConfig{
 		ServerURL:      b.serverURL,
-		SPKIPinSHA256:  pin,
+		SPKIPin:        pin.SPKIPin,
+		SPKIPinSHA256:  pin.SPKISHA256,
+		AllowedHashes:  b.allowed,
 		ConnectTimeout: b.connectTO,
 		Logger:         b.logger,
 		BundlePath:     b.bundlePath,

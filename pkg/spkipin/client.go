@@ -28,8 +28,17 @@ type ClientConfig struct {
 	// ServerURL is the base URL of the xKMS server (e.g., "https://kms.example.com:8443").
 	ServerURL string
 
-	// SPKIPinSHA256 is the hex-encoded SHA-256 hash of the server's SPKI.
+	// SPKIPin is the pin of the server's key, in the form ParsePin reads: a
+	// hash name, a colon and the hex digest. A digest alone is under SHA-256.
+	SPKIPin string
+
+	// SPKIPinSHA256 is the pin of the server's key under SHA-256. Set either
+	// this or SPKIPin.
 	SPKIPinSHA256 string
+
+	// AllowedHashes are the hashes the pin may be under. Empty means every hash
+	// of Hashes.
+	AllowedHashes []Hash
 
 	// ConnectTimeout is the timeout for the HTTP request. Defaults to DefaultConnectTimeout.
 	ConnectTimeout time.Duration
@@ -50,14 +59,35 @@ type ClientConfig struct {
 	KeyExchangeGroups []tls.CurveID
 }
 
+// pin reads the one pin that cfg sets.
+func (cfg *ClientConfig) pin() (Pin, error) {
+	switch {
+	case cfg.SPKIPin == "" && cfg.SPKIPinSHA256 == "":
+		return Pin{}, ErrNoPinConfigured
+	case cfg.SPKIPin != "" && cfg.SPKIPinSHA256 != "":
+		return Pin{}, ErrAmbiguousPin
+	case cfg.SPKIPin != "":
+		return ParsePin(cfg.SPKIPin, cfg.AllowedHashes...)
+	}
+	pin, err := ParsePin(cfg.SPKIPinSHA256, SHA256)
+	if err != nil {
+		return Pin{}, err
+	}
+	return pin, CheckHash(pin.Hash(), cfg.AllowedHashes...)
+}
+
 // tlsConfig builds the pinned configuration of the form cfg asks for.
 func (cfg *ClientConfig) tlsConfig() (*tls.Config, error) {
+	pin, err := cfg.pin()
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Certificate == nil {
-		return NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
+		return newPinnedConfig(pin, cfg.KeyExchangeGroups), nil
 	}
 	return NewMutualClientTLSConfig(&MutualConfig{
 		Certificate:       *cfg.Certificate,
-		PeerPin:           cfg.SPKIPinSHA256,
+		PeerPin:           pin.String(),
 		KeyExchangeGroups: cfg.KeyExchangeGroups,
 	})
 }
@@ -74,7 +104,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 	if cfg == nil {
 		return nil, ErrNoPinConfigured
 	}
-	if cfg.SPKIPinSHA256 == "" {
+	if cfg.SPKIPin == "" && cfg.SPKIPinSHA256 == "" {
 		return nil, ErrNoPinConfigured
 	}
 	if cfg.ServerURL == "" {
