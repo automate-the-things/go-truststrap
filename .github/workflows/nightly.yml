@@ -76,12 +76,20 @@ on:
 
 jobs:
   fips:
-    name: FIPS
+    name: FIPS (${{ matrix.gofips140 }})
     runs-on: ubuntu-latest
     # needs: none — nightly runs standalone; build health is ci.yml's job.
     timeout-minutes: 30
+    # The same two modules as `make test-fips`. v1.26.0: Built on the Go
+    # Cryptographic Module v1.26.0, NIST certificate 5581, run in its approved
+    # mode. `latest` is the toolchain's own crypto code and has no certificate;
+    # it shows a change in the coming module early.
+    strategy:
+      fail-fast: false
+      matrix:
+        gofips140: [v1.26.0, latest]
     env:
-      GOFIPS140: latest
+      GOFIPS140: ${{ matrix.gofips140 }}
       # STRICT mode, not `on` (ratified 2026-08-17).
       #
       # `fips140=on` loads the Go Cryptographic Module but still PERMITS
@@ -142,8 +150,8 @@ jobs:
       # excludes, and fails for reasons that have nothing to do with FIPS
       # (seen 2026-08-17 on go-frost/go-objstore/go-signal).
       #
-      # Here that means -tags fips and no -race: this is `make test-fips`
-      # verbatim, so the gate and the local target cannot disagree. Only the
+      # Here that means -tags fips and no -race: each matrix leg is one pass of
+      # `make test-fips`, so the gate and the local target cannot disagree. Only the
       # individual tests that need a real X25519 key or handshake are excluded,
       # in *_nofips_test.go files; adding a new `!fips` file shrinks what this
       # gate sees — review any such addition by hand.
