@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Command release-sbom-check fails when a release directory holds an artifact
 // without an SBOM that describes it. The release workflow runs it before it
