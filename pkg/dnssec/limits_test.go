@@ -6,10 +6,12 @@ package dnssec
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +27,8 @@ func wantLimit(t *testing.T, err error, limit string) {
 	}
 }
 
-// Each limit on the walk ends the lookup and is named.
+// Each limit on the walk ends the lookup, which is indeterminate, names the
+// limit and returns no answer.
 func TestWalkLimits(t *testing.T) {
 	const ip = "127.0.0.3"
 	deep := func(n int) string { return strings.Repeat("a.", n) }
@@ -60,15 +63,20 @@ func TestWalkLimits(t *testing.T) {
 	} {
 		t.Run(tc.limit, func(t *testing.T) {
 			n := newTestNet(t, "127.0.0.2", ip)
-			n.serve("127.0.0.2", tc.root)
+			root := &counted{h: tc.root}
+			n.serve("127.0.0.2", root)
 			n.serve(ip, rcodeOnly(dns.RcodeServerFailure))
 			w := n.walker("127.0.0.2")
 			w.queryTimeout, w.lookupTime = 2*time.Second, 10*time.Second
 			if tc.limit == limitTime {
 				w.lookupTime = 100 * time.Millisecond
 			}
-			_, err := w.lookup(context.Background(), tc.name, dns.TypeA)
+			res, err := w.lookup(context.Background(), tc.name, dns.TypeA)
+			wantIndeterminate(t, res, err)
 			wantLimit(t, err, tc.limit)
+			if got := root.udp.Load() + root.tcp.Load(); tc.limit == limitQueries && got != maxQueries {
+				t.Fatalf("%d queries sent, want %d", got, maxQueries)
+			}
 		})
 	}
 }
@@ -139,5 +147,80 @@ func TestValidationLimits(t *testing.T) {
 			res := wantStatus(t, tr.validator(), tc.name, dns.TypeA, Indeterminate)
 			wantLimit(t, res.Err, tc.limit)
 		})
+	}
+}
+
+// onVerify runs f at each check of an Ed25519 signature over records of type
+// covered, before the check, and returns the count of those checks.
+func onVerify(t *testing.T, covered uint16, f func()) *atomic.Int32 {
+	t.Helper()
+	alg := algByName(t, "Ed25519")
+	verify := alg.verify
+	t.Cleanup(func() { alg.verify = verify })
+	var checked atomic.Int32
+	alg.verify = func(key, data, sig []byte) error {
+		// The signed data starts with the type the signature covers.
+		if binary.BigEndian.Uint16(data) == covered {
+			checked.Add(1)
+			f()
+		}
+		return verify(key, data, sig)
+	}
+	return &checked
+}
+
+// A lookup whose time runs out while it validates is indeterminate at the
+// time limit, whatever it was about to find, and checks nothing more. Each
+// case runs out at the first signature over the type that decides it.
+func TestLookupTimeEndsDuringValidation(t *testing.T) {
+	const limit = time.Second
+	for _, tc := range []struct {
+		what, name string
+		covered    uint16
+	}{
+		{"secure", "www.signed.", dns.TypeA},
+		{"bogus", "www.bogus.", dns.TypeA},
+		{"secure denial, NSEC", "missing.signed.", dns.TypeNSEC},
+		{"secure denial, NSEC3", "missing.hashed.", dns.TypeNSEC3},
+		{"insecure", "www.unsigned.", dns.TypeNSEC},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			tr := newSignedTree(t, algByName(t, "Ed25519"))
+			// Every record set of bogus. carries its signature twice, so a
+			// second check is there to be made.
+			tr.change(func() { z := tr.zones["bogus."]; z.keys = append(z.keys, z.keys[0]) })
+			checked := onVerify(t, tc.covered, func() { time.Sleep(limit) })
+			v := tr.validator()
+			v.walker.lookupTime = limit
+			res := wantStatus(t, v, tc.name, dns.TypeA, Indeterminate)
+			wantLimit(t, res.Err, limitTime)
+			if errors.Is(res.Err, ErrBogus) {
+				t.Errorf("error %v is bogus too", res.Err)
+			}
+			if got := checked.Load(); got != 1 {
+				t.Errorf("%d signatures checked, want the one the time ran out at", got)
+			}
+		})
+	}
+}
+
+// A caller that ends the lookup while it validates gets indeterminate with
+// its own cause and no limit named.
+func TestLookupCanceledDuringValidation(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	checked := onVerify(t, dns.TypeA, cancel)
+	res, err := tr.validator().Lookup(ctx, "www.bogus.", dns.TypeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var le *LimitError
+	if res.Status != Indeterminate || len(res.Records) != 0 || !errors.Is(res.Err, ErrIndeterminate) ||
+		!errors.Is(res.Err, context.Canceled) || errors.As(res.Err, &le) {
+		t.Fatalf("%s with records %v and error %v, want indeterminate and canceled", res.Status, res.Records, res.Err)
+	}
+	if checked.Load() != 1 {
+		t.Fatalf("%d signatures checked, want 1", checked.Load())
 	}
 }

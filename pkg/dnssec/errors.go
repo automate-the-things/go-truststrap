@@ -52,7 +52,8 @@ func stopsLookup(err error) bool {
 	return errors.As(err, &le) || errors.Is(err, errLookupDone)
 }
 
-// errLookupDone marks a query that failed because the lookup's context ended.
+// errLookupDone marks a query or a check not made because the lookup's context
+// ended.
 var errLookupDone = errors.New("dnssec: lookup ended")
 
 // ErrBogus marks, for a caller that reports a forgery or a broken zone, data that does not validate: a signature or a proof that is

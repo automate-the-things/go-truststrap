@@ -147,10 +147,14 @@ func (v *Resolver) Lookup(ctx context.Context, qname string, qtype uint16) (*Res
 	ctx, cancel := context.WithTimeoutCause(ctx, v.walker.lookupTime, &LimitError{Limit: limitTime})
 	defer cancel()
 
-	s := &validation{Resolver: v, checks: checks{st: &lookupState{anchors: v.walker.anchors.Load()}, at: v.now()}, zones: map[string]zoneTrust{}, asked: v.policies.required(qname)}
+	s := &validation{Resolver: v, checks: checks{st: &lookupState{ctx: ctx, anchors: v.walker.anchors.Load()}, at: v.now()}, zones: map[string]zoneTrust{}, asked: v.policies.required(qname)}
 	res, err := v.walker.resolve(ctx, s.st, qname, qtype, func(res *walkResult, cname *dns.CNAME) error {
 		return s.link(ctx, res, cname)
 	})
+	// Time that ran out comes before anything found, right or wrong.
+	if ended := lookupEnded(ctx); ended != nil && !errors.Is(err, errLookupDone) {
+		err = ended
+	}
 	question := qname + " " + dns.TypeToString[qtype]
 	var limit *LimitError
 	switch {
@@ -438,9 +442,14 @@ func (s *validation) signedKeys(zone string, set, entry []*dns.DNSKEY, msg *dns.
 // verifySet checks that one of keys, the keys of zone, signs rrset with a
 // signature in from, and returns that signature. When algorithms are required
 // each of them must sign it, and no other signature counts. The failure is
-// bogus and says why each signature failed; a limit reached is that limit, not
-// bogus.
+// bogus and says why each signature failed; a limit reached, the lookup's time
+// included, is that limit, not bogus.
 func (c checks) verifySet(rrset, from []dns.RR, keys []*dns.DNSKEY, zone string) (*dns.RRSIG, error) {
+	// The search for a key and a signature costs work too, and a denial makes it
+	// once for each of its records.
+	if err := lookupEnded(c.st.ctx); err != nil {
+		return nil, err
+	}
 	h := rrset[0].Header()
 	owner := dns.CanonicalName(h.Name)
 	missing := slices.Clone(c.required)

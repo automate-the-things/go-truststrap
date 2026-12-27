@@ -27,9 +27,10 @@ const (
 
 // denial is the NSEC and NSEC3 records of one response that the zone signed:
 // what the zone proves does not exist. Each proof below returns nil when the
-// records prove it. optOut is true when the proof rests on an NSEC3 record
-// that opts out: an unsigned delegation may stand there, so what it denies is
-// insecure and not a secure denial.
+// records prove it. optOut is true when any NSEC3 record that covers a name of
+// the proof opts out: an unsigned delegation may stand there, so what it denies
+// is insecure and not a secure denial. The flag of a record that stands at a
+// name says nothing of that name.
 type denial struct {
 	zone  string
 	nsec  []*dns.NSEC
@@ -38,7 +39,8 @@ type denial struct {
 	skipped error
 	// c checks the signatures and counts the hashes.
 	c checks
-	// limit is the limit on NSEC3 work, once it is reached.
+	// limit is what ended the lookup while the records were checked or hashed:
+	// a limit reached, or its context done. No proof is taken after it.
 	limit error
 }
 
@@ -56,6 +58,10 @@ func newDenial(msg *dns.Msg, zone string, keys []*dns.DNSKEY, c checks) *denial 
 		sig, err := c.verifySet([]dns.RR{rr}, msg.Ns, keys, zone)
 		if err == nil && int(sig.Labels) != ownerLabels(owner) {
 			err = bogusf("the %s record at %s is expanded from a wildcard", dns.TypeToString[t], owner)
+		}
+		if stopsLookup(err) {
+			d.limit = err
+			return d
 		}
 		if err != nil {
 			d.skipped = errors.Join(d.skipped, err)
@@ -88,6 +94,9 @@ func (d *denial) usable(r *dns.NSEC3, owner string) bool {
 // prove runs the NSEC form of a proof, then the NSEC3 form, each only when
 // the response holds such records.
 func (d *denial) prove(what string, byNSEC func() error, byNSEC3 func() (bool, error)) (optOut bool, err error) {
+	if d.limit != nil {
+		return false, d.limit
+	}
 	err = errors.New("no NSEC or NSEC3 record of the zone")
 	if len(d.nsec) > 0 {
 		if err = byNSEC(); err == nil {
@@ -129,10 +138,11 @@ func (d *denial) nameError(name string) (optOut bool, err error) {
 		if err != nil {
 			return false, err
 		}
-		if d.nsec3Cover(wildcard(ce)) == nil {
+		w := d.nsec3Cover(wildcard(ce))
+		if w == nil {
 			return false, fmt.Errorf("no NSEC3 record covers the wildcard of %s", ce)
 		}
-		return optOut, nil
+		return optOut || optsOut(w), nil
 	})
 }
 
@@ -188,7 +198,7 @@ func (d *denial) noCloser(name, encloser string) (optOut bool, err error) {
 		if n == nil {
 			return false, errors.New("no NSEC3 record covers the next closer name")
 		}
-		return n.Flags&nsec3OptOut != 0, nil
+		return optsOut(n), nil
 	})
 }
 
@@ -302,6 +312,10 @@ func (d *denial) nsecEncloser(name string) (string, error) {
 	return lastLabels(name, shared), nil
 }
 
+// optsOut reports whether an NSEC3 record opts out: unsigned delegations may
+// stand in the span it covers.
+func optsOut(n *dns.NSEC3) bool { return n.Flags&nsec3OptOut != 0 }
+
 // nsec3Label returns the hash an NSEC3 record stands at, in upper case.
 func nsec3Label(n *dns.NSEC3) string {
 	label, _, _ := strings.Cut(n.Hdr.Name, ".")
@@ -309,7 +323,7 @@ func nsec3Label(n *dns.NSEC3) string {
 }
 
 // nsec3Hash hashes name with the parameters the records share. It returns ""
-// once the limit on NSEC3 work is reached, and prove then takes no proof.
+// once the lookup is to stop, and prove then takes no proof.
 func (d *denial) nsec3Hash(name string) string {
 	if d.limit == nil {
 		d.limit = d.c.st.spendNSEC3(d.nsec3[0].Iterations)
@@ -374,7 +388,7 @@ func (d *denial) nsec3Encloser(name string) (encloser string, optOut bool, err e
 		if c == nil {
 			return "", false, fmt.Errorf("no NSEC3 record covers %s", next)
 		}
-		return ce, c.Flags&nsec3OptOut != 0, nil
+		return ce, optsOut(c), nil
 	}
 	return "", false, fmt.Errorf("no NSEC3 record at a name above %s", name)
 }
