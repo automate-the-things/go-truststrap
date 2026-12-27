@@ -25,8 +25,7 @@ private const val ML_DSA_KEY = "06096086480165030403"
 /**
  * A TLS signature scheme that the SDK can use in a TLS 1.3 CertificateVerify message (RFC 8446 section
  * 4.4.3). RSASSA-PKCS1-v1_5 and SHA-1 are not among them (RFC 9261 section 5.2.2), and neither are
- * Ed448 and the schemes for RSASSA-PSS keys (rsa_pss_pss). An RSA key must also be long enough for the
- * hash of the scheme and a salt of the same length.
+ * Ed448 and the schemes for RSASSA-PSS keys (rsa_pss_pss).
  *
  * The installed security providers do the work, so a scheme can be missing: see [isSupported].
  *

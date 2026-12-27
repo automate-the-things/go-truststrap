@@ -153,8 +153,7 @@ class FinishedMismatchException : ExportedAuthException("Finished value does not
 /**
  * The peer did not prove that it holds the private key of the end-entity certificate: the signature does
  * not verify with the key of the certificate, or the scheme does not fit that key. An ECDSA scheme fits
- * the keys of its own curve only, and an RSA key has at most 8192 bits and is long enough for the hash of
- * the scheme. The cause is the exception of the
+ * the keys of its own curve only, and an RSA key has at most 8192 bits. The cause is the exception of the
  * security provider, if there was one.
  */
 class InvalidSignatureException(cause: Throwable? = null) : ExportedAuthException("invalid signature", cause)
