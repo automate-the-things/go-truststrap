@@ -251,17 +251,30 @@ test-cli: ## Run CLI tests
 	@$(GOTEST) $(PKG_CLI)
 	@printf "$(GREEN)CLI tests passed$(NC)\n"
 
-# Mirrors the CI `fips` job exactly. GODEBUG=fips140=only makes the Go
-# Cryptographic Module reject non-approved algorithms instead of merely
-# permitting them, and -tags fips compiles out the Noise_NK method, whose
-# protocol-mandated X25519 the module refuses. See docs/fips/architecture.md.
+# Mirrors the nightly `fips` job, which runs the same build and tests once per
+# module. GOFIPS140 selects the module: v1.26.0, then `latest`, the toolchain's
+# own crypto code, which has no certificate and shows a change in the coming
+# module early. For v1.26.0: Built on the Go Cryptographic Module v1.26.0, NIST
+# certificate 5581, run in its approved mode.
+#
+# GODEBUG=fips140=only makes the Go Cryptographic Module reject non-approved
+# algorithms instead of merely permitting them, and -tags fips compiles out the
+# Noise_NK method, whose protocol-mandated X25519 the module refuses. See
+# docs/fips/architecture.md.
 #
 # -race is deliberately omitted: this target answers "does anything on a tested
-# path use non-approved cryptography", which is what the compliance gate asks.
+# path use non-approved cryptography".
+#
+# The two modules are written in the loop, not in a variable: a variable given on
+# the make command line replaces the Makefile's, and an empty one would make this
+# target pass without a build or a test.
 test-fips: ## Run build and unit tests in FIPS 140-3 only mode
-	@printf "$(CYAN)Running FIPS 140-3 (fips140=only) build and tests...$(NC)\n"
-	@GOFIPS140=latest GODEBUG=fips140=only $(GO) build -tags fips ./...
-	@GOFIPS140=latest GODEBUG=fips140=only $(GO) test -tags fips -count=1 -timeout=900s ./...
+	@for module in v1.26.0 latest; do \
+		printf "$(CYAN)GOFIPS140=%s: FIPS 140-3 (fips140=only) build...$(NC)\n" "$$module"; \
+		GOFIPS140=$$module GODEBUG=fips140=only $(GO) build -tags fips ./... || exit 1; \
+		printf "$(CYAN)GOFIPS140=%s: FIPS 140-3 (fips140=only) tests...$(NC)\n" "$$module"; \
+		GOFIPS140=$$module GODEBUG=fips140=only $(GO) test -tags fips -count=1 -timeout=900s ./... || exit 1; \
+	done
 	@printf "$(GREEN)FIPS tests passed$(NC)\n"
 
 ## ============================================================================

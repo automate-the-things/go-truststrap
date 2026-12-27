@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package p256proto implements TSBOOT1_P256_AESGCM_SHA256, the FIPS-approved
 // trust-bootstrap handshake that runs alongside Noise_NK.
@@ -94,8 +94,8 @@
 // the key's lifetime, and crypto/aes expands a key into its own round-key
 // schedule. Neither exposes an API to lock or wipe that copy. Reimplementing
 // P-256 or AES to avoid them would put the primitives outside the Go
-// Cryptographic Module and forfeit the FIPS validation this suite exists to
-// obtain -- a worse trade than the residual. They are properties of the
+// Cryptographic Module, which this suite exists to stay inside
+// -- a worse trade than the residual. They are properties of the
 // standard library's API rather than of the storage primitive, so adopting
 // go-enclave did not close them. See the StaticKey doc comment for how this
 // compares with the flynn/noise limit recorded on issue #7.
