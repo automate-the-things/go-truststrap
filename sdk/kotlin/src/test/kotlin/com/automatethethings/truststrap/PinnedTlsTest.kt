@@ -8,10 +8,12 @@
 package com.automatethethings.truststrap
 
 import com.automatethethings.truststrap.config.BootstrapMethod
+import com.automatethethings.truststrap.config.DirectConfig
 import com.automatethethings.truststrap.config.SPKIConfig
 import com.automatethethings.truststrap.config.TrustStrapConfig
 import com.automatethethings.truststrap.error.ConfigException
 import com.automatethethings.truststrap.error.DirectException
+import com.automatethethings.truststrap.error.SPKIException
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
@@ -19,9 +21,21 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
+import java.net.CacheRequest
+import java.net.CacheResponse
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ResponseCache
+import java.net.SecureCacheResponse
+import java.net.URI
+import java.net.URLConnection
+import java.security.Principal
+import java.security.cert.Certificate
+import java.util.concurrent.atomic.AtomicInteger
+import javax.security.auth.x500.X500Principal
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -44,7 +58,12 @@ class PinnedTlsTest {
 
     private val loopback: InetAddress = InetAddress.getByName("127.0.0.1")
 
-    private fun <T> withHttps(protocol: String, status: Int, body: ByteArray, run: (TrustStrapClient) -> T): T {
+    private fun <T> withHttps(protocol: String, status: Int, body: ByteArray, run: (TrustStrapClient) -> T): T =
+        withHttpsUrl(protocol, status, body) { url ->
+            run(TrustStrapClient(TrustStrapConfig(spkiConfig = SPKIConfig(url, PinnedTls.spkiPin(server.certificate)))))
+        }
+
+    private fun <T> withHttpsUrl(protocol: String, status: Int, body: ByteArray, run: (String) -> T): T {
         val https = HttpsServer.create(InetSocketAddress(loopback, 0), 0)
         https.httpsConfigurator = object : HttpsConfigurator(server.serverContext()) {
             override fun configure(params: HttpsParameters) {
@@ -59,8 +78,7 @@ class PinnedTlsTest {
         }
         https.start()
         try {
-            val url = "https://127.0.0.1:${https.address.port}"
-            return run(TrustStrapClient(TrustStrapConfig(spkiConfig = SPKIConfig(url, PinnedTls.spkiPin(server.certificate)))))
+            return run("https://127.0.0.1:${https.address.port}")
         } finally {
             https.stop(0)
         }
@@ -102,6 +120,56 @@ class PinnedTlsTest {
             assertEquals(500, e.httpStatusCode)
             assertEquals("the bundle is over the limit", e.reason)
         }
+    }
+
+    /** Answers every request with [stored], as if an earlier fetch had stored it, and counts its calls. */
+    private class StoredResponse(private val stored: ByteArray, private val chain: List<Certificate>) : ResponseCache() {
+        val calls = AtomicInteger()
+
+        override fun get(uri: URI, method: String, headers: Map<String, List<String>>): CacheResponse {
+            calls.incrementAndGet()
+            return object : SecureCacheResponse() {
+                override fun getHeaders(): Map<String?, List<String>> = mapOf(null to listOf("HTTP/1.1 200 OK"))
+                override fun getBody(): InputStream = ByteArrayInputStream(stored)
+                override fun getCipherSuite() = "TLS_AES_128_GCM_SHA256"
+                override fun getLocalCertificateChain() = chain
+                override fun getServerCertificateChain() = chain
+                override fun getPeerPrincipal(): Principal = X500Principal("CN=stored")
+                override fun getLocalPrincipal(): Principal = X500Principal("CN=stored")
+            }
+        }
+
+        override fun put(uri: URI, connection: URLConnection): CacheRequest? {
+            calls.incrementAndGet()
+            return null
+        }
+    }
+
+    @Test
+    fun `a cached response never stands in for the handshake`() {
+        val body = server.certificatePem.toByteArray()
+        val cache = StoredResponse(body, listOf(server.certificate))
+        val before = ResponseCache.getDefault()
+        ResponseCache.setDefault(cache)
+        try {
+            withHttpsUrl("TLSv1.3", 200, body) { url ->
+                val otherPin = "00".repeat(32)
+                val identity = ClientIdentity.fromPem(server.certificatePem, server.keyPem)
+                for (config in listOf(SPKIConfig(url, otherPin), SPKIConfig(url, otherPin, identity))) {
+                    val client = TrustStrapClient(TrustStrapConfig(spkiConfig = config))
+                    assertThrows<SPKIException> { client.fetchWithMethod(BootstrapMethod.SPKI) }
+                }
+                // The system trust store does not know this server.
+                val direct = TrustStrapClient(TrustStrapConfig(directConfig = DirectConfig(url)))
+                assertThrows<DirectException> { direct.fetchWithMethod(BootstrapMethod.DIRECT) }
+
+                val pinned = SPKIConfig(url, PinnedTls.spkiPin(server.certificate))
+                TrustStrapClient(TrustStrapConfig(spkiConfig = pinned)).fetchWithMethod(BootstrapMethod.SPKI)
+            }
+        } finally {
+            ResponseCache.setDefault(before)
+        }
+        assertEquals(0, cache.calls.get(), "no fetch reads or fills the cache")
     }
 
     @Test
