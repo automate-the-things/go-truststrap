@@ -12,6 +12,7 @@
 - **TOFU**: trust-on-first-use, opt-in. [Semantics and caveat](#tofu-semantics-and-security-caveat)
 - **Embedded**: an in-process call with no network. [Engineering](docs/embedded/engineering.md)
 - **Bootstrap server**: `truststrap serve` serves a CA bundle over Noise. [User guide](docs/bootstrap-server/user.md)
+- **Exported authenticators**: a library API with which a peer of a TLS 1.3 connection proves that it holds the key of a further certificate (RFC 9261). No bootstrap method and no `truststrap` command uses it. [Architecture](docs/exported-authenticator/architecture.md)
 - **FIPS 140-3 mode**: a build in which the library's Noise method uses the approved P-256 handshake. [Architecture](docs/fips/architecture.md)
 - **CLI**: fetches bundles, generates and shows Noise keys, shows SPKI pins, and generates and verifies TLSA records. [Reference](docs/cli/cli.md)
 - **Kotlin**: Kotlin/JVM client SDK; `make test-sdk-kotlin` builds and tests it. Source in [`sdk/kotlin/`](sdk/kotlin/)
@@ -460,6 +461,7 @@ assets/                      logo.svg, the project logo
 | Direct HTTPS | [architecture](docs/direct-https/architecture.md), [engineering](docs/direct-https/engineering.md) |
 | Embedded | [engineering](docs/embedded/engineering.md) |
 | Bootstrap server | [user guide](docs/bootstrap-server/user.md), [CLI](docs/bootstrap-server/cli.md), [engineering](docs/bootstrap-server/engineering.md) |
+| Exported authenticators | [architecture](docs/exported-authenticator/architecture.md), [engineering](docs/exported-authenticator/engineering.md) |
 | FIPS 140-3 mode | [architecture](docs/fips/architecture.md), [engineering](docs/fips/engineering.md) |
 | CLI | [reference](docs/cli/cli.md), [installation](docs/cli/user.md) |
 | Public releasability | [engineering](docs/public-releasability/engineering.md) |
