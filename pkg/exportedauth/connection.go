@@ -148,10 +148,11 @@ type authenticatorKeys struct {
 // Take state from the ConnectionState method of the tls.Conn after the handshake.
 // It is not kept.
 //
-// It returns ErrHandshakeIncomplete before the end of the handshake, and
-// ErrNoExporter if state is nil or gives no exporter. A tls.Config that allows
-// renegotiation has that effect, also on a TLS 1.3 connection. The other errors
-// are those of NewConnectionFromExporter.
+// It first returns ErrNoExporter if state is nil, and then ErrHandshakeIncomplete
+// before the end of the handshake, also if cfg is wrong. The other errors are those
+// of NewConnectionFromExporter, in the same order. The last of them is
+// ErrNoExporter if state gives no exporter. A tls.Config that allows renegotiation
+// has that effect, also on a TLS 1.3 connection.
 func NewConnection(state *tls.ConnectionState, cfg Config) (*Connection, error) {
 	if state == nil {
 		return nil, ErrNoExporter
@@ -184,10 +185,12 @@ func stateExporter(state *tls.ConnectionState) Exporter {
 // connection that is known by its exporter. It calls the exporter before it
 // returns and does not keep it. The caller vouches that the handshake is complete.
 //
-// For a wrong Config it returns ErrInvalidRole, ErrNoSchemes, ErrUnsupportedScheme,
-// or ErrMessageTooLarge if the list of schemes is too long. For a connection that
-// cannot be used it returns ErrNotTLS13, ErrUnsupportedCipherSuite, or
-// ErrNoExporter if the exporter is nil, fails or returns a wrong number of bytes.
+// It checks cfg first, and then params. For a wrong Config it returns, in the order
+// of the checks, ErrInvalidRole, ErrNoSchemes, ErrUnsupportedScheme, or
+// ErrMessageTooLarge if the list of schemes is too long. For a connection that
+// cannot be used it returns, in this order, ErrNotTLS13, ErrNoExporter if the
+// exporter is nil, ErrUnsupportedCipherSuite, or ErrNoExporter if the exporter
+// fails or returns a wrong number of bytes.
 func NewConnectionFromExporter(params ExporterParams, cfg Config) (*Connection, error) {
 	if cfg.Role != RoleClient && cfg.Role != RoleServer {
 		return nil, ErrInvalidRole

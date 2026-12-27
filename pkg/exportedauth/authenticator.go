@@ -19,9 +19,10 @@ type PeerRequest struct {
 	content *requestMessage
 }
 
-// ParseRequest reads an authenticator request of the peer. A request of the local
-// endpoint that comes back is refused with ErrWrongRole, one of more than
-// MaxRequestSize bytes with ErrMessageTooLarge. ErrMalformedMessage refuses one
+// ParseRequest reads an authenticator request of the peer. It first refuses a
+// request of more than MaxRequestSize bytes with ErrMessageTooLarge, then one whose
+// message type is that of the local role with ErrWrongRole, such as a request of
+// the local endpoint that comes back. After that, ErrMalformedMessage refuses one
 // that has a wrong encoding, has no signature scheme, or has a server name that is
 // not a DNS host name or comes from a server. Extensions it does not know are
 // ignored.
@@ -57,17 +58,26 @@ func (p *PeerRequest) ServerName() string { return p.content.serverName }
 // The signer is used during the call only. Concurrent calls with one signer need
 // a signer that is safe for concurrent use.
 //
-// A context is answered once on a connection, by Authenticate or Decline. A
-// further answer returns ErrContextReused, also for a second PeerRequest with the
-// same context and while another call is making the answer. When Authenticate
-// fails, it does not use up the context, and the request can still be answered.
+// A context is answered once on a connection, by Authenticate or Decline. When
+// Authenticate fails, it does not use up the context, and a request that has no
+// answer yet can still be answered.
 //
-// It returns ErrNoCertificates, ErrNoSigner, ErrInvalidCertificate, ErrKeyMismatch
-// or ErrNoCommonScheme if chain and signer cannot answer the request,
-// ErrSigningFailed if the signer fails, ErrMessageTooLarge if the authenticator
-// has more than MaxAuthenticatorSize bytes, and ErrTooManyRequests if the
-// Connection has used MaxContexts contexts. It does not check the validity period
-// or the names of the certificates.
+// Authenticate first checks chain and signer. If they cannot answer the request, it
+// returns, in the order of the checks, ErrNoCertificates, ErrNoSigner,
+// ErrInvalidCertificate, ErrKeyMismatch or ErrNoCommonScheme, also if the context
+// was used before.
+//
+// Then it checks the context. It returns ErrContextReused if the request has its
+// answer, also through a second PeerRequest with the same context, if another call
+// is making the answer, or if the context is that of a request of the local
+// endpoint. For any other context it returns ErrTooManyRequests if the Connection
+// has used MaxContexts contexts.
+//
+// Last, it makes the answer. It returns ErrSigningFailed if the signer fails, and
+// ErrMessageTooLarge if the authenticator has more than MaxAuthenticatorSize bytes
+// or the signature more than 65535.
+//
+// It does not check the validity period or the names of the certificates.
 func (p *PeerRequest) Authenticate(chain [][]byte, signer crypto.Signer) ([]byte, error) {
 	if len(chain) == 0 {
 		return nil, ErrNoCertificates
@@ -124,7 +134,8 @@ func (p *PeerRequest) Authenticate(chain [][]byte, signer crypto.Signer) ([]byte
 // Decline answers the request with an empty authenticator: an authenticated
 // refusal (RFC 9261 section 6). It does not tell the peer a reason. Like
 // Authenticate, it returns ErrContextReused if the context was used before, and
-// ErrTooManyRequests if the Connection has used MaxContexts contexts.
+// for any other context ErrTooManyRequests if the Connection has used MaxContexts
+// contexts.
 func (p *PeerRequest) Decline() ([]byte, error) {
 	return p.answer(func() ([]byte, error) {
 		value, err := p.conn.emptyFinished(p.conn.role, p.message, p.content.context)
