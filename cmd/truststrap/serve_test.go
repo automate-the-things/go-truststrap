@@ -171,7 +171,7 @@ func TestRunServe_UnusableBundleMakesNoKey(t *testing.T) {
 	good, err := os.ReadFile(createTestCertFile(t))
 	require.NoError(t, err)
 	broken := filepath.Join(t.TempDir(), "broken.pem")
-	require.NoError(t, os.WriteFile(broken, append(good, good[:len(good)/2]...), 0o600))
+	require.NoError(t, os.WriteFile(broken, append(good, good[:len(good)/2]...), 0o600)) //#nosec G703 -- a path in the test's own directory
 
 	for name, tc := range map[string]struct {
 		path string

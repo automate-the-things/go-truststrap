@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -81,7 +82,7 @@ func TestFetch_RefusesPlaintextAndRedirects(t *testing.T) {
 				infra.dnsQueries.Store(0)
 				err := method.fetch(t.Context(), tc.url)
 				require.Zero(t, requests.Swap(0), "the other server was asked")
-				if tc.want == spkipin.ErrInsecureURL {
+				if errors.Is(tc.want, spkipin.ErrInsecureURL) {
 					require.Zero(t, infra.dnsQueries.Load(), "the DNS server was asked")
 				}
 				require.ErrorIs(t, err, ErrFetchFailed)
