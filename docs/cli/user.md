@@ -77,14 +77,14 @@ leading `v`.
 |---------|---------|
 | [`truststrap fetch`](#truststrap-fetch) | Try the configured methods in order until one returns a CA bundle |
 | [`truststrap serve`](#truststrap-serve) | Run a Noise_NK server that serves a CA bundle |
-| [`truststrap dane fetch`](#truststrap-dane-fetch) | Fetch a CA bundle, checking the server against TLSA records |
+| [`truststrap dane fetch`](#truststrap-dane-fetch) | Fetch the CA bundle from a server whose TLSA records are in DNS |
 | [`truststrap dane generate`](#truststrap-dane-generate) | Print TLSA records for a certificate |
 | [`truststrap dane verify`](#truststrap-dane-verify) | Compare a certificate with the TLSA records in DNS |
 | [`truststrap dane show`](#truststrap-dane-show) | Print the TLSA records of a hostname |
 | [`truststrap noise fetch`](#truststrap-noise-fetch) | Fetch a CA bundle over Noise_NK |
 | [`truststrap noise generate`](#truststrap-noise-generate) | Generate a Noise static key pair |
 | [`truststrap noise show`](#truststrap-noise-show) | Print the public key of a private key file |
-| [`truststrap spki fetch`](#truststrap-spki-fetch) | Fetch a CA bundle over TLS with a pinned server key |
+| [`truststrap spki fetch`](#truststrap-spki-fetch) | Fetch the CA bundle from a server, given the SPKI pin of its certificate |
 | [`truststrap spki show`](#truststrap-spki-show) | Print the SPKI pin of a certificate |
 | `truststrap version` | Print `truststrap version` and the version |
 | [`truststrap completion`](#truststrap-completion) | Print a shell completion script |
@@ -101,7 +101,7 @@ For more detail on configuration files and on each method, see the
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--output`, `-o` | stdout | File for the fetched CA bundle. Only the `fetch` commands use it |
-| `--format` | `pem` | Has no effect. The help lists `pem`, `der` and `json`, but a bundle is always written as received |
+| `--format` | `pem` | Has no effect. The help lists `pem`, `der` and `json`, but the format of the bundle does not change |
 | `--log-format` | `text` | Log format: `text` or `json`. Any other value selects `text` |
 | `--quiet`, `-q` | `false` | Log errors only |
 | `--debug`, `-d` | `false` | Log at debug level, with source locations. Takes precedence over `--quiet` |
@@ -154,8 +154,8 @@ truststrap fetch \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--server-url` | none | Base URL of the HTTPS server, such as `https://kms.example.com:8443` |
-| `--dane-hostname` | none | Hostname for the TLSA lookup and the certificate check |
+| `--server-url` | none | Base URL of the server. Give an `https://` URL, such as `https://kms.example.com:8443` |
+| `--dane-hostname` | none | Hostname of the server, for the TLSA lookup |
 | `--dane-port` | `443` | Port for the TLSA lookup |
 | `--dane-dns-server` | system | DNS server for the TLSA lookup, such as `8.8.8.8:53` |
 | `--noise-addr` | none | Address of the Noise server, as `host:port` |
@@ -176,8 +176,8 @@ A method runs only if it is in `--method-order` and its flags are given:
 - Without `--server-url`, `dane` fetches from
   `https://<dane-hostname>:<dane-port>`.
 - `--server-url` also configures `direct`, which checks the server only against
-  the system trust store. To use the pin and nothing else, add
-  `--method-order spki`.
+  the system trust store. To leave `direct` out, name the other methods in
+  `--method-order`, for example `--method-order spki`.
 - An unknown name in `--method-order` is ignored. If no method is left to run,
   the command fails.
 - The `spki` request has a limit of 10 seconds of its own, which a longer
@@ -208,8 +208,8 @@ public key, use [`truststrap noise show`](#truststrap-noise-show).
 
 ## `truststrap dane fetch`
 
-Look up the TLSA records of a server and fetch the CA bundle over a TLS
-connection that is checked against them. The time limit is 10 seconds.
+Fetch the CA bundle from a server whose TLSA records are in DNS. The time limit
+is 10 seconds.
 
 ```bash
 truststrap dane fetch --hostname kms.example.com --output ca-bundle.pem
@@ -217,9 +217,9 @@ truststrap dane fetch --hostname kms.example.com --output ca-bundle.pem
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--hostname` | required | Hostname for the TLSA lookup and the certificate check |
+| `--hostname` | required | Hostname of the server, for the TLSA lookup |
 | `--port` | `443` | Port for the TLSA lookup |
-| `--server-url` | `https://<hostname>:<port>` | Base URL of the HTTPS server |
+| `--server-url` | `https://<hostname>:<port>` | Base URL of the server. Give an `https://` URL, such as `https://kms.example.com:8443` |
 | `--dns-server` | system | DNS server, such as `8.8.8.8:53` |
 | `--dns-over-tls` | `false` | Use DNS-over-TLS for the lookup. Give `--dns-server` too |
 | `--dns-tls-server-name` | none | Server name to expect in the DNS server's certificate |
@@ -341,7 +341,7 @@ truststrap noise show --key-file server.key
 
 ## `truststrap spki fetch`
 
-Fetch the CA bundle over TLS from a server whose public key matches the pin. The
+Fetch the CA bundle from a server, given the SPKI pin of its certificate. The
 request has a time limit of 10 seconds.
 
 ```bash
@@ -353,7 +353,7 @@ truststrap spki fetch \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--server-url` | required | Base URL of the HTTPS server |
+| `--server-url` | required | Base URL of the server. Give an `https://` URL, such as `https://kms.example.com:8443` |
 | `--pin` | required | SPKI pin, 64 hex characters |
 
 ## `truststrap spki show`
