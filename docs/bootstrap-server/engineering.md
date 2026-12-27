@@ -71,7 +71,8 @@ if err := server.Stop(stopCtx); err != nil {
 - `ClientPin` turns on the two-sided form of
   [SPKI pinning](../spki-pinning/architecture.md): the server refuses, inside the
   handshake, every client whose key is not the pin. Empty means that every client
-  is served.
+  is served. `AllowedHashes` limits the hashes the pin may be under; empty means
+  every hash of `spkipin.Hashes`.
 - `KeyExchangeGroups` limits the TLS key-exchange groups. Empty means the
   standard library's default, which puts hybrid post-quantum groups first.
 - `Start` returns when the server is listening. `Addr` then gives the address.

@@ -7,7 +7,7 @@ Related: [engineering.md](engineering.md), [cli.md](cli.md), [user.md](user.md).
 
 ## Overview
 
-SPKI (Subject Public Key Info) pinning checks a TLS 1.3 connection against a SHA-256 pin that the client already holds, instead of a CA chain. The client therefore does not need the CA certificate first -- it needs a 64-character hex pin distributed out-of-band.
+SPKI (Subject Public Key Info) pinning checks a TLS 1.3 connection against a pin that the client already holds, instead of a CA chain. The pin is a hash of the server's public key. The client therefore does not need the CA certificate first -- it needs a short pin distributed out-of-band.
 
 There are two forms:
 
@@ -29,7 +29,7 @@ Client                              Server
   |-- TLS 1.3 handshake ------------->|
   |<-- certificate, proof of its key -|
   |                                   |
-  [SHA-256(cert.RawSubjectPublicKeyInfo)]
+  [hash(cert.RawSubjectPublicKeyInfo), the pin's hash]
   [Compare with expected pin]
   |                                   |
   |-- certificate, proof of its key ->|  (two-sided form only)
@@ -46,6 +46,14 @@ The library returns the bundle, and the command line writes it to stdout or a fi
 ### Which certificate the pin must match
 
 The pin is checked against the end-entity certificate only: the first one the peer sends, whose key it proves. A pin that matches another certificate in the peer's list does not verify, because anybody can send a copy of a certificate they hold no key for.
+
+### The hash of a pin
+
+A pin states its hash: `SHA-384:<hex>`. The hash is SHA-256, SHA-384 or SHA-512. A pin that is only a hex digest is SHA-256. The names are the canonical names of go-xkms's cryptographic agility contract and are matched exactly.
+
+A caller can limit the hashes it accepts. A pin is checked in this order: its hash is known, its hash is in the caller's list, its digest is hex of the right length. Only then is a key hashed and compared. A failed check is a typed error, and no weaker or nearby hash is tried in its place.
+
+Trust on first use follows the same rule. The caller selects the hash of a captured pin. A stored pin keeps the hash it was captured with. A stored pin whose hash the caller no longer accepts is an error; the client does not capture the key again.
 
 ### When a refused client finds out
 
@@ -65,7 +73,8 @@ By default the standard library chooses the key-exchange group, and it puts hybr
 - `InsecureSkipVerify` in the Go configuration is intentional: it turns off CA chain validation, and `VerifyConnection` checks the pin on every connection.
 - TLS 1.3 is the only version. Either side refuses an older one.
 - Session tickets are disabled, so every connection performs a full handshake.
-- The pin format is validated on construction: it must be exactly 64 hex characters (32 bytes SHA-256).
+- The pin format is validated on construction: a known hash that the caller accepts, and a hex digest of exactly that hash's length.
+- Digests are compared in constant time.
 - A response body over 1 MiB (`MaxResponseSize`) is an error, to prevent memory exhaustion. It is never cut short.
 - The pin is stable across certificate renewals if the same key pair is reused, reducing operational churn.
 - If a key pair changes, distribute the new pin to the other side before you use the new key.

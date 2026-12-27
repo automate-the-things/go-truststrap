@@ -41,13 +41,20 @@ bundle, change the mode afterwards:
 ```bash
 truststrap spki fetch \
   --server-url https://kms.example.com:8443 \
-  --pin <sha256-hex> \
+  --pin <pin> \
   --output ca-bundle.pem
 chmod 0644 ca-bundle.pem
 ```
 
 The remaining commands accept the global flag but ignore it. To save what they
 print, redirect stdout.
+
+## Pins
+
+`fetch --spki-pin`, `spki fetch --pin` and `serve --client-pin` take a pin in the
+same form: a hex SHA-256 digest, or the name of the hash, a colon and the digest,
+such as `SHA-384:<hex>`. `--pin-hashes` on these commands limits the hashes they
+accept. See [spki-pinning](../spki-pinning/cli.md#pins-and-hashes).
 
 ## Configuration sources
 

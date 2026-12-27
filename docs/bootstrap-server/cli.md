@@ -24,7 +24,8 @@ truststrap serve \
 | `--bundle-file` | string | Yes | -- | Path to the PEM CA bundle file. It must be usable at startup and is read again on every request. |
 | `--cert-file` | string | No | `truststrap-tls.crt` | Path to the server's PEM certificate chain, its own certificate first. |
 | `--key-file` | string | No | `truststrap-tls.key` | Path to the PEM PKCS#8 private key of that certificate. |
-| `--client-pin` | string | No | -- | Hex SHA-256 SPKI pin of the one client to serve. Without it, every client is served. |
+| `--client-pin` | string | No | -- | [SPKI pin](../spki-pinning/cli.md#pins-and-hashes) of the one client to serve. Without it, every client is served. |
+| `--pin-hashes` | list | No | all | Hashes that the client pin may be under, comma-separated. |
 | `--listen` | string | No | `:8443` | TCP listen address. |
 | `--max-connections` | int | No | `100` | Maximum concurrent connections. Zero or a negative value means 100; a value above 10000 is an error. |
 | `--config` | string | No | search path | Path to a YAML configuration file. |
@@ -34,6 +35,9 @@ At startup the server logs the pin that clients need:
 ```
 level=INFO msg=listening addr=[::]:8443 spki_pin=<64 hex characters> two_sided=false
 ```
+
+This is the SHA-256 pin. For a pin under another hash, use `truststrap spki show --hash`
+on the certificate file.
 
 ### Certificate and key
 
