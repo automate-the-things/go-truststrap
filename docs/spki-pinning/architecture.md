@@ -47,6 +47,10 @@ The library returns the bundle, and the command line writes it to stdout or a fi
 
 The pin is checked against the end-entity certificate only: the first one the peer sends, whose key it proves. A pin that matches another certificate in the peer's list does not verify, because anybody can send a copy of a certificate they hold no key for.
 
+### Two-sided means both sides
+
+A client that has a certificate of its own refuses a server that does not ask for it, even if the server's key is the pin. Such a server runs the one-sided form and serves everybody. The client ends the connection before it sends a request.
+
 ### When a refused client finds out
 
 In TLS 1.3 the client finishes its side of the handshake before the server has checked the client's certificate. A client that the server refuses therefore learns it from its first read on the connection. The server sends it no bundle.

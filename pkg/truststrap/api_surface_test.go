@@ -21,13 +21,17 @@ import (
 // pkg/spkipin: the pin, both pinned forms and the session exporter.
 var (
 	_ func(string, ...tls.CurveID) (*tls.Config, error)          = spkipin.NewPinnedTLSConfig
-	_ func(*spkipin.MutualConfig) (*tls.Config, error)           = spkipin.NewMutualClientTLSConfig
+	_ func(*spkipin.MutualConfig) (*spkipin.MutualDialer, error) = spkipin.NewMutualDialer
 	_ func(*spkipin.MutualConfig) (*tls.Config, error)           = spkipin.NewMutualServerTLSConfig
 	_ func(tls.Certificate, ...tls.CurveID) (*tls.Config, error) = spkipin.NewServerTLSConfig
 	_ error                                                      = (*spkipin.PinMismatchError)(nil)
 	_ error                                                      = (*spkipin.ServerError)(nil)
 	_ error                                                      = spkipin.ErrSPKIPinMismatch
 	_ error                                                      = spkipin.ErrResponseTooLarge
+	_ error                                                      = spkipin.ErrClientCertificateNotRequested
+
+	_ func(*spkipin.MutualDialer, context.Context, net.Conn) (*tls.Conn, error)      = (*spkipin.MutualDialer).Handshake
+	_ func(*spkipin.MutualDialer, context.Context, string, string) (net.Conn, error) = (*spkipin.MutualDialer).DialContext
 )
 
 // pkg/bootstrapserver: the TLS 1.3 server.

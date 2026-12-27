@@ -4,10 +4,12 @@
 package spkipin
 
 import (
+	"context"
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net"
 	"slices"
 )
 
@@ -29,26 +31,83 @@ type MutualConfig struct {
 	KeyExchangeGroups []tls.CurveID
 }
 
-// NewMutualClientTLSConfig creates the client configuration of the two-sided
-// form. The handshake fails with an error that wraps ErrSPKIPinMismatch when
-// the server's key is not the pin.
+// MutualDialer is the client side of the two-sided form. It gives a connection
+// only when both sides have presented their certificate: a server that is pinned
+// but never asks for the client's certificate runs the one-sided form, and the
+// dialer refuses it with ErrClientCertificateNotRequested.
+//
+// A *tls.Config cannot make that check, because the standard library reports
+// the server's request for one connection at a time. So the dialer performs the
+// handshake itself. DialContext fits http.Transport.DialTLSContext.
 //
 // In TLS 1.3 a client finishes its handshake before the server has checked the
 // client's certificate, so a client the server refuses learns it from the first
 // read on the connection.
-func NewMutualClientTLSConfig(cfg *MutualConfig) (*tls.Config, error) {
+//
+// A MutualDialer is safe for concurrent use.
+type MutualDialer struct {
+	config *tls.Config
+	cert   *tls.Certificate
+}
+
+// NewMutualDialer creates the client side of the two-sided form.
+func NewMutualDialer(cfg *MutualConfig) (*MutualDialer, error) {
 	tlsConfig, cert, err := newMutualConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
+	return &MutualDialer{config: tlsConfig, cert: cert}, nil
+}
 
+// DialContext connects to addr and completes the handshake as Handshake does.
+// The connection is a *tls.Conn. ctx bounds the connect and the handshake.
+func (d *MutualDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := d.handshake(ctx, raw, host)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Handshake runs the two-sided handshake over conn. It fails with an error that
+// wraps ErrSPKIPinMismatch when the server's key is not the pin, and with
+// ErrClientCertificateNotRequested when the server did not ask for the client's
+// certificate. It closes conn when it fails.
+func (d *MutualDialer) Handshake(ctx context.Context, conn net.Conn) (*tls.Conn, error) {
+	return d.handshake(ctx, conn, "")
+}
+
+func (d *MutualDialer) handshake(ctx context.Context, raw net.Conn, serverName string) (*tls.Conn, error) {
+	requested := false
+	config := d.config.Clone()
+	config.ServerName = serverName
 	// Always present the certificate. The default selection sends none at all
 	// when it judges the certificate unsuitable, which the server could only
 	// report as a missing one.
-	tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-		return cert, nil
+	config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		requested = true
+		return d.cert, nil
 	}
-	return tlsConfig, nil
+
+	conn := tls.Client(raw, config)
+	err := conn.HandshakeContext(ctx)
+	if err == nil && !requested {
+		err = ErrClientCertificateNotRequested
+	}
+	if err != nil {
+		// The handshake error is the reason. A failure to close adds nothing.
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // NewMutualServerTLSConfig creates the server configuration of the two-sided

@@ -31,7 +31,7 @@ truststrap spki fetch \
 
 ### Two-sided pinning
 
-With `--client-cert` and `--client-key`, the client also proves its own key. A server started with [`--client-pin`](../bootstrap-server/cli.md#two-sided-pinning) serves only the client with that pin.
+With `--client-cert` and `--client-key`, the client also proves its own key. A server started with [`--client-pin`](../bootstrap-server/cli.md#two-sided-pinning) serves only the client with that pin. The client refuses a server that does not ask for its certificate.
 
 ```bash
 # On the client: make a key and a certificate, and print the client's pin

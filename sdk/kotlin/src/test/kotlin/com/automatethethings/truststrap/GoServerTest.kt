@@ -11,6 +11,7 @@ import com.automatethethings.truststrap.config.BootstrapMethod
 import com.automatethethings.truststrap.config.DirectConfig
 import com.automatethethings.truststrap.config.SPKIConfig
 import com.automatethethings.truststrap.config.TrustStrapConfig
+import com.automatethethings.truststrap.error.ClientCertificateNotRequestedException
 import com.automatethethings.truststrap.error.DirectException
 import com.automatethethings.truststrap.error.SPKIException
 import org.junit.jupiter.api.AfterEach
@@ -19,15 +20,18 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.URI
 import java.security.KeyStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.TrustManagerFactory
 import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Fetches from a real `truststrap serve`, the server written in Go. */
 class GoServerTest {
@@ -141,6 +145,37 @@ class GoServerTest {
         assertThrows<DirectException> { fetchPinned(running.url, running.pin, identityOf(other)) }
         assertThrows<DirectException> { fetchPinned(running.url, running.pin) }
         assertThrows<SPKIException> { fetchPinned(running.url, pinned.spkiPin, pinned) }
+    }
+
+    @Test
+    fun `a two-sided client refuses a server that does not ask for its certificate`() {
+        val running = serveIdentity(server)
+        val pinned = identityOf(client)
+        assertThrows<ClientCertificateNotRequestedException> { fetchPinned(running.url, running.pin, pinned) }
+
+        val address = URI(running.url)
+        assertThrows<ClientCertificateNotRequestedException> {
+            PinnedTls.connect(address.host, address.port, running.pin, pinned)
+        }
+        // The same server is right for a client without an identity.
+        assertEquals(1, fetchPinned(running.url, running.pin).certificateCount)
+    }
+
+    @Test
+    fun `connect opens a two-sided session`() {
+        val pinned = identityOf(client)
+        val running = serveIdentity(server, "--client-pin", pinned.spkiPin)
+        val address = URI(running.url)
+
+        PinnedTls.connect(address.host, address.port, running.pin, pinned).use { socket ->
+            socket.outputStream.write("GET /v1/ca/bootstrap HTTP/1.0\r\nHost: server\r\n\r\n".toByteArray())
+            val answer = socket.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertTrue(answer.contains(" 200 "), answer)
+        }
+        val e = assertThrows<SSLException> {
+            PinnedTls.connect(address.host, address.port, pinned.spkiPin, pinned)
+        }
+        assertTrue(generateSequence<Throwable>(e) { it.cause }.any { it is SPKIException })
     }
 
     @Test
