@@ -181,9 +181,11 @@ type Server struct {
 	config Config
 	http   *http.Server
 
-	// mu guards the one lifecycle transition. Start writes the fields below
+	// mu guards bound, which is the listener between Listen and Start or Stop,
+	// and the one lifecycle transition. Start writes the fields after bound
 	// once, before it releases mu, and nothing writes them again.
 	mu       sync.Mutex
+	bound    net.Listener
 	started  bool
 	listener *limitListener
 	drained  chan struct{}
@@ -229,8 +231,36 @@ func New(cfg *Config) (*Server, error) {
 	return s, nil
 }
 
-// Start binds the listen address and serves in the background. A Start that
-// cannot bind returns ErrListen and may be repeated.
+// Listen binds the listen address and serves nothing yet. A caller uses it to
+// find out that the address is free before it does what depends on that; Start
+// then serves, and Stop gives the address back. Clients that connect before
+// Start wait. Listen on a bound server does nothing. A Listen that cannot bind
+// returns ErrListen and may be repeated.
+func (s *Server) Listen() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.started {
+		return &Error{Kind: ErrAlreadyStarted}
+	}
+	return s.bind()
+}
+
+// bind binds the listen address unless it is bound. The caller holds mu.
+func (s *Server) bind() error {
+	if s.bound != nil {
+		return nil
+	}
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", s.config.ListenAddr)
+	if err != nil {
+		return &Error{Kind: ErrListen, Err: err}
+	}
+	s.bound = listener
+	return nil
+}
+
+// Start serves in the background. It binds the listen address if Listen has
+// not. A Start that cannot bind returns ErrListen and may be repeated.
 func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,11 +268,11 @@ func (s *Server) Start() error {
 	if s.started {
 		return &Error{Kind: ErrAlreadyStarted}
 	}
-
-	inner, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", s.config.ListenAddr)
-	if err != nil {
-		return &Error{Kind: ErrListen, Err: err}
+	if err := s.bind(); err != nil {
+		return err
 	}
+	inner := s.bound
+	s.bound = nil
 	s.listener = &limitListener{
 		Listener: inner,
 		limiter:  newRateLimiter(s.config.RateLimit, s.config.RateBurst, rateEntryAge, rateCleanupInterval),
@@ -290,7 +320,8 @@ func (s *Server) trackConnection(_ net.Conn, state http.ConnState) {
 	}
 }
 
-// Stop closes the listener and waits until every open connection is done.
+// Stop closes the listener and waits until every open connection is done. After
+// Listen without Start it only closes the listener.
 //
 // Nil means that nothing uses the server's key any more. If ctx ends first,
 // Stop returns ErrShutdownIncomplete, and a connection may still use it. Stop
@@ -298,8 +329,15 @@ func (s *Server) trackConnection(_ net.Conn, state http.ConnState) {
 // its own ctx.
 func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Lock()
-	started := s.started
+	started, bound := s.started, s.bound
+	s.bound = nil
 	s.mu.Unlock()
+	if bound != nil {
+		if err := bound.Close(); err != nil {
+			return &Error{Kind: ErrListen, Err: err}
+		}
+		return nil
+	}
 	if !started {
 		return &Error{Kind: ErrNotStarted}
 	}
@@ -327,10 +365,14 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 }
 
-// Addr returns the address the server is bound to, or nil before Start.
+// Addr returns the address the server is bound to, or nil before Listen or
+// Start.
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.bound != nil {
+		return s.bound.Addr()
+	}
 	if !s.started {
 		return nil
 	}

@@ -75,6 +75,8 @@ if err := server.Stop(stopCtx); err != nil {
 - `KeyExchangeGroups` limits the TLS key-exchange groups. Empty means the
   standard library's default, which puts hybrid post-quantum groups first.
 - `Start` returns when the server is listening. `Addr` then gives the address.
+  To find out first that the address is free, call `Listen`: it binds and serves
+  nothing until `Start`. `Stop` gives the address back.
 - A server runs once. A second `Start` returns `ErrAlreadyStarted`.
 - `Stop` waits for open connections until its context ends. A nil error means
   that no connection uses the private key any more. Do not destroy the key after

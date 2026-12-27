@@ -40,7 +40,7 @@ func serveFixture(t *testing.T) string {
 	})
 
 	dir := t.TempDir()
-	identity, key, err := generateIdentity(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
+	identity, key, err := startIdentity(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
 	require.NoError(t, err)
 	key.Destroy()
 	require.NotEmpty(t, identity.Certificate)
@@ -52,6 +52,20 @@ func serveFixture(t *testing.T) string {
 	serveMaxConnections = 10
 	serveCmd.SetContext(t.Context())
 	return out
+}
+
+// startIdentity loads or makes the identity and gives it its files, as serve
+// does. The caller must Destroy the key.
+func startIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
+	id, err := prepareIdentity(certFile, keyFile)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	if err := id.publish(); err != nil {
+		id.key.Destroy()
+		return tls.Certificate{}, nil, err
+	}
+	return id.cert, id.key, nil
 }
 
 // startServe runs the command on a free port and returns the server's URL and
@@ -121,7 +135,7 @@ func TestRunServe_TwoSided(t *testing.T) {
 	paths := make([]string, 0, 4)
 	for _, name := range []string{"client", "other"} {
 		certFile, keyFile := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
-		_, key, err := generateIdentity(certFile, keyFile)
+		_, key, err := startIdentity(certFile, keyFile)
 		require.NoError(t, err)
 		key.Destroy()
 		paths = append(paths, certFile, keyFile)
@@ -175,37 +189,83 @@ func TestRunServe_UnusableBundleMakesNoKey(t *testing.T) {
 	}
 }
 
+// occupiedAddr returns an address that another listener holds.
+func occupiedAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+	return listener.Addr().String()
+}
+
+// A first start that fails before it serves leaves no file, whatever stopped it.
 func TestRunServe_StartErrors(t *testing.T) {
-	t.Run("flag address", func(t *testing.T) {
-		serveFixture(t)
-		setListenFlag(t, badListenAddr)
-		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
-	})
-	// The environment and the file have to reach the listener itself, not just
-	// the resolver.
-	t.Run("environment address", func(t *testing.T) {
-		serveFixture(t)
-		t.Setenv(envServeListen, badListenAddr)
-		require.False(t, serveCmd.Flags().Changed(flagListen))
-		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
-	})
-	t.Run("config file address", func(t *testing.T) {
-		serveFixture(t)
-		unsetEnv(t, envServeListen)
-		serveConfigFile = writeConfig(t, badListenAddr)
-		require.False(t, serveCmd.Flags().Changed(flagListen))
-		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
-	})
-	t.Run("too many connections", func(t *testing.T) {
-		serveFixture(t)
-		serveMaxConnections = bootstrapserver.MaxMaxConnections + 1
-		require.ErrorIs(t, runServe(serveCmd, nil), bootstrapserver.ErrInvalidConfig)
-	})
-	t.Run("client pin", func(t *testing.T) {
-		serveFixture(t)
-		serveClientPin = "not a pin"
-		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
-	})
+	for name, tc := range map[string]struct {
+		set  func(t *testing.T)
+		want error
+	}{
+		"flag address": {func(t *testing.T) { setListenFlag(t, badListenAddr) }, ErrServerStart},
+		// The environment and the file have to reach the listener itself, not
+		// just the resolver.
+		"environment address": {func(t *testing.T) {
+			t.Setenv(envServeListen, badListenAddr)
+			require.False(t, serveCmd.Flags().Changed(flagListen))
+		}, ErrServerStart},
+		"config file address": {func(t *testing.T) {
+			unsetEnv(t, envServeListen)
+			serveConfigFile = writeConfig(t, badListenAddr)
+			require.False(t, serveCmd.Flags().Changed(flagListen))
+		}, ErrServerStart},
+		"occupied port": {func(t *testing.T) { setListenFlag(t, occupiedAddr(t)) }, bootstrapserver.ErrListen},
+		"too many connections": {func(*testing.T) {
+			serveMaxConnections = bootstrapserver.MaxMaxConnections + 1
+		}, bootstrapserver.ErrInvalidConfig},
+		"client pin": {func(*testing.T) { serveClientPin = "not a pin" }, bootstrapserver.ErrInvalidConfig},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := serveFixture(t)
+			tc.set(t)
+			err := runServe(serveCmd, nil)
+			require.ErrorIs(t, err, ErrServerStart)
+			require.ErrorIs(t, err, tc.want)
+			assertNoFiles(t, dir)
+		})
+	}
+}
+
+// A start that fails does not complete an interrupted one either.
+func TestRunServe_StartErrorKeepsAnInterruptedStart(t *testing.T) {
+	dir := serveFixture(t)
+	_, key, err := startIdentity(serveCertFile, serveKeyFile)
+	require.NoError(t, err)
+	key.Destroy()
+	staged := stagedCertPrefix(serveCertFile) + "1"
+	require.NoError(t, os.Rename(serveCertFile, filepath.Join(dir, staged)))
+
+	setListenFlag(t, occupiedAddr(t))
+	require.ErrorIs(t, runServe(serveCmd, nil), bootstrapserver.ErrListen)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Equal(t, staged, entries[0].Name())
+	assert.Equal(t, filepath.Base(serveKeyFile), entries[1].Name())
+}
+
+// Files that cannot be written end the start, and the port is free again.
+func TestRunServe_PublishErrorFreesThePort(t *testing.T) {
+	dir := serveFixture(t)
+	free, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := free.Addr().String()
+	require.NoError(t, free.Close())
+
+	setListenFlag(t, addr)
+	serveCertFile = filepath.Join(dir, "missing", "tls.crt")
+	require.ErrorIs(t, runServe(serveCmd, nil), ErrKeyGeneration)
+	assertNoFiles(t, dir)
+	again, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+	require.NoError(t, again.Close())
 }
 
 // Only a flag that is left out means the one-sided form. The command runs
@@ -259,7 +319,7 @@ func TestServeCmd_HasExpectedFlags(t *testing.T) {
 func TestGenerateIdentity(t *testing.T) {
 	dir := t.TempDir()
 	certFile, keyFile := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
-	cert, key, err := loadOrGenerateIdentity(certFile, keyFile)
+	cert, key, err := startIdentity(certFile, keyFile)
 	require.NoError(t, err)
 	t.Cleanup(key.Destroy)
 	assert.Equal(t, key.Public(), cert.Leaf.PublicKey)
@@ -277,11 +337,11 @@ func TestGenerateIdentity_WriteErrors(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing", "file")
 
-	_, _, err := loadOrGenerateIdentity(filepath.Join(dir, "a.crt"), missing)
+	_, _, err := startIdentity(filepath.Join(dir, "a.crt"), missing)
 	require.ErrorIs(t, err, ErrKeyGeneration)
 	requireCommandError(t, err, "generateIdentity")
 
-	_, _, err = loadOrGenerateIdentity(missing, filepath.Join(dir, "a.key"))
+	_, _, err = startIdentity(missing, filepath.Join(dir, "a.key"))
 	require.ErrorIs(t, err, ErrKeyGeneration)
 	assertNoFiles(t, dir)
 }
@@ -295,7 +355,7 @@ func TestLoadIdentity_Errors(t *testing.T) {
 	}
 	identityFiles := func(name string) (string, string) {
 		certFile, keyFile := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
-		_, key, err := generateIdentity(certFile, keyFile)
+		_, key, err := startIdentity(certFile, keyFile)
 		require.NoError(t, err)
 		key.Destroy()
 		return certFile, keyFile
@@ -324,7 +384,7 @@ func TestLoadIdentity_Errors(t *testing.T) {
 		"key is a directory":    {certFile, dir, ErrKeyLoad},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := loadOrGenerateIdentity(tc.cert, tc.key)
+			_, _, err := startIdentity(tc.cert, tc.key)
 			require.ErrorIs(t, err, tc.want)
 			requireCommandError(t, err, "loadIdentity")
 		})
@@ -333,7 +393,7 @@ func TestLoadIdentity_Errors(t *testing.T) {
 
 func TestTLSKey_DestroyedKeyDoesNotSign(t *testing.T) {
 	dir := t.TempDir()
-	_, key, err := generateIdentity(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key"))
+	_, key, err := startIdentity(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key"))
 	require.NoError(t, err)
 	key.Destroy()
 	_, err = x509.CreateCertificateRequest(nil, &x509.CertificateRequest{}, key)
