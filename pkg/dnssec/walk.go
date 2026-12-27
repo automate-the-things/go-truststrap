@@ -90,6 +90,9 @@ type lookupState struct {
 	// lookups of server names included, so a nested lookup never starts
 	// the count again.
 	redirections int
+	// delegations are the zone cuts followed in the whole lookup: the walks
+	// to a CNAME target and to a server's name count on.
+	delegations int
 	// signatures are the signatures checked.
 	signatures int
 	// nsec3 is the SHA-1 runs spent on NSEC3 records.
@@ -228,7 +231,7 @@ func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype 
 	start := st.anchors.start(under)
 	cut := zoneCut{zone: start.zone, servers: start.servers}
 	var cuts []zoneCut
-	for delegations := 0; ; delegations++ {
+	for {
 		msg, child, from, err := w.queryZone(ctx, st, cut, qname, qtype)
 		if err != nil {
 			return nil, err
@@ -260,9 +263,10 @@ func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype 
 				trust:  st.anchors.trust(under),
 			}, nil
 		}
-		if delegations == maxDelegations {
+		if st.delegations == maxDelegations {
 			return nil, &LimitError{Limit: limitDelegations}
 		}
+		st.delegations++
 		cut = *next
 	}
 }

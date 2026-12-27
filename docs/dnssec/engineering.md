@@ -93,7 +93,7 @@ The limits of one lookup are constants in `pkg/dnssec/limits.go`. No setting rai
 |-------|-------|
 | time | 10 seconds |
 | queries | 64 |
-| delegations | 16 |
+| delegations, those to CNAME targets and to server names included | 16 |
 | redirections (CNAME records) | 8 |
 | servers of one zone | 6 |
 | server addresses, of one server | 4 |
