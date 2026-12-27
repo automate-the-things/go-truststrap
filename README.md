@@ -428,6 +428,9 @@ internal/                    Repository tooling; not importable by consumers
   releasealpha/              Tests for the vendored release-alpha recipe
   gitearelease/              Publishes a release and its assets to Gitea
   cmd/gitea-release/         The release workflow's entry point for it
+  releasesbom/               Release gate on the SBOMs
+  cmd/release-sbom-check/    Runs that gate on a release directory
+  licencestatement/          Checks the licence every tracked file states, run by make test
 
 changelog.d/                 One <issue>-<slug>.md fragment per PR, assembled at release
 docs/                        Documentation by feature, indexed by docs/README.md
@@ -454,6 +457,7 @@ assets/                      logo.svg, the project logo
 | FIPS 140-3 mode | [architecture](docs/fips/architecture.md), [engineering](docs/fips/engineering.md) |
 | CLI | [reference](docs/cli/cli.md), [installation](docs/cli/user.md) |
 | Public releasability | [engineering](docs/public-releasability/engineering.md) |
+| Release SBOMs | [user](docs/sbom/user.md) |
 
 ## Development
 
@@ -470,7 +474,7 @@ assets/                      logo.svg, the project logo
 | `make security` | Runs gosec, govulncheck, `go mod verify` and trivy |
 | `make ci-local` | Runs the format, vet, lint, security, build, unit test, release-recipe and coverage steps |
 
-`make install-tools` installs golangci-lint, gosec, govulncheck, trivy and shellcheck. Install actionlint separately; `make lint` prints the command if it is missing. `make help` lists most targets with a description.
+`make install-tools` installs golangci-lint, gosec, govulncheck, trivy, shellcheck and cyclonedx-gomod. Install actionlint separately; `make lint` prints the command if it is missing. `make help` lists most targets with a description.
 
 ## License
 
