@@ -3,6 +3,7 @@ module github.com/jeremyhahn/go-truststrap
 go 1.27.5
 
 require (
+	github.com/cloudflare/circl v1.6.5
 	github.com/flynn/noise v1.1.0
 	github.com/jeremyhahn/go-enclave v0.13.19-alpha
 	github.com/miekg/dns v1.1.72
