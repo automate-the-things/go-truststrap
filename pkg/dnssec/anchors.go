@@ -213,37 +213,33 @@ func (s *AnchorSet) nearest(name string, ok func(*anchor) bool) *anchor {
 	return s.byName["."]
 }
 
-// signs reports whether the anchor names key, a key the resolver checks.
-func (a *anchor) signs(key *dns.DNSKEY) bool {
-	for _, rr := range a.keys {
-		switch k := rr.(type) {
-		case *dns.DNSKEY:
-			if k.Algorithm == key.Algorithm && k.PublicKey == key.PublicKey {
-				return keyChecked(key)
-			}
-		case *dns.DS:
-			if dsMatches(k, key) {
-				return keyChecked(key)
-			}
-		}
+// namesKey reports whether rr, a DNSKEY or a DS record trusted for a zone,
+// names key, a key of that zone.
+func namesKey(rr dns.RR, key *dns.DNSKEY) bool {
+	switch k := rr.(type) {
+	case *dns.DNSKEY:
+		return k.Algorithm == key.Algorithm && k.PublicKey == key.PublicKey
+	case *dns.DS:
+		return dsMatches(k, key)
 	}
 	return false
 }
 
-// checkable reports whether the resolver checks the algorithm of any of the
-// anchor's keys.
-func (a *anchor) checkable() bool {
+// checkable returns the anchor's keys whose algorithm the resolver checks, or
+// may check: under number 254 a DS record does not say which one it is.
+func (a *anchor) checkable() []dns.RR {
+	var out []dns.RR
 	for _, rr := range a.keys {
 		switch k := rr.(type) {
 		case *dns.DNSKEY:
 			if keyChecked(k) {
-				return true
+				out = append(out, rr)
 			}
 		case *dns.DS:
 			if numberChecked(k.Algorithm) {
-				return true
+				out = append(out, rr)
 			}
 		}
 	}
-	return false
+	return out
 }

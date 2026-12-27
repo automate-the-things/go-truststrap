@@ -5,6 +5,7 @@ package dnssec
 
 import (
 	"context"
+	"encoding/asn1"
 	"errors"
 	"net"
 	"net/netip"
@@ -78,6 +79,49 @@ func TestNamedKeyWithRootUnreachable(t *testing.T) {
 		wantStatus(t, v, "www.plain.signed.", dns.TypeA, Insecure)
 		wantStatus(t, v, "www.optout.", dns.TypeA, Indeterminate)
 	}
+}
+
+// A named DS record of number 254 says which algorithm it is only by the key
+// it matches. The zone is insecure when each named key that may be checked
+// matches a key of an algorithm that is not, and bogus when one matches none.
+func TestNamedDSOfAnUncheckedAlgorithm(t *testing.T) {
+	ed := algByName(t, "Ed25519")
+	other := *ed
+	other.number, other.oid = algPrivateOID, asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
+	tr := newSignedTree(t, ed)
+	odd, second := newTestKey(t, "odd.", &other), newTestKey(t, "odd.", ed)
+	z := addZone(t, tr, "odd.", dns.SHA256, odd)
+	ds := func(k *testKey) dns.RR { return toDS(k.dnskey, dns.SHA256) }
+	resolver := func(policies []Policy, keys ...dns.RR) *Resolver {
+		a := named("odd.", nil, "127.0.0.3")
+		a.Keys = keys
+		return tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, deadIP), a), policies...)
+	}
+	both := func(v *Resolver, want Status) {
+		t.Helper()
+		wantStatus(t, v, "www.odd.", dns.TypeA, want)
+		if want == Secure {
+			want = SecureDenial
+		}
+		wantStatus(t, v, "missing.odd.", dns.TypeA, want)
+	}
+	absent, absentEd := newTestKey(t, "odd.", &other), newTestKey(t, "odd.", ed)
+	both(resolver(nil, ds(odd)), Insecure)
+	both(resolver(nil, ds(odd), toDS(odd.dnskey, dns.SHA384)), Insecure)
+	both(resolver(nil, ds(odd), odd.dnskey), Insecure)
+	both(resolver(nil, ds(absent)), Bogus)
+	both(resolver(nil, ds(odd), ds(absent)), Bogus)
+	both(resolver(nil, ds(odd), ds(absentEd)), Bogus)
+	both(resolver(nil, ds(odd), absentEd.dnskey), Bogus)
+	both(resolver([]Policy{{Name: "odd.", Algorithms: []string{ed.name}}}, ds(odd)), Bogus)
+
+	tr.change(func() { z.keys, z.rrs = append(z.keys, second), append(z.rrs, second.dnskey) })
+	both(resolver(nil, ds(odd)), Insecure)
+	both(resolver(nil, ds(odd), ds(second)), Secure)
+	both(resolver(nil, ds(odd), second.dnskey), Secure)
+	// A key set without the key that can be checked is not a way around it.
+	tr.change(func() { z.keys, z.rrs = z.keys[:1], z.rrs[:len(z.rrs)-1] })
+	both(resolver(nil, ds(odd), ds(second)), Bogus)
 }
 
 // The chain starts at the longest named key at or above the name, whatever the

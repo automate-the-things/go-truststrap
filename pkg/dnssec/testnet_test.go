@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -148,13 +149,14 @@ func (z *testZone) exists(name string) bool {
 	return false
 }
 
-// cut returns the delegation at or above name, below the origin, or "".
+// cut returns the delegation at or above name, below the origin, or "". The NS
+// records of a wildcard are data of the zone and delegate nothing.
 func (z *testZone) cut(name string) string {
 	best := ""
 	for _, rr := range z.rrs {
 		owner := dns.CanonicalName(rr.Header().Name)
 		if rr.Header().Rrtype == dns.TypeNS && owner != z.origin &&
-			dns.IsSubDomain(owner, name) && len(owner) > len(best) {
+			!strings.HasPrefix(owner, "*.") && dns.IsSubDomain(owner, name) && len(owner) > len(best) {
 			best = owner
 		}
 	}

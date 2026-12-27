@@ -12,4 +12,6 @@
   runs. A policy lists the algorithms the answers for a name must carry. Limits
   on keys, key tag collisions, signature checks and NSEC3 work join the others,
   and a lookup that reaches a limit names it. The time limit covers the
-  validation too.
+  validation too. The NS records of a signed wildcard are not taken for a zone
+  cut, and a zone whose named DS record matches a key of an unchecked private
+  algorithm is insecure.

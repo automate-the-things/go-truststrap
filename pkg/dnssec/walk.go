@@ -92,6 +92,11 @@ type lookupState struct {
 	signatures int
 	// nsec3 is the SHA-1 runs spent on NSEC3 records.
 	nsec3 int
+	// wildcardNS, when not nil, reports whether the zone the last of cuts
+	// serves proves that the NS records msg holds at name are a wildcard's,
+	// so that name is no zone cut. An error ends the lookup. A walk that
+	// validates nothing has none, and takes each such name as a cut.
+	wildcardNS func(ctx context.Context, trust *anchor, cuts []zoneCut, name string, msg *dns.Msg) (bool, error)
 }
 
 // lookupEnded returns nil while ctx, a lookup's context, runs, and then an
@@ -235,7 +240,7 @@ func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype 
 		case qtype == dns.TypeDS:
 			last = parentName(qname)
 		}
-		next, err := w.hiddenCut(ctx, st, cut, last)
+		next, err := w.hiddenCut(ctx, st, st.anchors.trust(under), cuts, last)
 		if err != nil {
 			return nil, err
 		}
@@ -269,16 +274,19 @@ func parentName(name string) string {
 	return name[i:]
 }
 
-// hiddenCut looks for a zone cut below cut.zone, at or above last, that the
-// servers of cut answered or referred across. It asks those servers for the
+// hiddenCut looks for a zone cut below cut, the last of cuts, at or above
+// last, that the servers of cut answered or referred across. It asks those servers for the
 // NS records of each name below cut.zone, from the highest down to last: a
 // referral is a cut, and so is an authoritative answer holding the NS
 // records of the name itself, the apex of a zone the same servers serve. The
 // servers of such a zone are the server that answered for it, then those its
 // NS records name, then the other servers of cut. Within cut, the server
 // that answered one name is asked first for the next. A name error ends the
-// search, as no name exists below it. It returns nil when there is no cut.
-func (w *walker) hiddenCut(ctx context.Context, st *lookupState, cut zoneCut, last string) (*zoneCut, error) {
+// search, as no name exists below it. NS records a wildcard of cut gives the
+// name are no cut, once the zone proves they are that (st.wildcardNS); trust is
+// the anchor the proof starts at. It returns nil when there is no cut.
+func (w *walker) hiddenCut(ctx context.Context, st *lookupState, trust *anchor, cuts []zoneCut, last string) (*zoneCut, error) {
+	cut := cuts[len(cuts)-1]
 	labels := dns.SplitDomainName(last)
 	for n := dns.CountLabel(cut.zone) + 1; n <= len(labels); n++ {
 		name := dns.Fqdn(strings.Join(labels[len(labels)-n:], "."))
@@ -294,6 +302,17 @@ func (w *walker) hiddenCut(ctx context.Context, st *lookupState, cut zoneCut, la
 			return nil, nil
 		}
 		if apex := recordsAt(msg, name, dns.TypeNS); len(apex) > 0 {
+			// The addresses of servers are never validated, so a lookup of
+			// one (depth over 0) needs no proof.
+			if st.wildcardNS != nil && st.depth == 0 {
+				wild, err := st.wildcardNS(ctx, trust, cuts, name, msg)
+				if err != nil {
+					return nil, err
+				}
+				if wild {
+					continue
+				}
+			}
 			named := referralServers(&dns.Msg{Ns: apex, Extra: msg.Extra}, cut.zone, name)
 			return &zoneCut{zone: name, servers: mergeServers([]nameServer{from}, named, cut.servers)}, nil
 		}

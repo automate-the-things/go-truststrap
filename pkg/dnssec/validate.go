@@ -148,6 +148,7 @@ func (v *Resolver) Lookup(ctx context.Context, qname string, qtype uint16) (*Res
 	defer cancel()
 
 	s := &validation{Resolver: v, checks: checks{st: &lookupState{ctx: ctx, anchors: v.walker.anchors.Load()}, at: v.now()}, zones: map[string]zoneTrust{}, asked: v.policies.required(qname)}
+	s.st.wildcardNS = s.wildcardNS
 	res, err := v.walker.resolve(ctx, s.st, qname, qtype, func(res *walkResult, cname *dns.CNAME) error {
 		return s.link(ctx, res, cname)
 	})
@@ -310,24 +311,90 @@ func (s *validation) chain(ctx context.Context, anchor *anchor, cuts []zoneCut) 
 
 // trusted validates the keys of the zone the chain starts at: its key set is
 // signed by a trusted key.
+// wildcardNS reports whether the NS records msg holds at name are those of a
+// wildcard in the zone the last of cuts serves, by that zone's own proof: its
+// key signs them as a wildcard's, and it proves that name does not exist. A
+// delegation has neither, as a zone does not sign its NS records (RFC 4035,
+// section 2.2). Without the whole proof name stays a cut, so an answer that is
+// forged or replayed hides none. So it does where the proof opts out, for an
+// unsigned delegation may stand there; below it the answer is insecure, as the
+// wildcard's own would be. An error is one that ends the lookup.
+func (s *validation) wildcardNS(ctx context.Context, anchor *anchor, cuts []zoneCut, name string, msg *dns.Msg) (bool, error) {
+	zone := cuts[len(cuts)-1].zone
+	// The zone's keys are asked for only when a signature claims to be its.
+	if !slices.ContainsFunc(msg.Answer, func(rr dns.RR) bool {
+		sig, ok := rr.(*dns.RRSIG)
+		return ok && sig.TypeCovered == dns.TypeNS && ownerIs(rr, name) && dns.CanonicalName(sig.SignerName) == zone
+	}) {
+		return false, nil
+	}
+	proven, err := func() (bool, error) {
+		trust, err := s.chain(ctx, anchor, cuts)
+		if err != nil || !trust.secure() {
+			return false, err
+		}
+		sig, err := s.verifySet(recordsAt(msg, name, dns.TypeNS), msg.Answer, trust.keys, zone)
+		if err != nil {
+			return false, err
+		}
+		if int(sig.Labels) == ownerLabels(name) {
+			// Not expanded: the wildcard's own name, or a delegation the
+			// zone signed against the rule.
+			return strings.HasPrefix(name, "*."), nil
+		}
+		optOut, err := newDenial(msg, zone, trust.keys, s.checks).noCloser(name, lastLabels(name, int(sig.Labels)))
+		return !optOut, err
+	}()
+	if err != nil {
+		if stopsLookup(err) {
+			return false, err
+		}
+		return false, nil //nolint:nilerr // no proof: name stays a cut, and the chain to it says what is wrong
+	}
+	return proven, nil
+}
+
 func (s *validation) trusted(ctx context.Context, anchor *anchor, cut zoneCut) (zoneTrust, error) {
 	if len(anchor.keys) == 0 {
 		return zoneTrust{}, fmt.Errorf("no trusted key for zone %s", cut.zone)
 	}
-	if !anchor.checkable() {
+	if len(anchor.checkable()) == 0 {
 		return zoneTrust{}, nil
 	}
 	set, msg, err := s.keySet(ctx, cut)
 	if err != nil {
 		return zoneTrust{}, err
 	}
-	var entry []*dns.DNSKEY
-	for _, k := range set {
-		if anchor.signs(k) {
-			entry = append(entry, k)
-		}
+	entry, unchecked := entryKeys(set, anchor.checkable())
+	if unchecked {
+		return zoneTrust{}, nil
 	}
 	return s.signedKeys(cut.zone, set, entry, msg)
+}
+
+// entryKeys returns the keys of set, a zone's keys, that names, the DS and
+// DNSKEY records trusted for the zone, name and the resolver checks. A DS
+// record of number 254 does not say which algorithm it names; the key it
+// matches does. unchecked is true when every one of names matches a key of an
+// algorithm the resolver does not check: the zone is insecure. A record that
+// matches no key never makes it so.
+func entryKeys(set []*dns.DNSKEY, names []dns.RR) (entry []*dns.DNSKEY, unchecked bool) {
+	n := 0
+	for _, rr := range names {
+		for _, k := range set {
+			if !namesKey(rr, k) {
+				continue
+			}
+			if !keyChecked(k) {
+				n++
+				break
+			}
+			if !slices.Contains(entry, k) {
+				entry = append(entry, k)
+			}
+		}
+	}
+	return entry, n == len(names)
 }
 
 // delegated validates the keys of child, a zone delegated by parent, whose
@@ -354,7 +421,7 @@ func (s *validation) delegated(ctx context.Context, parent zoneCut, keys []*dns.
 	if int(sig.Labels) != ownerLabels(child.zone) {
 		return zoneTrust{}, bogusf("the DS records of %s are expanded from a wildcard", child.zone)
 	}
-	var follow []*dns.DS
+	var follow []dns.RR
 	if len(rrset) > maxKeysPerZone {
 		return zoneTrust{}, &LimitError{Limit: limitKeys}
 	}
@@ -371,26 +438,8 @@ func (s *validation) delegated(ctx context.Context, parent zoneCut, keys []*dns.
 	if err != nil {
 		return zoneTrust{}, err
 	}
-	// A DS record of number 254 does not say which algorithm it names; the
-	// key it matches does. When every DS record left matches a key of an
-	// algorithm the resolver does not check, the zone is insecure. A DS
-	// record that matches no key never makes it so.
-	var entry []*dns.DNSKEY
-	unchecked := 0
-	for _, ds := range follow {
-		for _, k := range set {
-			if !dsMatches(ds, k) {
-				continue
-			}
-			if keyChecked(k) {
-				entry = append(entry, k)
-			} else {
-				unchecked++
-			}
-			break
-		}
-	}
-	if unchecked == len(follow) {
+	entry, unchecked := entryKeys(set, follow)
+	if unchecked {
 		return zoneTrust{}, nil
 	}
 	return s.signedKeys(child.zone, set, entry, msg)
