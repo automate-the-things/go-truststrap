@@ -62,6 +62,7 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         private const val MAX_RESPONSE_SIZE = 1 * 1024 * 1024 // 1 MB
         private const val MAX_ERROR_SIZE = 4096
         private const val MAX_CAUSES = 16
+        private val REDIRECTS = setOf(301, 302, 303, 307, 308)
         private const val PEM_CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
         private const val PEM_CERT_END = "-----END CERTIFICATE-----"
     }
@@ -186,13 +187,16 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
     /**
      * Fetches [url] over TLS 1.3. The server is verified by [pinned] when it is
      * given, and by the system trust store otherwise. With [twoSided] it also
-     * fails if the server did not take the client's certificate.
+     * fails if the server did not take the client's certificate. A redirect is
+     * refused with a [RedirectRefusedException].
      */
     private fun httpGet(url: URL, pinned: SSLSocketFactory? = null, twoSided: Boolean = false): ByteArray {
         requireTls13Property()
         val connection = url.openConnection() as HttpsURLConnection
         // A ResponseCache would answer without a handshake, so nothing would verify the server.
         connection.useCaches = false
+        // Java would send the request to the destination before this code could check that server.
+        connection.instanceFollowRedirects = false
 
         connection.connectTimeout = config.timeoutSeconds * 1000
         connection.readTimeout = config.timeoutSeconds * 1000
@@ -212,8 +216,9 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
                 PinnedTls.requirePresented(connection.localCertificates)
             }
             val responseCode = connection.responseCode
-            // A redirect or a retry may have opened another connection.
+            // Java may have sent the request again to the same server, on a new connection.
             if (twoSided) PinnedTls.requirePresented(connection.localCertificates)
+            if (responseCode in REDIRECTS) throw RedirectRefusedException(responseCode)
             if (responseCode != HttpURLConnection.HTTP_OK) {
                 val message = connection.errorStream?.use { String(readUpTo(it, MAX_ERROR_SIZE), Charsets.UTF_8).trim() }
                 throw DirectException(message?.ifEmpty { null } ?: "Server returned error", responseCode)

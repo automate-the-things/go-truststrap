@@ -27,7 +27,7 @@ truststrap dane fetch --hostname kms.example.com --port 443 --output ca-bundle.p
 |------|------|----------|---------|-------------|
 | `--hostname` | string | Yes | -- | Hostname for the TLSA lookup and the certificate check |
 | `--port` | int | No | `443` | Port for the TLSA lookup |
-| `--server-url` | string | No | `https://<hostname>:<port>` | Server base URL. Any scheme but `https://` is refused, as is a redirect to one |
+| `--server-url` | string | No | `https://<hostname>:<port>` | Server base URL. Any scheme but `https://` is refused, as is a redirect |
 | `--dns-server` | string | No | system | DNS server address (e.g., `8.8.8.8:53`) |
 | `--dns-over-tls` | bool | No | `false` | Use DNS-over-TLS for the TLSA lookup |
 | `--dns-tls-server-name` | string | No | -- | TLS server name for DNS-over-TLS |

@@ -47,8 +47,10 @@
   SDK refuses a server that offers an older version.
 - **HTTPS only** (#137). A fetch by any network method fails with
   `spkipin.ErrInsecureURL`, before anything is sent, if the server URL is not
-  `https` or a redirect leads to one that is not. `spkipin.NewHTTPSClient` gives
-  your own fetches the same rule.
+  `https`. `spkipin.NewHTTPSClient` gives your own fetches the same rule.
+- **No fetch follows a redirect** (#137). It fails with `spkipin.ErrRedirect` in Go
+  and a `RedirectRefusedException` in Kotlin, and nothing is sent to the
+  destination: configure the URL of the server that has the bundle.
 - **A pin matches the server's own certificate only** (#137). A pin of another
   certificate in the server's chain no longer verifies: pin the end-entity
   certificate's key.

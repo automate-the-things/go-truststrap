@@ -13,8 +13,11 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.TrustManagerFactory
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -45,15 +48,39 @@ internal class TestIdentity(dir: File, name: String) {
     val certificatePem = pem("CERTIFICATE", certificate.encoded)
     val keyPem = pem("PRIVATE KEY", key.encoded)
 
-    /** A server context that presents this identity, with [extra] after it. */
-    fun serverContext(vararg extra: X509Certificate): SSLContext {
+    /**
+     * A server context that presents this identity, with [extra] after it, and
+     * accepts [client] when it asks for a client certificate.
+     */
+    fun serverContext(vararg extra: X509Certificate, client: X509Certificate? = null): SSLContext {
         val chained = KeyStore.getInstance("PKCS12").apply {
             load(null, null)
             setKeyEntry("key", key, password.toCharArray(), arrayOf(certificate, *extra))
         }
         val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         keys.init(chained, password.toCharArray())
-        return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
+        return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, client?.let { trusting(it) }, null) }
+    }
+
+    /** Runs [run] while HTTPS connections trust this identity, as if it were in the system trust store. */
+    fun <T> trustedByHttps(run: () -> T): T {
+        val context = SSLContext.getInstance("TLS").apply { init(null, trusting(certificate), null) }
+        val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
+        HttpsURLConnection.setDefaultSSLSocketFactory(context.socketFactory)
+        try {
+            return run()
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous)
+        }
+    }
+
+    private fun trusting(anchor: X509Certificate): Array<TrustManager> {
+        val anchors = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("anchor", anchor)
+        }
+        return TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(anchors) }.trustManagers
     }
 
     companion object {

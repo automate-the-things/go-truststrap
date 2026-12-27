@@ -44,6 +44,10 @@ class ConfigException(val reason: String, cause: Throwable? = null) :
 class ClientCertificateNotRequestedException :
     TrustStrapException("the server did not ask for the client certificate")
 
+/** The server answered with a redirect. Nothing was sent to its destination. */
+class RedirectRefusedException(val httpStatusCode: Int) :
+    TrustStrapException("refusing to follow a redirect (HTTP $httpStatusCode)")
+
 /** The session has no exporter value: it is not TLS 1.3, or the platform cannot compute one. */
 class ExporterUnavailableException(val reason: String, cause: Throwable? = null) :
     TrustStrapException("TLS exporter unavailable: $reason", cause)
