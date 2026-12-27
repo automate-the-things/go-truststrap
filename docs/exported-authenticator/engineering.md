@@ -109,7 +109,7 @@ The package holds no trust store. Without a callback, `Verify` returns `ErrNoVal
 
 ## One answer to a request
 
-A request context is 32 fresh random bytes. The first authentic answer closes the request, also when it is a refusal or when the callback rejects the certificate; every later or simultaneous one gets `ErrAlreadyAnswered`, also through a copy of the `Request`. A message that fails checks 2 to 7 is not an answer, and the request stays open.
+A request context is 32 fresh random bytes. The first authentic answer closes the request, also when it is a refusal or when the callback rejects the certificate; every later or simultaneous one gets `ErrAlreadyAnswered`, also through a copy of the `Request`. Only a call without a callback gets `ErrNoValidator` instead. A message that fails checks 2 to 7 is not an answer, and the request stays open.
 
 The answering side makes one answer for a context. A context is used once on a connection, in either direction; a second use gets `ErrContextReused`.
 
@@ -166,7 +166,7 @@ The tables list every case in which the Go package returns each error.
 |---|---|
 | `ErrInvalidServerName` | `NewRequest` gets a server name that is not a DNS host name, or a server sets one. |
 | `ErrTooManyRequests` | `NewRequest` is called on a connection that has used `MaxContexts` contexts. |
-| `ErrNoValidator` | The validation callback is nil. Nothing else was checked, and the request stays open. |
+| `ErrNoValidator` | The validation callback is nil. This is checked first, so a request that had its answer gives this error too. The call does not close an open request. |
 | `ErrAlreadyAnswered` | The request had its answer: an accepted one, a refusal by the peer, or one that the callback rejected or is still checking. `Verify` then does not read the new message, so a malformed one gives this error too. Of several authentic answers checked at the same time, all but one get it. |
 | `ErrMessageTooLarge` | The authenticator is larger than `MaxAuthenticatorSize`. |
 | `ErrMalformedMessage` | The authenticator does not have the encoding of RFC 9261. This includes an empty input, a message that is cut off or has bytes after its end, another kind of message, such as a request, a `Certificate` message without a certificate, and a certificate entry with an extension. |
