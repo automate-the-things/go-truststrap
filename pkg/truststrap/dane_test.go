@@ -104,7 +104,7 @@ func newDANETestServer(t *testing.T, handler http.Handler) *daneTestServer {
 
 	srv := httptest.NewUnstartedServer(handler)
 	srv.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{leafDER, caDER},
 			PrivateKey:  leafKey,

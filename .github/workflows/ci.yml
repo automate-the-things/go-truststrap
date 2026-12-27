@@ -397,10 +397,7 @@ jobs:
       # checked against the code on 2026-08-14; G104 was dropped in the same
       # pass because it no longer fires anywhere in the tree.
       #
-      #   G115 integer overflow on narrowing conversion. Three shapes here:
-      #        pkg/noiseproto/bootstrap/framing.go bounds len(data) against
-      #        MaxFrameSize and returns ErrFrameTooLarge *before* the uint16
-      #        conversion, so that one is a false positive; the rest are
+      #   G115 integer overflow on narrowing conversion. All are the
       #        --port / --selector / --matching-type CLI flags narrowed to the
       #        protocol's wire widths, supplied by the local operator, not by
       #        a peer. Attacker-controlled narrowing would be a real finding

@@ -97,7 +97,7 @@ func setupTestInfra(t *testing.T) *testInfra {
 	}
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{tlsCert},
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 	}
 
 	// Listen on a random port.
