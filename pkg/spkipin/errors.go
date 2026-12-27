@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package spkipin provides SPKI pin computation and verification for TLS
 // certificate pinning. A pin is the SHA-256 hash of a peer's Subject Public Key

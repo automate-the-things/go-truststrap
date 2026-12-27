@@ -9,7 +9,7 @@
 
 | Setting | Kind | Effect |
 |---------|------|--------|
-| `GOFIPS140` | build environment | selects the Go Cryptographic Module version |
+| `GOFIPS140` | build environment | selects the Go Cryptographic Module version; the gate runs with `v1.26.0` and with `latest` |
 | `GODEBUG=fips140=only` | run-time environment | the Go module refuses non-approved algorithms |
 | `-tags fips` | build tag | adds the tests that run only in the FIPS build. It changes no code that ships |
 
