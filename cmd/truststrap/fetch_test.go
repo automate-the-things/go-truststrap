@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
@@ -18,84 +19,37 @@ import (
 	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
-func TestBuildMethodMap_NoFlags(t *testing.T) {
-	methods := buildMethodMap("", "", 0, "", "", "", "")
-	assert.Empty(t, methods)
-}
-
-func TestBuildMethodMap_DANEOnly(t *testing.T) {
-	methods := buildMethodMap("", "example.com", 443, "", "", "", "")
-	assert.Contains(t, methods, "dane")
-	assert.NotContains(t, methods, "noise")
-	assert.NotContains(t, methods, "spki")
-	assert.NotContains(t, methods, "direct")
-}
-
-func TestBuildMethodMap_NoiseOnly(t *testing.T) {
-	methods := buildMethodMap("", "", 0, "", "localhost:8445", "aabbccdd", "")
-	assert.Contains(t, methods, "noise")
-	assert.NotContains(t, methods, "dane")
-}
-
-func TestBuildMethodMap_NoiseMissingKey(t *testing.T) {
-	methods := buildMethodMap("", "", 0, "", "localhost:8445", "", "")
-	assert.NotContains(t, methods, "noise")
-}
-
-func TestBuildMethodMap_NoiseMissingAddr(t *testing.T) {
-	methods := buildMethodMap("", "", 0, "", "", "aabbccdd", "")
-	assert.NotContains(t, methods, "noise")
-}
-
-func TestBuildMethodMap_SPKIOnly(t *testing.T) {
-	methods := buildMethodMap("https://example.com", "", 0, "", "", "", "aabb1122")
-	assert.Contains(t, methods, "spki")
-	assert.Contains(t, methods, "direct") // direct also enabled since serverURL is set
-}
-
-func TestBuildMethodMap_SPKIMissingURL(t *testing.T) {
-	methods := buildMethodMap("", "", 0, "", "", "", "aabb1122")
-	assert.NotContains(t, methods, "spki")
-}
-
-func TestBuildMethodMap_DirectOnly(t *testing.T) {
-	methods := buildMethodMap("https://example.com", "", 0, "", "", "", "")
-	assert.Contains(t, methods, "direct")
-	assert.Len(t, methods, 1)
-}
-
-func TestBuildMethodMap_AllMethods(t *testing.T) {
-	methods := buildMethodMap(
-		"https://example.com", "example.com", 443, "",
-		"localhost:8445", "aabbccdd", "deadbeef",
-	)
-	assert.Len(t, methods, 4)
-	assert.Contains(t, methods, "dane")
-	assert.Contains(t, methods, "noise")
-	assert.Contains(t, methods, "spki")
-	assert.Contains(t, methods, "direct")
-}
-
-func TestBuildMethodMap_DANEWithDNSServer(t *testing.T) {
-	methods := buildMethodMap("", "example.com", 443, "8.8.8.8:53", "", "", "")
-	assert.Contains(t, methods, "dane")
-	assert.Len(t, methods, 1)
-}
-
-func TestBuildMethodMap_DANEWithServerURL(t *testing.T) {
-	methods := buildMethodMap("https://custom.server.com", "example.com", 443, "", "", "", "")
-	assert.Contains(t, methods, "dane")
-	assert.Contains(t, methods, "direct")
+func TestBuildMethodMap(t *testing.T) {
+	const url, host, pin = "https://example.com", "example.com", "aabb1122"
+	for name, tc := range map[string]struct {
+		opts fetchOptions
+		want []string
+	}{
+		"no flags":            {fetchOptions{}, nil},
+		"dane":                {fetchOptions{daneHostname: host, danePort: 443}, []string{"dane"}},
+		"dane and DNS server": {fetchOptions{daneHostname: host, daneDNSServer: "192.0.2.1:53"}, []string{"dane"}},
+		"dane and server URL": {fetchOptions{daneHostname: host, serverURL: url}, []string{"dane", "direct"}},
+		"spki":                {fetchOptions{serverURL: url, spkiPin: pin}, []string{"spki", "direct"}},
+		"spki without URL":    {fetchOptions{spkiPin: pin}, nil},
+		"direct":              {fetchOptions{serverURL: url}, []string{"direct"}},
+		"all":                 {fetchOptions{serverURL: url, daneHostname: host, spkiPin: pin}, []string{"dane", "spki", "direct"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for method := range buildMethodMap(tc.opts) {
+				got = append(got, method)
+			}
+			assert.ElementsMatch(t, tc.want, got)
+		})
+	}
 }
 
 func TestRunFetch_NoMethodsConfigured(t *testing.T) {
 	cmd := fetchCmd
 	cmd.Flags().Set("server-url", "")
 	cmd.Flags().Set("dane-hostname", "")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
-	cmd.Flags().Set("method-order", "dane,noise,spki,direct")
+	cmd.Flags().Set("method-order", defaultMethodOrder)
 
 	err := runFetch(cmd, nil)
 	assert.Error(t, err)
@@ -105,7 +59,7 @@ func TestRunFetch_NoMethodsConfigured(t *testing.T) {
 func TestFetchCmd_HasExpectedFlags(t *testing.T) {
 	flags := []string{
 		"server-url", "dane-hostname", "dane-port", "dane-dns-server",
-		"noise-addr", "noise-server-key", "spki-pin", "method-order",
+		"spki-pin", "client-cert", "client-key", "method-order",
 		"per-method-timeout",
 	}
 	for _, f := range flags {
@@ -159,6 +113,29 @@ func TestFetchHTTPBundle_EmptyResponse(t *testing.T) {
 	_, err := fetchHTTPBundle(ctx, server.Client(), server.URL)
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
+}
+
+// A bundle over the limit is an error. A bundle cut at the limit would lose
+// certificates without a word.
+func TestFetchHTTPBundle_TooLarge(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, spkipin.MaxResponseSize+1))
+	}))
+	defer server.Close()
+
+	_, err := fetchHTTPBundle(t.Context(), server.Client(), server.URL)
+	require.ErrorIs(t, err, ErrFetchFailed)
+	require.ErrorIs(t, err, spkipin.ErrResponseTooLarge)
+}
+
+func TestFetchDirect_RefusesTLS12(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12} //#nosec G402 -- the old version is the subject
+	server.StartTLS()
+	defer server.Close()
+
+	_, err := fetchDirect(t.Context(), server.URL)
+	require.ErrorContains(t, err, "protocol version")
 }
 
 func TestFetchHTTPBundle_NotFound(t *testing.T) {
@@ -245,8 +222,6 @@ func TestRunFetch_DirectSuccess(t *testing.T) {
 	cmd := fetchCmd
 	cmd.Flags().Set("server-url", server.URL)
 	cmd.Flags().Set("dane-hostname", "")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
 	cmd.Flags().Set("method-order", "direct")
 
@@ -264,8 +239,6 @@ func TestRunFetch_AllMethodsFail(t *testing.T) {
 	cmd := fetchCmd
 	cmd.Flags().Set("server-url", server.URL)
 	cmd.Flags().Set("dane-hostname", "")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
 	cmd.Flags().Set("method-order", "direct")
 
@@ -289,30 +262,12 @@ func TestRunFetch_SkipsUnconfiguredMethods(t *testing.T) {
 	cmd := fetchCmd
 	cmd.Flags().Set("server-url", server.URL)
 	cmd.Flags().Set("dane-hostname", "")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
-	// DANE, noise, and spki are not configured -- only direct will run.
-	cmd.Flags().Set("method-order", "dane,noise,spki,direct")
+	// DANE and spki are not configured -- only direct will run.
+	cmd.Flags().Set("method-order", defaultMethodOrder)
 
 	err := runFetch(cmd, nil)
 	assert.NoError(t, err)
-}
-
-func TestFetchNoise_InvalidKeyHex(t *testing.T) {
-	ctx := context.Background()
-	_, err := fetchNoise(ctx, "localhost:8445", "not-hex")
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrFetchFailed)
-}
-
-func TestFetchNoise_ConnectionRefused(t *testing.T) {
-	ctx := context.Background()
-	// Valid 32-byte hex key, unreachable server.
-	key := "0000000000000000000000000000000000000000000000000000000000000000"
-	_, err := fetchNoise(ctx, "127.0.0.1:1", key)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrFetchFailed)
 }
 
 func TestFetchDANE_NoTLSARecords(t *testing.T) {
@@ -331,7 +286,7 @@ func TestFetchSPKI_InvalidPinHex(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	_, err := fetchSPKI(ctx, server.URL, "not-hex")
+	_, err := fetchSPKI(ctx, server.URL, "not-hex", "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
@@ -339,23 +294,18 @@ func TestFetchSPKI_InvalidPinHex(t *testing.T) {
 func TestBuildMethodMap_ClosuresExecute(t *testing.T) {
 	// Build a method map with all methods configured and execute each closure
 	// to ensure the closure bodies themselves are covered.
-	validKey := "0000000000000000000000000000000000000000000000000000000000000000"
-	methods := buildMethodMap(
-		"http://127.0.0.1:1", // unreachable
-		"nonexistent.example.invalid", 443, "",
-		"127.0.0.1:1", validKey,
-		"not-hex",
-	)
+	methods := buildMethodMap(fetchOptions{
+		serverURL:    "http://127.0.0.1:1", // unreachable
+		daneHostname: "nonexistent.example.invalid",
+		danePort:     443,
+		spkiPin:      "not-hex",
+	})
 
 	ctx := context.Background()
 
 	// Execute each closure. They should all fail (connection refused, DNS error, etc.)
 	// but the closure body code is exercised.
 	if fn, ok := methods["dane"]; ok {
-		_, err := fn(ctx)
-		assert.Error(t, err)
-	}
-	if fn, ok := methods["noise"]; ok {
 		_, err := fn(ctx)
 		assert.Error(t, err)
 	}
@@ -372,7 +322,7 @@ func TestBuildMethodMap_ClosuresExecute(t *testing.T) {
 func TestFetchSPKI_ConnectionRefused(t *testing.T) {
 	ctx := context.Background()
 	validPin := "0000000000000000000000000000000000000000000000000000000000000000"
-	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin)
+	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
@@ -388,19 +338,11 @@ func TestRunFetch_NegativeTimeout(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidInput)
 }
 
-func TestFetchNoise_WrongKeySize(t *testing.T) {
-	ctx := context.Background()
-	// Valid hex but only 2 bytes -- will pass hex decode but fail NewClient.
-	_, err := fetchNoise(ctx, "127.0.0.1:1", "aabb")
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrFetchFailed)
-}
-
 func TestFetchSPKI_ValidPinConnectionFailed(t *testing.T) {
 	ctx := context.Background()
 	// Valid 32-byte hex pin, unreachable server.
 	validPin := "0000000000000000000000000000000000000000000000000000000000000000"
-	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin)
+	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
@@ -422,8 +364,6 @@ func TestRunFetch_MultipleMethodsWithFallthrough(t *testing.T) {
 	cmd.Flags().Set("server-url", server.URL)
 	cmd.Flags().Set("dane-hostname", "nonexistent.example.invalid")
 	cmd.Flags().Set("dane-port", "443")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
 	cmd.Flags().Set("method-order", "dane,direct")
 	cmd.Flags().Set("per-method-timeout", "15s")
@@ -450,8 +390,6 @@ func TestRunFetch_OutputToFile(t *testing.T) {
 	cmd := fetchCmd
 	cmd.Flags().Set("server-url", server.URL)
 	cmd.Flags().Set("dane-hostname", "")
-	cmd.Flags().Set("noise-addr", "")
-	cmd.Flags().Set("noise-server-key", "")
 	cmd.Flags().Set("spki-pin", "")
 	cmd.Flags().Set("method-order", "direct")
 	cmd.Flags().Set("per-method-timeout", "15s")

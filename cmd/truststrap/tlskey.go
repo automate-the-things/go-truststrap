@@ -1,0 +1,340 @@
+// Copyright 2026 Jeremy Hahn
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log/slog"
+	"math/big"
+	"os"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jeremyhahn/go-enclave"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
+)
+
+const (
+	// maxTLSKeyFileSize bounds the TLS key file. It fits an RSA-8192 key.
+	maxTLSKeyFileSize = 8 << 10
+
+	// certFileMode is the permission mask for a generated certificate file.
+	certFileMode os.FileMode = 0644
+
+	flagClientCert = "client-cert"
+	flagClientKey  = "client-key"
+
+	pemTypePrivateKey  = "PRIVATE KEY"
+	pemTypeCertificate = "CERTIFICATE"
+
+	// selfSignedLifetime is the validity of a generated certificate. A pinning
+	// client checks the key and not the dates.
+	selfSignedLifetime = 10 * 365 * 24 * time.Hour
+)
+
+// tlsKey is the TLS private key of the serve command. Its PKCS#8 form is held
+// in locked memory and is parsed for one signature at a time.
+type tlsKey struct {
+	der    enclave.ByteAccess
+	public crypto.PublicKey
+}
+
+var _ crypto.Signer = (*tlsKey)(nil)
+
+// newTLSKey moves der into locked memory. It wipes der in every case.
+func newTLSKey(der []byte) (*tlsKey, error) {
+	const op = "newTLSKey"
+	defer enclave.Wipe(der)
+
+	signer, err := parseSigner(der)
+	if err != nil {
+		return nil, err
+	}
+	buf, err := lockedBuffer(op, len(der))
+	if err != nil {
+		return nil, err
+	}
+	if err := buf.WithBytes(func(b []byte) error { copy(b, der); return nil }); err != nil {
+		return nil, commandWrap(op, ErrKeyOperation, errors.Join(err, buf.Destroy()))
+	}
+	return &tlsKey{der: buf, public: signer.Public()}, nil
+}
+
+// parseSigner parses a PKCS#8 private key.
+func parseSigner(der []byte) (crypto.Signer, error) {
+	const op = "parseSigner"
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return nil, commandWrap(op, ErrKeyFileMalformed, err)
+	}
+	signer, ok := parsed.(crypto.Signer)
+	if !ok {
+		return nil, commandFailure(op, ErrKeyFileMalformed, "the key cannot sign")
+	}
+	return signer, nil
+}
+
+// Public returns the public key.
+func (k *tlsKey) Public() crypto.PublicKey { return k.public }
+
+// Sign signs digest with the key in locked memory.
+func (k *tlsKey) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) (signature []byte, err error) {
+	err = k.der.WithBytes(func(der []byte) error {
+		signer, parseErr := parseSigner(der)
+		if parseErr != nil {
+			return parseErr
+		}
+		signature, parseErr = signer.Sign(random, digest, opts)
+		return parseErr
+	})
+	if err != nil {
+		return nil, commandWrap("tlsKey.Sign", ErrKeyOperation, err)
+	}
+	return signature, nil
+}
+
+// Destroy wipes and releases the locked memory.
+func (k *tlsKey) Destroy() {
+	if err := k.der.Destroy(); err != nil {
+		slog.Error("releasing the TLS key failed", "error", err)
+	}
+}
+
+// loadOrGenerateIdentity returns the server's certificate, whose PrivateKey is
+// the returned key. If neither file exists, it makes a P-256 key and a
+// self-signed certificate and writes both. If only one exists, it is an error:
+// a new key would change the pin the clients hold. The caller must Destroy the
+// key.
+func loadOrGenerateIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
+	_, certErr := os.Stat(certFile)
+	_, keyErr := os.Stat(keyFile)
+	if errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist) {
+		return generateIdentity(certFile, keyFile)
+	}
+	return loadIdentity(certFile, keyFile)
+}
+
+// loadIdentity reads a certificate chain and the key of its first certificate.
+// The caller must Destroy the key.
+func loadIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
+	const op = "loadIdentity"
+
+	chain, err := readCertificateFile(certFile)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrapDetail(op, ErrCertificateLoad, certFile, err)
+	}
+	key, err := readTLSKeyFile(keyFile)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyLoad, keyFile, err)
+	}
+	public, ok := key.public.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !public.Equal(chain[0].PublicKey) {
+		key.Destroy()
+		return tls.Certificate{}, nil, commandFailure(op, ErrCertificateLoad, certFile+" does not hold the key of "+keyFile)
+	}
+	slog.Debug("loaded TLS key", "path", keyFile)
+	return identity(chain, key), key, nil
+}
+
+func identity(chain []*x509.Certificate, key *tlsKey) tls.Certificate {
+	cert := tls.Certificate{PrivateKey: key, Leaf: chain[0]}
+	for _, c := range chain {
+		cert.Certificate = append(cert.Certificate, c.Raw)
+	}
+	return cert
+}
+
+// generateIdentity makes and writes a key and its self-signed certificate.
+func generateIdentity(certFile, keyFile string) (_ tls.Certificate, _ *tlsKey, err error) {
+	const op = "generateIdentity"
+
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+	}
+	cert, err := selfSign(private)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+	}
+	key, err := newTLSKey(der)
+	if err != nil {
+		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+	}
+	defer func() {
+		if err != nil {
+			key.Destroy()
+		}
+	}()
+
+	if err := writeTLSKeyFile(keyFile, key); err != nil {
+		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile, err)
+	}
+	encoded := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: cert.Raw})
+	if err := os.WriteFile(certFile, encoded, certFileMode); err != nil { //#nosec G306 -- a certificate is public
+		// The key was made in this call. Without its certificate it would stop
+		// every later start.
+		err = errors.Join(err, os.Remove(keyFile))
+		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+certFile, err)
+	}
+	slog.Info("TLS key and self-signed certificate written", "key", keyFile, "certificate", certFile)
+	return identity([]*x509.Certificate{cert}, key), key, nil
+}
+
+func selfSign(key crypto.Signer) (*x509.Certificate, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "truststrap bootstrap server"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(selfSignedLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
+// readCertificateFile reads a PEM certificate chain, the server's own
+// certificate first.
+func readCertificateFile(path string) ([]*x509.Certificate, error) {
+	const op = "readCertificateFile"
+	data, err := os.ReadFile(path) //#nosec G304 -- the operator names the file
+	if err != nil {
+		return nil, err
+	}
+	var chain []*x509.Certificate
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type != pemTypeCertificate {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, commandWrap(op, ErrInvalidInput, err)
+		}
+		chain = append(chain, cert)
+	}
+	if len(chain) == 0 {
+		return nil, commandFailure(op, ErrInvalidInput, "no PEM certificate in the file")
+	}
+	return chain, nil
+}
+
+// readTLSKeyFile reads a PEM PKCS#8 private key through locked memory. A
+// missing file is an error that wraps os.ErrNotExist.
+func readTLSKeyFile(path string) (key *tlsKey, err error) {
+	const op = "readTLSKeyFile"
+
+	f, err := os.Open(path) //#nosec G304 -- the operator names the file
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	buf, err := lockedBuffer(op, maxTLSKeyFileSize)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if destroyErr := buf.Destroy(); destroyErr != nil {
+			if key != nil {
+				key.Destroy()
+				key = nil
+			}
+			err = errors.Join(err, destroyErr)
+		}
+	}()
+
+	err = buf.WithBytes(func(b []byte) error {
+		n, readErr := io.ReadFull(f, b)
+		switch {
+		case readErr == nil:
+			return commandFailure(op, ErrKeyFileMalformed, sizeLimitDetail(path, maxTLSKeyFileSize-1))
+		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
+			// The whole file is in the buffer.
+		default:
+			return readErr
+		}
+		block, _ := pem.Decode(b[:n])
+		if block == nil {
+			return commandFailure(op, ErrKeyFileMalformed, "no PEM block in the file")
+		}
+		if block.Type != pemTypePrivateKey {
+			enclave.Wipe(block.Bytes)
+			return commandFailure(op, ErrKeyFileMalformed, "want a PKCS#8 \"PRIVATE KEY\" block")
+		}
+		var keyErr error
+		key, keyErr = newTLSKey(block.Bytes)
+		return keyErr
+	})
+	return key, err
+}
+
+// writeTLSKeyFile writes key to path as PEM PKCS#8, encoded in locked memory.
+func writeTLSKeyFile(path string, key *tlsKey) (err error) {
+	buf, err := lockedBuffer("writeTLSKeyFile", maxTLSKeyFileSize)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, buf.Destroy()) }()
+
+	return buf.WithBytes(func(b []byte) error {
+		return key.der.WithBytes(func(der []byte) error {
+			encoded := bytes.NewBuffer(b[:0])
+			if err := pem.Encode(encoded, &pem.Block{Type: pemTypePrivateKey, Bytes: der}); err != nil {
+				return err
+			}
+			return writeKeyFileAtomically(path, encoded.Bytes())
+		})
+	})
+}
+
+// addClientIdentityFlags adds the flags of the two-sided form.
+func addClientIdentityFlags(cmd *cobra.Command) {
+	cmd.Flags().String(flagClientCert, "", "PEM certificate file of this client, for two-sided pinning")
+	cmd.Flags().String(flagClientKey, "", "PEM PKCS#8 private key file of this client, for two-sided pinning")
+}
+
+// loadClientIdentity reads the client certificate of the two-sided form. Both
+// paths empty means the one-sided form and gives nil. The caller must Destroy
+// the key when it is not nil.
+func loadClientIdentity(certFile, keyFile string) (*tls.Certificate, *tlsKey, error) {
+	const op = "loadClientIdentity"
+	if certFile == "" && keyFile == "" {
+		return nil, nil, nil
+	}
+	if certFile == "" || keyFile == "" {
+		return nil, nil, commandFailure(op, ErrInvalidInput, "--client-cert and --client-key go together")
+	}
+	cert, key, err := loadIdentity(certFile, keyFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cert, key, nil
+}
+
+// pinOf returns the pin of a certificate's key.
+func pinOf(cert tls.Certificate) string { return spkipin.ComputeSPKIPin(cert.Leaf) }

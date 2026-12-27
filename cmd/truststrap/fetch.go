@@ -6,9 +6,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,7 +18,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeremyhahn/go-truststrap/pkg/dane"
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
 	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
@@ -29,10 +26,7 @@ const (
 	defaultPerMethodTimeout = 15 * time.Second
 
 	// defaultMethodOrder is the default priority order for auto-fetch.
-	defaultMethodOrder = "dane,noise,spki,direct"
-
-	// maxDirectResponseSize is the maximum response body for direct HTTPS fetch.
-	maxDirectResponseSize = 1 << 20 // 1 MB
+	defaultMethodOrder = "dane,spki,direct"
 )
 
 // fetchMethod is a function type for bootstrap method implementations.
@@ -45,12 +39,12 @@ var fetchCmd = &cobra.Command{
 certificate bundle. Each configured method is tried in sequence; the first
 method that succeeds returns the bundle.
 
-Default method order: dane, noise, spki, direct
+Default method order: dane, spki, direct
 
 Methods are only attempted if their required flags are provided:
   dane:   --dane-hostname (and optionally --dane-dns-server, --dane-port)
-  noise:  --noise-addr and --noise-server-key
-  spki:   --server-url and --spki-pin
+  spki:   --server-url and --spki-pin (and, for two-sided pinning,
+          --client-cert and --client-key)
   direct: --server-url (plain HTTPS, system trust store)`,
 	RunE: runFetch,
 }
@@ -60,21 +54,21 @@ func init() {
 	fetchCmd.Flags().String("dane-hostname", "", "hostname for DANE/TLSA verification")
 	fetchCmd.Flags().Int("dane-port", 443, "port for DANE/TLSA verification")
 	fetchCmd.Flags().String("dane-dns-server", "", "DNS server for DANE lookups (e.g., 8.8.8.8:53)")
-	fetchCmd.Flags().String("noise-addr", "", "Noise bootstrap server address (host:port)")
-	fetchCmd.Flags().String("noise-server-key", "", "hex-encoded Noise server static public key")
 	fetchCmd.Flags().String("spki-pin", "", "hex-encoded SHA-256 SPKI pin of server certificate")
+	addClientIdentityFlags(fetchCmd)
 	fetchCmd.Flags().String("method-order", defaultMethodOrder, "comma-separated method priority order")
 	fetchCmd.Flags().Duration("per-method-timeout", defaultPerMethodTimeout, "timeout per bootstrap method")
 }
 
 func runFetch(cmd *cobra.Command, args []string) error {
-	serverURL, _ := cmd.Flags().GetString("server-url")
-	daneHostname, _ := cmd.Flags().GetString("dane-hostname")
-	danePort, _ := cmd.Flags().GetInt("dane-port")
-	daneDNSServer, _ := cmd.Flags().GetString("dane-dns-server")
-	noiseAddr, _ := cmd.Flags().GetString("noise-addr")
-	noiseServerKey, _ := cmd.Flags().GetString("noise-server-key")
-	spkiPinHex, _ := cmd.Flags().GetString("spki-pin")
+	var opts fetchOptions
+	opts.serverURL, _ = cmd.Flags().GetString("server-url")
+	opts.daneHostname, _ = cmd.Flags().GetString("dane-hostname")
+	opts.danePort, _ = cmd.Flags().GetInt("dane-port")
+	opts.daneDNSServer, _ = cmd.Flags().GetString("dane-dns-server")
+	opts.spkiPin, _ = cmd.Flags().GetString("spki-pin")
+	opts.clientCert, _ = cmd.Flags().GetString(flagClientCert)
+	opts.clientKey, _ = cmd.Flags().GetString(flagClientKey)
 	methodOrder, _ := cmd.Flags().GetString("method-order")
 	perMethodTimeout, _ := cmd.Flags().GetDuration("per-method-timeout")
 	if perMethodTimeout <= 0 {
@@ -87,10 +81,7 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build method dispatch map with configured methods.
-	available := buildMethodMap(
-		serverURL, daneHostname, danePort, daneDNSServer,
-		noiseAddr, noiseServerKey, spkiPinHex,
-	)
+	available := buildMethodMap(opts)
 
 	configured := 0
 	for _, m := range methods {
@@ -102,7 +93,7 @@ func runFetch(cmd *cobra.Command, args []string) error {
 
 	if configured == 0 {
 		return fmt.Errorf("%w: no bootstrap methods configured; provide flags for at least one method "+
-			"(--dane-hostname, --noise-addr + --noise-server-key, --spki-pin + --server-url, or --server-url for direct)",
+			"(--dane-hostname, --spki-pin + --server-url, or --server-url for direct)",
 			ErrInvalidInput)
 	}
 
@@ -138,39 +129,40 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("%w: all methods exhausted; last error: %w", ErrFetchFailed, lastErr)
 }
 
+// fetchOptions holds the flags that say which methods can run and how.
+type fetchOptions struct {
+	serverURL     string
+	daneHostname  string
+	danePort      int
+	daneDNSServer string
+	spkiPin       string
+	clientCert    string
+	clientKey     string
+}
+
 // buildMethodMap constructs the available method dispatch map based on which
 // flags were provided. Only methods with sufficient configuration are included.
-func buildMethodMap(
-	serverURL, daneHostname string, danePort int, daneDNSServer string,
-	noiseAddr, noiseServerKey, spkiPinHex string,
-) map[string]fetchMethod {
+func buildMethodMap(opts fetchOptions) map[string]fetchMethod {
 	methods := make(map[string]fetchMethod)
 
 	// DANE method: requires hostname.
-	if daneHostname != "" {
+	if opts.daneHostname != "" {
 		methods["dane"] = func(ctx context.Context) ([]byte, error) {
-			return fetchDANE(ctx, serverURL, daneHostname, uint16(danePort), daneDNSServer)
-		}
-	}
-
-	// Noise method: requires server address and server key.
-	if noiseAddr != "" && noiseServerKey != "" {
-		methods["noise"] = func(ctx context.Context) ([]byte, error) {
-			return fetchNoise(ctx, noiseAddr, noiseServerKey)
+			return fetchDANE(ctx, opts.serverURL, opts.daneHostname, uint16(opts.danePort), opts.daneDNSServer)
 		}
 	}
 
 	// SPKI method: requires server URL and pin.
-	if serverURL != "" && spkiPinHex != "" {
+	if opts.serverURL != "" && opts.spkiPin != "" {
 		methods["spki"] = func(ctx context.Context) ([]byte, error) {
-			return fetchSPKI(ctx, serverURL, spkiPinHex)
+			return fetchSPKI(ctx, opts.serverURL, opts.spkiPin, opts.clientCert, opts.clientKey)
 		}
 	}
 
 	// Direct method: requires server URL.
-	if serverURL != "" {
+	if opts.serverURL != "" {
 		methods["direct"] = func(ctx context.Context) ([]byte, error) {
-			return fetchDirect(ctx, serverURL)
+			return fetchDirect(ctx, opts.serverURL)
 		}
 	}
 
@@ -210,6 +202,8 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
+	tlsCfg.MinVersion = tls.VersionTLS13
+
 	httpClient := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: tlsCfg,
@@ -220,44 +214,25 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 	return fetchHTTPBundle(ctx, httpClient, serverURL)
 }
 
-// fetchNoise retrieves a CA bundle via the Noise_NK bootstrap protocol.
-func fetchNoise(ctx context.Context, serverAddr, serverKeyHex string) ([]byte, error) {
-	keyBytes, err := hex.DecodeString(serverKeyHex)
-	if err != nil {
-		return nil, fmt.Errorf("%w: invalid server key hex: %w", ErrFetchFailed, err)
-	}
-
-	slog.Debug("connecting to Noise server", "addr", serverAddr)
-
-	client, err := bootstrap.NewClient(&bootstrap.ClientConfig{
-		ServerAddr:      serverAddr,
-		ServerStaticKey: keyBytes,
-		Logger:          slog.Default(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-	defer client.Close()
-
-	if err := client.Connect(ctx); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-
-	resp, err := client.GetCABundle(ctx, "", "")
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-
-	return []byte(resp.BundlePEM), nil
-}
-
 // fetchSPKI retrieves a CA bundle using SPKI-pinned TLS verification.
-func fetchSPKI(ctx context.Context, serverURL, pinHex string) ([]byte, error) {
+// The client certificate and key files select the two-sided form; empty paths
+// select the one-sided form.
+func fetchSPKI(ctx context.Context, serverURL, pinHex, certFile, keyFile string) ([]byte, error) {
 	slog.Debug("connecting with SPKI pin", "url", serverURL)
+
+	cert, key, err := loadClientIdentity(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	if key != nil {
+		// The client is closed first, so no handshake uses the key any more.
+		defer key.Destroy()
+	}
 
 	client, err := spkipin.NewClient(&spkipin.ClientConfig{
 		ServerURL:     serverURL,
 		SPKIPinSHA256: pinHex,
+		Certificate:   cert,
 		Logger:        slog.Default(),
 	})
 	if err != nil {
@@ -283,7 +258,7 @@ func fetchDirect(ctx context.Context, serverURL string) ([]byte, error) {
 	httpClient := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
+				MinVersion: tls.VersionTLS13,
 			},
 		},
 	}
@@ -310,18 +285,9 @@ func fetchHTTPBundle(ctx context.Context, client *http.Client, serverURL string)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned HTTP %d", ErrFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDirectResponseSize))
+	body, err := spkipin.ReadBundleResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return nil, commandWrap("fetchHTTPBundle", ErrFetchFailed, err)
 	}
-
-	if len(body) == 0 {
-		return nil, fmt.Errorf("%w: empty response from server", ErrFetchFailed)
-	}
-
 	return body, nil
 }
