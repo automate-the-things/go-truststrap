@@ -368,6 +368,7 @@ sdk/kotlin/                  Kotlin/JVM client SDK; `make test-sdk-kotlin` build
     TrustStrapClient.kt      Method dispatch
     PinnedTls.kt             Pinned TLS 1.3, one-sided and two-sided; ClientIdentity
     TlsExporter.kt           tls-exporter channel binding (RFC 9266)
+    exportedauth/            Exported authenticators (RFC 9261)
     config/                  TrustStrapConfig, BootstrapMethod, per-method configs
     error/                   TrustStrapException hierarchy, MethodAttemptError
     result/                  CABundleResult, the parsed bundle type
