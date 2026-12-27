@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 package p256proto
 
@@ -49,10 +49,10 @@ import (
 // for the key's lifetime, and crypto/aes expands a key into its own round-key
 // schedule likewise. Neither type exposes an API to place that copy in locked
 // memory or to wipe it. Reimplementing P-256 or AES to avoid it would put the
-// primitives outside the Go Cryptographic Module and forfeit the FIPS validation
-// this suite exists to obtain -- a worse trade. This residual is inherent to the
+// primitives outside the Go Cryptographic Module, which this suite exists to stay
+// inside -- a worse trade. This residual is inherent to the
 // standard library's API, not to the storage primitive, so adopting go-enclave
-// did not close it and nothing short of leaving the validated module would.
+// did not close it and nothing short of leaving that module would.
 type StaticKey struct {
 	priv   *ecdh.PrivateKey
 	scalar enclave.ByteAccess

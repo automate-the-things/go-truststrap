@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 package truststrap
 
@@ -17,8 +17,8 @@ import (
 
 // This file is deliberately untagged: the approved P-256 suite is available in
 // every build, so `make test` and `make test-fips` both execute these real
-// handshakes. Under `make test-fips` -- GOFIPS140=latest GODEBUG=fips140=only
-// with -tags fips -- they are a FIPS-built client completing a real handshake
+// handshakes. Under `make test-fips` -- GODEBUG=fips140=only with -tags fips, for
+// GOFIPS140=v1.26.0 and then latest -- they are a FIPS-built client completing a real handshake
 // against a real responder and receiving the CA bundle, which is the bar issue
 // #51 set. The Noise/Curve25519 counterparts live in noise_nofips_test.go.
 

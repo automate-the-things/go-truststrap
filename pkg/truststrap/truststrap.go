@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package truststrap provides CA bundle retrieval for trust store population
 // before TLS is available. This is the chicken-and-egg problem: you need the
