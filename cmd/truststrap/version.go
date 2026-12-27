@@ -12,7 +12,7 @@ import (
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
-// Falls back to reading the VERSION file at runtime.
+// When it is empty, resolveVersion looks for a VERSION file at runtime.
 var version string
 
 var versionCmd = &cobra.Command{
@@ -25,9 +25,11 @@ var versionCmd = &cobra.Command{
 	},
 }
 
-// resolveVersion returns the version string, preferring the build-time value
-// and falling back to reading the VERSION file from the working directory or
-// known locations.
+// resolveVersion returns the build-time version if it is set. Otherwise it
+// returns the trimmed content of the first VERSION file that can be read and is
+// not blank, looking in the working directory and then in the directory of the
+// binary. If there is none, it returns "unknown". The directory of the binary is
+// found by its last "/", so it is not searched on Windows.
 func resolveVersion() string {
 	if version != "" {
 		return version
