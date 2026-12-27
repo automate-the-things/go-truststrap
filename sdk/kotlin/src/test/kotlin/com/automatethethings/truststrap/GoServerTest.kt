@@ -21,13 +21,9 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.net.URI
-import java.security.KeyStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
-import javax.net.ssl.TrustManagerFactory
 import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -184,18 +180,8 @@ class GoServerTest {
         val direct = TrustStrapClient(TrustStrapConfig(directConfig = DirectConfig(running.url)))
         assertThrows<DirectException> { direct.fetchWithMethod(BootstrapMethod.DIRECT) }
 
-        val store = KeyStore.getInstance("PKCS12").apply {
-            load(null, null)
-            setCertificateEntry("server", server.certificate)
-        }
-        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
-        val context = SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }
-        val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
-        HttpsURLConnection.setDefaultSSLSocketFactory(context.socketFactory)
-        try {
+        server.trustedByHttps {
             assertEquals(1, direct.fetchWithMethod(BootstrapMethod.DIRECT).certificateCount)
-        } finally {
-            HttpsURLConnection.setDefaultSSLSocketFactory(previous)
         }
     }
 }

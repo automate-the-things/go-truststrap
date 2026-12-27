@@ -17,51 +17,70 @@ import (
 	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
-// Every fetch command refuses an http URL and a redirect to one, and the
-// plaintext server never sees a request.
-func TestFetch_SendsNothingOverPlaintext(t *testing.T) {
+// Every fetch command refuses an http URL and any redirect, and neither the
+// plaintext server nor a destination sees a request.
+func TestFetch_RefusesPlaintextAndRedirects(t *testing.T) {
 	var requests atomic.Int32
-	plaintext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	count := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		_, _ = w.Write([]byte("bundle"))
-	}))
+	})
+	plaintext := httptest.NewServer(count)
 	defer plaintext.Close()
 
-	toPlaintext := http.RedirectHandler(plaintext.URL, http.StatusFound)
-	infra := setupTestInfra(t, func(_ *tls.Config, server *http.Server) { server.Handler = toPlaintext })
+	var target atomic.Value
+	redirect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.Load().(string), http.StatusFound)
+	})
+	// The HTTPS destinations have the identities of the servers that redirect.
+	secureTarget := httptest.NewUnstartedServer(count)
+	infra := setupTestInfra(t, func(config *tls.Config, server *http.Server) {
+		server.Handler = redirect
+		secureTarget.TLS = config.Clone()
+	})
 	defer infra.Close()
-	trusted := httptest.NewTLSServer(toPlaintext)
+	secureTarget.StartTLS()
+	defer secureTarget.Close()
+	trusted := httptest.NewTLSServer(redirect)
 	defer trusted.Close()
+	trustedTarget := httptest.NewTLSServer(count)
+	defer trustedTarget.Close()
 
 	for name, method := range map[string]struct {
 		secureURL string
+		targetURL string
 		fetch     func(ctx context.Context, url string) error
 	}{
-		"direct": {trusted.URL, func(ctx context.Context, url string) error {
+		"direct": {trusted.URL, trustedTarget.URL, func(ctx context.Context, url string) error {
 			_, err := fetchDirect(ctx, url)
 			return err
 		}},
-		"spki": {infra.httpsURL, func(ctx context.Context, url string) error {
+		"spki": {infra.httpsURL, secureTarget.URL, func(ctx context.Context, url string) error {
 			_, err := fetchSPKI(ctx, url, spkipin.ComputeSPKIPin(infra.cert), "", "")
 			return err
 		}},
-		"dane": {infra.httpsURL, func(ctx context.Context, url string) error {
+		"dane": {infra.httpsURL, secureTarget.URL, func(ctx context.Context, url string) error {
 			_, err := fetchDANE(ctx, url, infra.hostname, infra.port, infra.dnsAddr)
 			return err
 		}},
-		"dane fetch command": {infra.httpsURL, func(_ context.Context, url string) error {
+		"dane fetch command": {infra.httpsURL, secureTarget.URL, func(_ context.Context, url string) error {
 			return runDANEFetchAt(t, infra, url)
 		}},
 	} {
-		for from, url := range map[string]string{
-			"http URL":            plaintext.URL,
-			"redirect from https": method.secureURL,
+		for from, tc := range map[string]struct {
+			url, target string
+			want        error
+		}{
+			"http URL":          {plaintext.URL, "", spkipin.ErrInsecureURL},
+			"redirect to http":  {method.secureURL, plaintext.URL, spkipin.ErrRedirect},
+			"redirect to https": {method.secureURL, method.targetURL, spkipin.ErrRedirect},
 		} {
 			t.Run(name+"/"+from, func(t *testing.T) {
-				err := method.fetch(t.Context(), url)
+				target.Store(tc.target)
+				err := method.fetch(t.Context(), tc.url)
+				require.Zero(t, requests.Swap(0), "the other server was asked")
 				require.ErrorIs(t, err, ErrFetchFailed)
-				require.ErrorIs(t, err, spkipin.ErrInsecureURL)
-				require.Zero(t, requests.Load(), "the plaintext server was asked")
+				require.ErrorIs(t, err, tc.want)
 			})
 		}
 	}

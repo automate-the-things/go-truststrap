@@ -147,7 +147,7 @@ conn, err := dialer.DialContext(ctx, "tcp", "kms.example.com:8443")
 
 A server that has the pinned key but does not ask for the client's certificate runs the one-sided form. The dialer refuses it with `ErrClientCertificateNotRequested` and closes the connection. A `*tls.Config` cannot make this check, so the dialer performs the handshake itself: `DialContext` opens the connection, and `Handshake` runs over one you have.
 
-`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead. `http.Transport` does not end a dial with the request that asked for it, so bound the dial's context and wait for it before you release the private key. `spkipin.Client` does both.
+`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request that is not for an `https://` URL, and every redirect. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead. `http.Transport` does not end a dial with the request that asked for it, so bound the dial's context and wait for it before you release the private key. `spkipin.Client` does both.
 
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 
@@ -176,7 +176,8 @@ Errors in `pkg/spkipin`:
 | `ErrInvalidCertificate` | This side's own certificate cannot be used, or its private key does not belong to it. |
 | `ErrClientCertificateNotRequested` | The client has a certificate, and the server did not ask for it. Nothing was sent. |
 | `ErrFetchFailed` | `ServerURL` is empty, or the fetch fails. The cause is wrapped. |
-| `ErrInsecureURL` | The URL, or the target of a redirect, is not `https://`. Nothing was sent. |
+| `ErrInsecureURL` | The URL is not `https://`. Nothing was sent. |
+| `ErrRedirect` | The server answered with a redirect. Nothing was sent to its destination. |
 | `*ServerError` | The status is not 200. It holds the status code and the start of the server's message. |
 | `ErrEmptyResponse` | The response body is empty. |
 | `ErrResponseTooLarge` | The response body is over `MaxResponseSize`. |
@@ -200,3 +201,4 @@ val config = SPKIConfig(
 - With an identity, a server that does not ask for the client's certificate is refused with a `ClientCertificateNotRequestedException`.
 - `TlsExporter.channelBinding` returns the RFC 9266 value. The platform must offer it: Java 25 or later, or Android API level 31 or later. Elsewhere it throws `ExporterUnavailableException`.
 - It accepts `https://` URLs and TLS 1.3 only.
+- A redirect is refused with a `RedirectRefusedException`, and nothing is sent to its destination.

@@ -39,9 +39,13 @@ var (
 	// ErrResponseTooLarge is returned when a response body is over MaxResponseSize.
 	ErrResponseTooLarge = errors.New("spkipin: response is over the size limit")
 
-	// ErrInsecureURL is returned when a request, or a redirect it was answered
-	// with, is not for an https URL. Nothing is sent.
+	// ErrInsecureURL is returned when a request is not for an https URL. Nothing
+	// is sent.
 	ErrInsecureURL = errors.New("spkipin: refusing to fetch over anything but HTTPS")
+
+	// ErrRedirect is returned when the server answers with a redirect. Nothing is
+	// sent to its destination.
+	ErrRedirect = errors.New("spkipin: refusing to follow a redirect")
 
 	// ErrInvalidCertificate is returned when a side's own certificate or key
 	// cannot be used in a handshake.
