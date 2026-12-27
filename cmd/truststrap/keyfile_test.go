@@ -13,40 +13,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errTempCreate = errors.New("injected temp file failure")
+var (
+	errTempCreate = errors.New("injected temp file failure")
+	errNoLinks    = errors.New("injected: no hard links on this filesystem")
+)
 
-func TestWriteKeyFileAtomically_ReplacesAndTightens(t *testing.T) {
+// replaceHook sets a function variable for the duration of the test.
+func replaceHook[F any](t *testing.T, hook *F, replacement F) {
+	t.Helper()
+	original := *hook
+	*hook = replacement
+	t.Cleanup(func() { *hook = original })
+}
+
+func TestStageFile(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "a.key")
-	require.NoError(t, os.WriteFile(path, []byte("a longer old content"), 0o600))
-	require.NoError(t, os.Chmod(path, 0o644)) //#nosec G302 -- the loose mode is the subject
-
-	require.NoError(t, writeKeyFileAtomically(path, []byte("new")))
-
-	got, err := os.ReadFile(path)
+	path, err := stageFile(dir, stagedKeyPattern, []byte("key"), keyFileMode)
 	require.NoError(t, err)
-	assert.Equal(t, "new", string(got))
+
+	assert.Equal(t, dir, filepath.Dir(path))
+	assertContent(t, path, "key")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, keyFileMode, info.Mode().Perm())
-	assertOneFile(t, dir)
 }
 
-// A server's key cannot be recovered if a failed rewrite leaves its file empty
-// or half-written, so the write goes through a rename.
-func TestWriteKeyFileAtomically_FailurePreservesTheOldKey(t *testing.T) {
-	original := createTempFile
-	t.Cleanup(func() { createTempFile = original })
-
+func TestStageFile_FailureLeavesNoFile(t *testing.T) {
 	for name, tc := range map[string]struct {
 		create func(dir, pattern string) (*os.File, error)
 		want   error
 	}{
-		"temp file cannot be created": {
+		"the file cannot be created": {
 			func(string, string) (*os.File, error) { return nil, errTempCreate }, errTempCreate},
-		"write to temp file fails": {
+		"the file cannot be written": {
 			func(dir, pattern string) (*os.File, error) {
-				f, err := original(dir, pattern)
+				f, err := os.CreateTemp(dir, pattern)
 				if err != nil {
 					return nil, err
 				}
@@ -55,23 +56,48 @@ func TestWriteKeyFileAtomically_FailurePreservesTheOldKey(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			path := filepath.Join(dir, "a.key")
-			require.NoError(t, os.WriteFile(path, []byte("old"), keyFileMode))
-			createTempFile = tc.create
-
-			require.ErrorIs(t, writeKeyFileAtomically(path, []byte("new")), tc.want)
-
-			got, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, "old", string(got))
-			assertOneFile(t, dir)
+			replaceHook(t, &createTempFile, tc.create)
+			_, err := stageFile(dir, stagedKeyPattern, []byte("key"), keyFileMode)
+			require.ErrorIs(t, err, tc.want)
+			assertNoFiles(t, dir)
 		})
 	}
 }
 
-func assertOneFile(t *testing.T, dir string) {
+// A published file never replaces another, with or without hard links.
+func TestPublishNew(t *testing.T) {
+	for name, link := range map[string]func(string, string) error{
+		"hard links":    os.Link,
+		"no hard links": func(string, string) error { return errNoLinks },
+	} {
+		t.Run(name, func(t *testing.T) {
+			replaceHook(t, &linkFile, link)
+			dir := t.TempDir()
+			staged, err := stageFile(dir, stagedKeyPattern, []byte("new"), keyFileMode)
+			require.NoError(t, err)
+
+			taken := filepath.Join(dir, "taken")
+			require.NoError(t, os.WriteFile(taken, []byte("old"), keyFileMode))
+			require.ErrorIs(t, publishNew(staged, taken), os.ErrExist)
+			assertContent(t, taken, "old")
+
+			free := filepath.Join(dir, "free")
+			require.NoError(t, publishNew(staged, free))
+			assertContent(t, free, "new")
+		})
+	}
+}
+
+func TestPublishNew_FailureLeavesNoName(t *testing.T) {
+	replaceHook(t, &linkFile, func(string, string) error { return errNoLinks })
+	dir := t.TempDir()
+	require.ErrorIs(t, publishNew(filepath.Join(dir, "absent"), filepath.Join(dir, "a.key")), os.ErrNotExist)
+	assertNoFiles(t, dir)
+}
+
+func assertContent(t *testing.T, path, want string) {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Len(t, entries, 1, "no temporary file may be left behind")
+	assert.Equal(t, want, string(got))
 }

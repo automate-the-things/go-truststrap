@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"math/big"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -116,15 +118,64 @@ func (k *tlsKey) Destroy() {
 // loadOrGenerateIdentity returns the server's certificate, whose PrivateKey is
 // the returned key. If neither file exists, it makes a P-256 key and a
 // self-signed certificate and writes both. If only one exists, it is an error:
-// a new key would change the pin the clients hold. The caller must Destroy the
-// key.
+// a new key would change the pin the clients hold. The one exception is a key
+// whose certificate an interrupted first start left staged: that start is
+// completed. The caller must Destroy the key.
 func loadOrGenerateIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
+	const op = "loadOrGenerateIdentity"
 	_, certErr := os.Stat(certFile)
 	_, keyErr := os.Stat(keyFile)
-	if errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist) {
-		return generateIdentity(certFile, keyFile)
+	if errors.Is(certErr, os.ErrNotExist) {
+		if errors.Is(keyErr, os.ErrNotExist) {
+			return generateIdentity(certFile, keyFile)
+		}
+		if err := completeIdentity(certFile, keyFile); err != nil {
+			return tls.Certificate{}, nil, commandWrapDetail(op, ErrCertificateLoad, certFile, err)
+		}
 	}
 	return loadIdentity(certFile, keyFile)
+}
+
+// stagedCertPrefix is the start of the name a new certificate is staged under,
+// in the directory of certFile.
+func stagedCertPrefix(certFile string) string {
+	return "." + filepath.Base(certFile) + ".pending-"
+}
+
+// completeIdentity publishes the staged certificate of the key in keyFile, if
+// there is one. A first start that was killed between its two files leaves it.
+// Without one it does nothing.
+func completeIdentity(certFile, keyFile string) error {
+	dir := filepath.Dir(certFile)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), stagedCertPrefix(certFile)) {
+			continue
+		}
+		staged := filepath.Join(dir, entry.Name())
+		_, key, err := loadIdentity(staged, keyFile)
+		if err != nil {
+			slog.Debug("staged certificate is not used", "path", staged, "error", err)
+			continue
+		}
+		key.Destroy()
+		if err := publishFile(staged, certFile); err != nil {
+			return err
+		}
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+		removeStaged(staged)
+		slog.Info("completed the first start that was interrupted", "key", keyFile, "certificate", certFile)
+		return nil
+	}
+	return nil
 }
 
 // loadIdentity reads a certificate chain and the key of its first certificate.
@@ -183,18 +234,75 @@ func generateIdentity(certFile, keyFile string) (_ tls.Certificate, _ *tlsKey, e
 		}
 	}()
 
-	if err := writeTLSKeyFile(keyFile, key); err != nil {
-		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile, err)
-	}
-	encoded := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: cert.Raw})
-	if err := os.WriteFile(certFile, encoded, certFileMode); err != nil { //#nosec G306 -- a certificate is public
-		// The key was made in this call. Without its certificate it would stop
-		// every later start.
-		err = errors.Join(err, os.Remove(keyFile))
-		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+certFile, err)
+	if err := writeIdentity(certFile, keyFile, cert, key); err != nil {
+		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile+" and "+certFile, err)
 	}
 	slog.Info("TLS key and self-signed certificate written", "key", keyFile, "certificate", certFile)
 	return identity([]*x509.Certificate{cert}, key), key, nil
+}
+
+// writeIdentity writes a new certificate and its key, both or neither. Both are
+// staged before the first one gets its name. A failure takes back what this
+// call published, so the start can be repeated, and a file that was there
+// before is neither replaced nor removed.
+//
+// A process that is killed between the two names leaves the key and the staged
+// certificate, which completeIdentity puts together.
+func writeIdentity(certFile, keyFile string, cert *x509.Certificate, key *tlsKey) (err error) {
+	certDir, keyDir := filepath.Dir(certFile), filepath.Dir(keyFile)
+
+	encoded := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: cert.Raw})
+	stagedCert, err := stageFile(certDir, stagedCertPrefix(certFile)+"*", encoded, certFileMode)
+	if err != nil {
+		return err
+	}
+	keepStagedCert := false
+	defer func() {
+		if !keepStagedCert {
+			removeStaged(stagedCert)
+		}
+	}()
+	stagedKey, err := stageTLSKey(keyDir, key)
+	if err != nil {
+		return err
+	}
+	defer removeStaged(stagedKey)
+
+	// The staged certificate is on disk before the key has its name, and the
+	// key has it on disk before the certificate does.
+	if err := syncDir(certDir); err != nil {
+		return err
+	}
+	if err := publishFile(stagedKey, keyFile); err != nil {
+		return err
+	}
+	err = syncDir(keyDir)
+	if err == nil {
+		err = publishFile(stagedCert, certFile)
+	}
+	if err == nil {
+		if err = syncDir(certDir); err == nil {
+			return nil
+		}
+		if removeErr := os.Remove(certFile); removeErr != nil {
+			// Both files stay, and the next start loads them.
+			return errors.Join(err, removeErr)
+		}
+	}
+	if removeErr := os.Remove(keyFile); removeErr != nil {
+		// The key stays, so the next start needs the staged certificate.
+		keepStagedCert = true
+		err = errors.Join(err, removeErr)
+	}
+	return err
+}
+
+// removeStaged removes a staged file, which may be gone already. A failure is
+// logged and not returned: the identity does not depend on it.
+func removeStaged(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("a temporary file could not be removed", "path", path, "error", err)
+	}
 }
 
 func selfSign(key crypto.Signer) (*x509.Certificate, error) {
@@ -293,23 +401,34 @@ func readTLSKeyFile(path string) (key *tlsKey, err error) {
 	return key, err
 }
 
-// writeTLSKeyFile writes key to path as PEM PKCS#8, encoded in locked memory.
-func writeTLSKeyFile(path string, key *tlsKey) (err error) {
-	buf, err := lockedBuffer("writeTLSKeyFile", maxTLSKeyFileSize)
+// stageTLSKey stages key in dir as PEM PKCS#8, encoded in locked memory, and
+// returns the path of the file.
+func stageTLSKey(dir string, key *tlsKey) (path string, err error) {
+	buf, err := lockedBuffer("stageTLSKey", maxTLSKeyFileSize)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer func() { err = errors.Join(err, buf.Destroy()) }()
+	defer func() {
+		if destroyErr := buf.Destroy(); destroyErr != nil {
+			err = errors.Join(err, destroyErr)
+			if path != "" {
+				removeStaged(path)
+			}
+		}
+	}()
 
-	return buf.WithBytes(func(b []byte) error {
+	err = buf.WithBytes(func(b []byte) error {
 		return key.der.WithBytes(func(der []byte) error {
 			encoded := bytes.NewBuffer(b[:0])
 			if err := pem.Encode(encoded, &pem.Block{Type: pemTypePrivateKey, Bytes: der}); err != nil {
 				return err
 			}
-			return writeKeyFileAtomically(path, encoded.Bytes())
+			var stageErr error
+			path, stageErr = stageFile(dir, stagedKeyPattern, encoded.Bytes(), keyFileMode)
+			return stageErr
 		})
 	})
+	return path, err
 }
 
 // addClientIdentityFlags adds the flags of the two-sided form.

@@ -39,10 +39,13 @@ level=INFO msg=listening addr=[::]:8443 spki_pin=<64 hex characters> two_sided=f
 
 If neither file exists, the server generates a P-256 key and a self-signed
 certificate that is valid for 10 years, and writes both. The key file gets mode
-`0600`. If only one of the two exists, the command fails: a new key would change
-the pin that clients hold. Any other failure to read a file is an error; the
-server never replaces a file it cannot read. A relative path, including the
-defaults, is resolved against the working directory.
+`0600`. A first start that fails leaves neither file, so you can repeat it. The
+next start completes one that was killed between the two files.
+
+In every other case where only one of the two exists, the command fails: a new
+key would change the pin that clients hold. Any other failure to read a file is
+an error. The server never replaces or removes a file that was there before. A
+relative path, including the defaults, is resolved against the working directory.
 
 The server holds the private key in locked memory.
 

@@ -338,8 +338,10 @@ func TestTLSKey_DestroyedKeyDoesNotSign(t *testing.T) {
 	key.Destroy()
 	_, err = x509.CreateCertificateRequest(nil, &x509.CertificateRequest{}, key)
 	require.ErrorIs(t, err, ErrKeyOperation)
-	require.Error(t, writeTLSKeyFile(filepath.Join(dir, "b.key"), key))
-	assert.NoFileExists(t, filepath.Join(dir, "b.key"))
+	empty := t.TempDir()
+	_, err = stageTLSKey(empty, key)
+	require.Error(t, err)
+	assertNoFiles(t, empty)
 }
 
 func TestLoadClientIdentity(t *testing.T) {
