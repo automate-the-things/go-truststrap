@@ -24,7 +24,7 @@ truststrap serve \
 | `--bundle-file` | string | Yes | -- | Path to the PEM CA bundle file. It must be usable at startup and is read again on every request. |
 | `--cert-file` | string | No | `truststrap-tls.crt` | Path to the server's PEM certificate chain, its own certificate first. |
 | `--key-file` | string | No | `truststrap-tls.key` | Path to the PEM PKCS#8 private key of that certificate. |
-| `--client-pin` | string | No | -- | Hex SHA-256 SPKI pin of the one client to serve. Without it, every client is served. |
+| `--client-pin` | string | No | -- | Hex SHA-256 SPKI pin of the one client to serve. Without it, every client is served. An empty value is an error. |
 | `--listen` | string | No | `:8443` | TCP listen address. |
 | `--max-connections` | int | No | `100` | Maximum concurrent connections. Zero or a negative value means 100; a value above 10000 is an error. |
 | `--config` | string | No | search path | Path to a YAML configuration file. |

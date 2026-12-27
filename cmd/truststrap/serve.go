@@ -56,6 +56,9 @@ const (
 	// by name when asking whether the operator actually set it.
 	flagListen = "listen"
 
+	// flagClientPin is the name of the flag that turns on the two-sided form.
+	flagClientPin = "client-pin"
+
 	// serveStopTimeout bounds the graceful shutdown.
 	serveStopTimeout = 10 * time.Second
 )
@@ -116,7 +119,7 @@ func init() {
 		"path to the PEM certificate chain of the server")
 	serveCmd.Flags().StringVar(&serveKeyFile, "key-file", "truststrap-tls.key",
 		"path to the PEM PKCS#8 private key of the server")
-	serveCmd.Flags().StringVar(&serveClientPin, "client-pin", "",
+	serveCmd.Flags().StringVar(&serveClientPin, flagClientPin, "",
 		"hex-encoded SHA-256 SPKI pin of the one client to serve (default: serve every client)")
 	serveCmd.Flags().StringVar(&serveListenAddr, flagListen, bootstrapserver.DefaultListenAddr,
 		"TCP listen address (config serve.listen, env "+envPrefix+"_SERVE_LISTEN)")
@@ -133,6 +136,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	if serveBundleFile == "" {
 		return ErrBundleFileRequired
+	}
+	// An empty value is a pin that got lost, for example an unset variable, and
+	// not the wish to serve every client.
+	if cmd.Flags().Changed(flagClientPin) && serveClientPin == "" {
+		return commandFailure(op, ErrInvalidInput, "--"+flagClientPin+" is empty; leave it out to serve every client")
 	}
 	sigCtx, sigStop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer sigStop()
