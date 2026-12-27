@@ -1,16 +1,17 @@
 # Bootstrap Server: Engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-How to embed the bootstrap server from `pkg/noiseproto/bootstrap` in a Go
-program. The key and server lifecycle contract is in
-[Noise engineering](../noise/engineering.md). The P-256 static key is in
-[suite negotiation](../suite-negotiation/engineering.md).
+Related: [cli.md](cli.md), [user.md](user.md). Code: `pkg/bootstrapserver`.
+
+How to embed the bootstrap server in a Go program. The package offers a complete
+server, and its HTTP handler alone for a program that already has a TLS server.
 
 ## `BundleProvider`
 
-The server gets its CA bundle from an interface with one method:
+The server gets its CA bundle from an interface with one method, defined in
+`pkg/truststrap`:
 
 ```go
 type BundleProvider interface {
@@ -22,23 +23,9 @@ Any type with that method satisfies it, so a service that already produces a CA
 bundle can be passed directly. To serve a file:
 
 ```go
-type FileBundler struct {
-    path string
-}
+type fileProvider struct{ path string }
 
-func (f *FileBundler) CABundle() ([]byte, error) {
-    return os.ReadFile(f.path)
-}
-```
-
-Pass it to the server:
-
-```go
-server, err := bootstrap.NewServer(&bootstrap.ServerConfig{
-    ListenAddr: ":8445",
-    StaticKey:  key, // *noiseproto.StaticKey
-    CABundler:  &FileBundler{path: "/etc/ssl/ca-bundle.pem"},
-})
+func (p fileProvider) CABundle() ([]byte, error) { return os.ReadFile(p.path) }
 ```
 
 Contract:
@@ -46,83 +33,106 @@ Contract:
 - The server calls `CABundle` once per bundle request and caches nothing.
 - Each connection has its own goroutine, so `CABundle` must be safe for
   concurrent use.
-- The result is PEM. Blocks that are not `CERTIFICATE` are skipped. A certificate
-  that does not parse fails the request.
+- The result is PEM. Only the certificates in it are sent, encoded again. Blocks
+  that are not `CERTIFICATE` never leave the process. A certificate that does not
+  parse fails the request.
 - The server applies the client's store type and algorithm filters after
   `CABundle` returns.
-- The encrypted response must fit in one frame of `MaxFrameSize` (65535) bytes.
-  It carries each certificate twice, in `bundle_pem` and in `certificates`. For
-  a larger response the server logs the write failure and closes the connection
-  without a reply.
-- `NewServer` accepts a nil `CABundler`. Bundle requests then fail with
-  `ErrBundlerNotConfigured`.
+- The response may be at most `spkipin.MaxResponseSize` (1 MiB). A larger one is
+  an error for that request, not a shortened bundle.
 
-## Server limits
+`LoadBundle` runs the same checks on a provider. Call it at startup to find a
+bundle that cannot be served before a client does.
 
-`NewServer` writes these defaults into the `ServerConfig` it is given:
-
-| Field | Default | Notes |
-|-------|---------|-------|
-| `ListenAddr` | `:8445` | |
-| `MaxConnections` | 100 | Above `MaxMaxConnections` (10000), `NewServer` returns `ErrMaxConnections`. |
-| `ReadTimeout`, `WriteTimeout` | 10 s | Applied to each frame. |
-| `RateLimit`, `RateBurst` | 10 per second, 20 | Per client IP address, counted per connection. |
-
-A connection over the connection limit or the rate limit is closed without a
-reply. `truststrap serve` sets only the listen address and the connection limit.
-
-## Sizing locked memory
-
-This section is for programs that build a binary, not for libraries.
-
-`pkg/noiseproto` and `pkg/p256proto` both allocate protected memory from **one
-process-wide budget**, `enclave.ProcessAllocator` in
-`github.com/jeremyhahn/go-enclave`:
-
-| Package | What it allocates from the budget |
-|---------|-----------------------------------|
-| `pkg/noiseproto` | The private scalar of each `StaticKey`, until `Destroy`. The server allocates nothing more per Noise connection. |
-| `pkg/p256proto` | The private scalar of each `StaticKey`, until `Destroy`, and the key schedule and transport keys of each handshake while it runs. |
-
-With the P-256 suite, the budget therefore has to cover concurrent handshakes.
-When the budget refuses an allocation, that one operation fails: the error
-matches the package's own `ErrProtectedMemory` and `enclave.ErrBudgetExhausted`.
-On the server, a refused P-256 handshake ends that connection and the server
-keeps running.
-
-`RLIMIT_MEMLOCK` is process-scoped, so **the binary sizes the budget, not the
-library**. The packages under `pkg/` never call `enclave.SetAllocator` or
-`enclave.WipeAll`. A binary that wants its own budget installs an allocator
-before it constructs a key, client or server:
+## Running the server
 
 ```go
-func main() {
-    // Must not exceed the process's RLIMIT_MEMLOCK.
-    budget, err := enclave.NewAllocatorWithinRLimit(4 << 20)
-    if err != nil {
-        log.Fatal(err)
-    }
-    if err := enclave.SetAllocator(budget); err != nil {
-        log.Fatal(err)
-    }
-    defer func() {
-        ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-        defer cancel()
-        if held, err := enclave.WipeAll(ctx); err != nil || held > 0 {
-            log.Printf("protected memory sweep: held=%d err=%v", held, err)
-        }
-    }()
-    // ... construct the bootstrap client or server ...
+import "github.com/jeremyhahn/go-truststrap/pkg/bootstrapserver"
+
+server, err := bootstrapserver.New(&bootstrapserver.Config{
+    ListenAddr:     ":8443",
+    Certificate:    cert, // tls.Certificate
+    BundleProvider: fileProvider{path: "/etc/ssl/ca-bundle.pem"},
+})
+if err != nil {
+    return err
+}
+if err := server.Start(); err != nil {
+    return err
+}
+// ...
+if err := server.Stop(stopCtx); err != nil {
+    return err
 }
 ```
 
-Installation is one-shot. Once any allocator exists, including the default,
-`SetAllocator` returns `enclave.ErrAllocatorInstalled`.
+- `Certificate.PrivateKey` is a `crypto.Signer`, so the key may stay in locked
+  memory, a TPM or an HSM. `New` refuses a key that is not the certificate's.
+- `ClientPin` turns on the two-sided form of
+  [SPKI pinning](../spki-pinning/architecture.md): the server refuses, inside the
+  handshake, every client whose key is not the pin. Empty means that every client
+  is served.
+- `KeyExchangeGroups` limits the TLS key-exchange groups. Empty means the
+  standard library's default, which puts hybrid post-quantum groups first.
+- `Start` returns when the server is listening. `Addr` then gives the address.
+- A server runs once. A second `Start` returns `ErrAlreadyStarted`.
+- `Stop` waits for open connections until its context ends. A nil error means
+  that no connection uses the private key any more. Do not destroy the key after
+  an error that matches `ErrShutdownIncomplete`.
 
-Installing nothing is supported. The first allocation then installs a default
-whose budget is the discovered `RLIMIT_MEMLOCK`, with no headroom for memory
-locked outside the allocator.
+The server accepts TLS 1.3 only and refuses an older version.
 
-The `truststrap` binary installs three quarters of `RLIMIT_MEMLOCK`, or 64 MiB
-when no limit applies. If it cannot install that budget, it logs a warning and
-uses the default.
+## Limits
+
+`New` applies these defaults to its own copy of the `Config`:
+
+| Field | Default | Notes |
+|-------|---------|-------|
+| `ListenAddr` | `:8443` | |
+| `BundlePath` | `/v1/ca/bootstrap` | |
+| `MaxConnections` | 100 | Above 10000, `New` returns `ErrInvalidConfig`. |
+| `ReadTimeout`, `WriteTimeout` | 10 s | |
+| `RateLimit`, `RateBurst` | 10 per second, 20 | Per client IP address, counted per connection. |
+
+A connection over the connection limit or the rate limit is closed before the
+server reads from it. A connection carries one request. `truststrap serve` sets
+only the listen address and the connection limit.
+
+## The endpoint
+
+`NewHandler` returns the `http.Handler` that the server uses. A program with its
+own TLS server mounts it there; that server then decides the TLS version, the
+client authentication and the limits.
+
+`GET /v1/ca/bootstrap` returns the bundle as `application/pem-certificate-chain`.
+
+| Query parameter | Values, in any case |
+|-----------------|---------------------|
+| `store_type` | `root`, `intermediate`, `leaf`, `end-entity` |
+| `algorithm` | `RSA`, `ECDSA`, `Ed25519`, `DSA`, `ML-DSA` |
+
+The filters mean the same as for the
+[embedded method](../embedded/engineering.md#filters).
+
+| Status | Meaning |
+|--------|---------|
+| 200 | The bundle |
+| 400 | A filter value is unknown |
+| 404 | The path is unknown, or no certificate matches the filters |
+| 405 | The method is not `GET` or `HEAD` |
+| 500 | The provider failed, or its bundle is empty, malformed or too large. The cause is in the server's log only. |
+
+## Errors
+
+Errors are of type `*bootstrapserver.Error`, which wraps one of these and the
+cause:
+
+| Error | Returned when |
+|-------|---------------|
+| `ErrInvalidConfig` | A field is missing or out of range, or the certificate cannot be used |
+| `ErrListen` | The address cannot be bound |
+| `ErrAlreadyStarted`, `ErrNotStarted` | `Start` or `Stop` is called out of order |
+| `ErrShutdownIncomplete` | `Stop` gave up with connections still open |
+| `ErrBundleUnavailable` | The provider failed, or its data does not parse |
+| `ErrBundleEmpty` | There is no certificate to serve |
+| `ErrBundleTooLarge` | The bundle is over 1 MiB |

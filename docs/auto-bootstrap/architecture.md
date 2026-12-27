@@ -1,6 +1,6 @@
 # AutoBootstrapper: architecture
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [engineering.md](engineering.md), [cli.md](cli.md).
@@ -15,7 +15,7 @@ It returns the bundle to the caller. It does not write a trust store; installing
 
 Bootstrap is a **one-time step** when a node is enrolled:
 
-1. The new node starts without the CA in its trust store. It is given the bootstrap configuration, such as a pin, a public key or a DANE host name.
+1. The new node starts without the CA in its trust store. It is given the bootstrap configuration, such as a pin or a DANE host name.
 2. AutoBootstrapper fetches the CA bundle.
 3. The caller installs the bundle in the node's trust store.
 4. Later connections use standard TLS verification against that store.
@@ -23,9 +23,10 @@ Bootstrap is a **one-time step** when a node is enrolled:
 ## Default Priority Order
 
 1. **[DANE/TLSA](../dane/architecture.md)**: the server's TLS chain must match the TLSA records in DNS
-2. **[Noise](../noise/architecture.md)**: authenticated encryption with a pre-shared server key
-3. **[SPKI pinning](../spki-pinning/architecture.md)**: TLS with a pin distributed out-of-band
-4. **[Direct HTTPS](../direct-https/architecture.md)**: an HTTPS request with Go's default TLS settings
+2. **[SPKI pinning](../spki-pinning/architecture.md)**: TLS with a pin distributed out-of-band
+3. **[Direct HTTPS](../direct-https/architecture.md)**: an HTTPS request checked against the system trust store
+
+Every method uses TLS 1.3.
 
 The caller can replace this order. A method without configuration is skipped.
 
@@ -49,4 +50,4 @@ The `truststrap fetch` command has its own implementation of the same idea. [cli
 - The resolver that the DANE bootstrapper creates does not require a DNSSEC-authenticated answer. See [DANE architecture](../dane/architecture.md) before relying on DANE as the first method.
 - If only Direct HTTPS is configured, the AutoBootstrapper provides no security improvement over a plain HTTPS client.
 - The method that succeeded is logged at info level (`bootstrap succeeded`, attribute `method`). The response does not name it, so keep that log if operators need to confirm which method is in use.
-- Configure only the methods appropriate for your environment rather than enabling all four.
+- Configure only the methods appropriate for your environment rather than enabling all of them.
