@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package noiseproto provides reusable Noise protocol primitives for encrypted
 // session establishment using Curve25519, ChaChaPoly, and SHA-256.
