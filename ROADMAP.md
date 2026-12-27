@@ -35,7 +35,7 @@ Nothing accepted. New work arrives as issues.
 
 ## Dependencies
 
-- Up: [go-enclave](https://github.com/jeremyhahn/go-enclave) v0.13.30-alpha
+- Up: [go-enclave](https://github.com/jeremyhahn/go-enclave), at the version in [go.mod](go.mod)
 - Down: go-xkms (bootstrap subsystem serves CA bundles through `BundleProvider`)
 
 ## Non-goals

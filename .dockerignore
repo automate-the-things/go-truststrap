@@ -1,8 +1,8 @@
 # Keep the build context small and reproducible.
 #
-# The root Dockerfile uses `COPY . .`, so anything not excluded is baked into
-# the image: .git alone is usually larger than the source, and host-built
-# binaries in bin/ can shadow what the image is supposed to compile itself.
+# The Dockerfiles use `COPY . .`, so every file that is not excluded here goes into
+# a build layer: .git alone is usually larger than the source, and the images
+# compile their own binaries, so those in bin/ are not needed.
 
 # VCS and CI config — never needed inside the image
 .git/
@@ -29,12 +29,13 @@ coverage/
 go.work
 go.work.sum
 
-# Module-fetch credentials are staged OUTSIDE the build context and handed in as
-# a BuildKit secret (see the Dockerfiles). This is the second guard: a copy that
-# ever lands in the tree must not be baked into a layer by `COPY . .`.
-gomodauth
-gomodauth.*
+# The optional credential for private Go modules is passed as a BuildKit secret
+# from a file outside the build context (see the Dockerfiles). These lines are a
+# second guard, so that `COPY . .` does not put a stray copy into a layer.
+gomodauth*
 *.secret
+
+# Dependencies come from the module download, not from a local copy
 vendor/
 
 # Editor, agent and OS noise
@@ -51,10 +52,3 @@ Thumbs.db
 # Docker files themselves
 .dockerignore
 Dockerfile
-
-# BuildKit credential staging file (dependency-resolution.md §6). The canonical
-# Gitea module-credential pattern mounts these variables via
-# --mount=type=secret and the file is meant to live OUTSIDE the build context;
-# this line is the second line of defence, so that a copy landing in the tree
-# by accident can never be baked into a layer by a broad COPY.
-gomodauth*
