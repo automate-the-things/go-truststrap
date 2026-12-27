@@ -21,8 +21,8 @@ var (
 )
 
 const (
-	// cmdFetch and cmdShow are the subcommand verbs shared by the dane, noise
-	// and spki command groups.
+	// cmdFetch and cmdShow are the subcommand verbs shared by the dane and
+	// spki command groups.
 	cmdFetch = "fetch"
 	cmdShow  = "show"
 
@@ -44,11 +44,10 @@ var rootCmd = &cobra.Command{
 	Use:   "truststrap",
 	Short: "PKI trust bootstrap tool",
 	Long: `truststrap bootstraps PKI trust by securely retrieving CA certificate
-bundles using DANE, Noise, SPKI pinning, or direct HTTPS.
+bundles using DANE, SPKI pinning, or direct HTTPS.
 
 Methods:
   dane   - DNS-Based Authentication of Named Entities (RFC 6698)
-  noise  - Noise Protocol Framework (NK handshake pattern)
   spki   - Subject Public Key Info SHA-256 pinning
 
 The 'fetch' command tries all configured methods in priority order.
@@ -70,7 +69,6 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(fetchCmd)
 	rootCmd.AddCommand(daneCmd)
-	rootCmd.AddCommand(noiseCmd)
 	rootCmd.AddCommand(spkiCmd)
 	rootCmd.AddCommand(serveCmd)
 }
