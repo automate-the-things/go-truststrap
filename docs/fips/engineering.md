@@ -84,7 +84,7 @@ They are two different values. A caller that uses both layers must check both.
 | Setting | Kind | Effect |
 |---------|------|--------|
 | `-tags fips` | build tag | selects the `dh_fips.go` files |
-| `GOFIPS140` | build environment | selects the Go Cryptographic Module version |
+| `GOFIPS140` | build environment | selects the Go Cryptographic Module version; the gate runs with `v1.26.0` and with `latest` |
 | `GODEBUG=fips140=only` | run-time environment | the Go module refuses non-approved algorithms |
 
 The library has no FIPS option of its own.
