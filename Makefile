@@ -260,10 +260,12 @@ test-cli: ## Run CLI tests
 #
 # -race is deliberately omitted: this target answers "does anything on a tested
 # path use non-approved cryptography".
-FIPS_MODULES := v1.26.0 latest
-
+#
+# The two modules are written in the loop, not in a variable: a variable given on
+# the make command line replaces the Makefile's, and an empty one would make this
+# target pass without a build or a test.
 test-fips: ## Run build and unit tests in FIPS 140-3 only mode
-	@for module in $(FIPS_MODULES); do \
+	@for module in v1.26.0 latest; do \
 		printf "$(CYAN)GOFIPS140=%s: FIPS 140-3 (fips140=only) build...$(NC)\n" "$$module"; \
 		GOFIPS140=$$module GODEBUG=fips140=only $(GO) build -tags fips ./... || exit 1; \
 		printf "$(CYAN)GOFIPS140=%s: FIPS 140-3 (fips140=only) tests...$(NC)\n" "$$module"; \
