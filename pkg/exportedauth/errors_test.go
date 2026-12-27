@@ -53,6 +53,26 @@ func mustNotValidate(t testing.TB) ValidateFunc {
 	}
 }
 
+// The documentation states these values as numbers. The other tests take both
+// sides of a limit from its constant, so they do not hold its value.
+func TestDocumentedLimits(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		got, want int
+	}{
+		{"schemes of a Config", maxSchemes, 256},
+		{"contexts of a Connection", MaxContexts, 16384},
+		{"octets of a request", MaxRequestSize, 65536},
+		{"octets of an authenticator", MaxAuthenticatorSize, 262144},
+		{"octets of a request context", contextSize, 32},
+		{"bits of an RSA key", maxRSABits, 8192},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, test.got)
+		})
+	}
+}
+
 func TestNewConnectionFromExporter_OrderOfChecks(t *testing.T) {
 	failing := func(string, []byte, int) ([]byte, error) { return nil, io.ErrUnexpectedEOF }
 	long := slices.Repeat([]tls.SignatureScheme{p256}, maxSchemes+1)
