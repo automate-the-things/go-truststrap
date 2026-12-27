@@ -130,6 +130,45 @@ func TestGoBuildTags(t *testing.T) {
 	}
 }
 
+func TestGoBuildTagsCoverage(t *testing.T) {
+	// coverage runs `go test` twice: once per package and once for the whole
+	// module. Both must take the tags, or the two reports measure other code.
+	const (
+		perPackage  = "/$pkg.out -covermode=atomic ./pkg/$pkg/..."
+		wholeModule = "/coverage.out -covermode=atomic ./..."
+	)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string // what stands between `go test` and -count
+	}{
+		{"unset", nil, " test -count=1 "},
+		{"blank", []string{"GO_BUILD_TAGS=   "}, " test -count=1 "},
+		{"one tag", []string{"GO_BUILD_TAGS=a"}, " test -tags=a -count=1 "},
+		{"space separated", []string{"GO_BUILD_TAGS=a b"}, " test -tags=a,b -count=1 "},
+		{"comma separated", []string{"GO_BUILD_TAGS=a,b"}, " test -tags=a,b -count=1 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := dryRun(t, "coverage", tc.args...)
+			for _, end := range []string{perPackage, wholeModule} {
+				var found int
+				for line := range strings.Lines(out) {
+					if !strings.Contains(line, end) {
+						continue
+					}
+					found++
+					if !strings.Contains(line, tc.want) {
+						t.Errorf("want %q in %q", tc.want, line)
+					}
+				}
+				if found != 1 {
+					t.Errorf("%d commands hold %q, want 1:\n%s", found, end, out)
+				}
+			}
+		})
+	}
+}
+
 func TestGoBuildTagsInheritedFromTheEnvironment(t *testing.T) {
 	// GO_BUILD_TAGS ?= takes an exported value too; the suite drops it from
 	// its own environment and passes it here on purpose.
