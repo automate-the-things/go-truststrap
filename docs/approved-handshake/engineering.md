@@ -99,4 +99,4 @@ Tests in `pkg/p256proto`:
 | `protected_test.go`, `lifetime_test.go`, `lockedmemory_rlimit_linux_test.go` | Budget exhaustion, release on every path, kernel refusal |
 | `keys_test.go`, `keys_generate_test.go`, `persist_test.go` | Static-key construction, generation and encoding |
 
-`make test-fips` runs the suite with `-tags fips`, `GOFIPS140=latest` and `GODEBUG=fips140=only`.
+`make test-fips` runs the suite with `-tags fips` and `GODEBUG=fips140=only`, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest`.
