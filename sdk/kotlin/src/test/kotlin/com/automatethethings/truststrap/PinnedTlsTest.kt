@@ -63,7 +63,14 @@ class PinnedTlsTest {
             run(TrustStrapClient(TrustStrapConfig(spkiConfig = SPKIConfig(url, PinnedTls.spkiPin(server.certificate)))))
         }
 
-    private fun <T> withHttpsUrl(protocol: String, status: Int, body: ByteArray, run: (String) -> T): T {
+    /** [missing] is how many bytes the server announces and does not send. */
+    private fun <T> withHttpsUrl(
+        protocol: String,
+        status: Int,
+        body: ByteArray,
+        missing: Int = 0,
+        run: (String) -> T
+    ): T {
         val https = HttpsServer.create(InetSocketAddress(loopback, 0), 0)
         https.httpsConfigurator = object : HttpsConfigurator(server.serverContext()) {
             override fun configure(params: HttpsParameters) {
@@ -72,7 +79,7 @@ class PinnedTlsTest {
         }
         https.createContext("/v1/ca/bootstrap") { exchange ->
             exchange.use {
-                it.sendResponseHeaders(status, body.size.toLong())
+                it.sendResponseHeaders(status, body.size.toLong() + missing)
                 it.responseBody.write(body)
             }
         }
@@ -119,6 +126,15 @@ class PinnedTlsTest {
             val e = assertThrows<DirectException> { it.fetchWithMethod(BootstrapMethod.SPKI) }
             assertEquals(500, e.httpStatusCode)
             assertEquals("the bundle is over the limit", e.reason)
+        }
+    }
+
+    @Test
+    fun `a response that ends early is an error`() {
+        withHttpsUrl("TLSv1.3", 200, server.certificatePem.toByteArray(), missing = 100) { url ->
+            val config = SPKIConfig(url, PinnedTls.spkiPin(server.certificate))
+            val client = TrustStrapClient(TrustStrapConfig(spkiConfig = config))
+            assertThrows<DirectException> { client.fetchWithMethod(BootstrapMethod.SPKI) }
         }
     }
 
@@ -176,6 +192,35 @@ class PinnedTlsTest {
     fun `a malformed pin is refused`() {
         for (pin in listOf("", "aabb", "zz".repeat(32), "aa".repeat(33))) {
             assertThrows<ConfigException> { PinnedTls.socketFactory(pin) }
+        }
+    }
+
+    @Test
+    fun `a client identity is read whole or not at all`() {
+        val cert = server.certificatePem
+        val key = server.keyPem
+        val both = ClientIdentity.fromPem("# mine\r\n${cert.replace("\n", "\r\n")}\n$cert", "# mine\n$key# end")
+        assertEquals(2, both.certificateChain.size)
+        ClientIdentity.fromPem(cert.trimEnd(), key + cert)
+
+        val cut = cert.take(cert.length / 2)
+        val beginLine = cert.lineSequence().first()
+        for (broken in listOf(
+            cert + cut,
+            cert + cert.dropLast(3),
+            "$cert-----BEG",
+            "$cert$beginLine\n",
+            cert + cert.removePrefix(beginLine),
+            cut + "\n" + cert,
+            cert.trimEnd() + cert,
+            cert.replace("END CERTIFICATE", "END X509 CRL"),
+            cert.replaceFirst("\nMII", "\n!MII"),
+            TestIdentity.pem("CERTIFICATE", server.certificate.encoded + ByteArray(1))
+        )) {
+            assertThrows<ConfigException>(broken) { ClientIdentity.fromPem(broken, key) }
+        }
+        for (broken in listOf(key + key, key + cut, key.dropLast(3), key.replaceFirst("\nM", "\n!M"))) {
+            assertThrows<ConfigException> { ClientIdentity.fromPem(cert, broken) }
         }
     }
 

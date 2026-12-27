@@ -416,12 +416,15 @@ func selfSign(key crypto.Signer) (*x509.Certificate, error) {
 }
 
 // readCertificateFile reads a PEM certificate chain, the server's own
-// certificate first.
+// certificate first. A file with a PEM block that is cut off is an error.
 func readCertificateFile(path string) ([]*x509.Certificate, error) {
 	const op = "readCertificateFile"
 	data, err := os.ReadFile(path) //#nosec G304 -- the operator names the file
 	if err != nil {
 		return nil, err
+	}
+	if err := spkipin.CheckPEM(data); err != nil {
+		return nil, commandWrap(op, ErrInvalidInput, err)
 	}
 	var chain []*x509.Certificate
 	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
@@ -441,7 +444,8 @@ func readCertificateFile(path string) ([]*x509.Certificate, error) {
 }
 
 // readTLSKeyFile reads a PEM PKCS#8 private key through locked memory. A
-// missing file is an error that wraps os.ErrNotExist.
+// missing file is an error that wraps os.ErrNotExist. A file with a PEM block
+// that is cut off, or with a second key, is an error too. Certificates may follow the key.
 func readTLSKeyFile(path string) (key *tlsKey, err error) {
 	const op = "readTLSKeyFile"
 
@@ -475,13 +479,23 @@ func readTLSKeyFile(path string) (key *tlsKey, err error) {
 		default:
 			return readErr
 		}
-		block, _ := pem.Decode(b[:n])
+		if err := spkipin.CheckPEM(b[:n]); err != nil {
+			return commandWrap(op, ErrKeyFileMalformed, err)
+		}
+		block, rest := pem.Decode(b[:n])
 		if block == nil {
 			return commandFailure(op, ErrKeyFileMalformed, "no PEM block in the file")
 		}
 		if block.Type != pemTypePrivateKey {
 			enclave.Wipe(block.Bytes)
 			return commandFailure(op, ErrKeyFileMalformed, "want a PKCS#8 \"PRIVATE KEY\" block")
+		}
+		for next, after := pem.Decode(rest); next != nil; next, after = pem.Decode(after) {
+			enclave.Wipe(next.Bytes)
+			if next.Type == pemTypePrivateKey {
+				enclave.Wipe(block.Bytes)
+				return commandFailure(op, ErrKeyFileMalformed, "more than one private key in the file")
+			}
 		}
 		var keyErr error
 		key, keyErr = newTLSKey(block.Bytes)

@@ -199,6 +199,7 @@ val config = SPKIConfig(
 )
 ```
 
+- `ClientIdentity.fromPem` takes one or more certificates and exactly one PKCS#8 key. A PEM block that is cut off or damaged is a `ConfigException`.
 - `PinnedTls.spkiPin` computes a pin, and `PinnedTls.socketFactory` gives a one-sided pinned socket factory for your own connections. `PinnedTls.connect` opens a two-sided session.
 - With an identity, a server that does not ask for the client's certificate is refused with a `ClientCertificateNotRequestedException`.
 - `TlsExporter.channelBinding` returns the RFC 9266 value. The platform must offer it: Java 25 or later, or Android API level 31 or later. Elsewhere it throws `ExporterUnavailableException`.

@@ -244,3 +244,37 @@ func TestStart_KeyAloneIsRefused(t *testing.T) {
 	assert.Equal(t, []string{"a.key"}, fileNames(t, dir))
 	assertContent(t, keyFile, string(before))
 }
+
+// An identity file with a block that is cut off is refused, and so is a second
+// key. A comment is not.
+func TestLoadIdentity_ReadsWholeFilesOnly(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
+	require.NoError(t, start(certFile, keyFile))
+	cert, err := os.ReadFile(certFile)
+	require.NoError(t, err)
+	key, err := os.ReadFile(keyFile)
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		cert, key string
+		want      error
+	}{
+		"comments":              {"# mine\n" + string(cert) + "# end\n", "# mine\n" + string(key) + "# end\n", nil},
+		"certificate after key": {string(cert), string(key) + string(cert), nil},
+		"chain cut off":         {string(cert) + string(cert[:len(cert)/2]), string(key), ErrCertificateLoad},
+		"key cut off":           {string(cert), string(key[:len(key)-3]), ErrKeyLoad},
+		"text cut after key":    {string(cert), string(key) + string(cert[:len(cert)/2]), ErrKeyLoad},
+		"two keys":              {string(cert), string(key) + string(key), ErrKeyLoad},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(certFile, []byte(tc.cert), 0o600))
+			require.NoError(t, os.WriteFile(keyFile, []byte(tc.key), 0o600))
+			_, loaded, err := loadIdentity(certFile, keyFile)
+			if loaded != nil {
+				loaded.Destroy()
+			}
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
