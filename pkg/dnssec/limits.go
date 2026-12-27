@@ -16,9 +16,9 @@ const (
 	// maxQueries bounds the queries one lookup sends, in all, the queries
 	// that resolve a server's own name included.
 	maxQueries = 64
-	// maxDelegations bounds the zone cuts one walk follows below its
-	// starting servers, the cuts found inside one server's answers
-	// included.
+	// maxDelegations bounds the zone cuts one lookup follows, in all: those
+	// on the way to a CNAME target or to a server's own name, and those
+	// found inside one server's answers, included.
 	maxDelegations = 16
 	// maxRedirections bounds the CNAME records one lookup follows, in all,
 	// those followed to resolve a server's own name included.

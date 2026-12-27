@@ -85,6 +85,55 @@ func TestWalkLimits(t *testing.T) {
 	}
 }
 
+// The delegation limit is one lookup's: the walks to a CNAME target and to a
+// server's name go on with the count of the walk before.
+func TestDelegationLimitCoversTheLookup(t *testing.T) {
+	const ip = "127.0.0.3"
+	// chain returns n zones, each below the one before, the first directly
+	// under the root. record is added to www in the last.
+	chain := func(label string, n int, record string) (zones dnssectest.Zones) {
+		for i := range n {
+			origin := strings.Repeat(label+".", i+1)
+			zones = append(zones, dnssectest.NewZone(t, origin,
+				origin+" 60 IN NS ns.test.", "ns.test. 60 IN A 127.0.0.2", "www."+origin+" 60 IN "+record))
+		}
+		return zones
+	}
+	for _, tc := range []struct {
+		what, name string
+		zones      dnssectest.Zones
+		over       bool
+	}{
+		{"a CNAME target at the limit", "www." + strings.Repeat("a.", 8), slices.Concat(
+			chain("a", 8, "CNAME www."+strings.Repeat("b.", 8)), chain("b", 8, "A 192.0.2.1")), false},
+		{"a CNAME target over the limit", "www." + strings.Repeat("a.", 9), slices.Concat(
+			chain("a", 9, "CNAME www."+strings.Repeat("b.", 8)), chain("b", 8, "A 192.0.2.1")), true},
+		// One delegation to x., then the walks for the A and the AAAA records
+		// of its server.
+		{"a server's name under the limit", "www.x.", chain("s", 7, "A "+ip), false},
+		{"a server's name over the limit", "www.x.", chain("s", 8, "A "+ip), true},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			server := "www." + tc.zones[len(tc.zones)-1].Origin
+			root := dnssectest.NewZone(t, ".", ". 60 IN NS ns.test.", "x. 60 IN NS "+server)
+			n := dnssectest.NewNet(t, "127.0.0.2", ip)
+			n.Serve("127.0.0.2", append(dnssectest.Zones{root}, tc.zones...))
+			n.Serve(ip, dnssectest.NewZone(t, "x.", "x. 60 IN NS "+server, "www.x. 60 IN A 192.0.2.1"))
+			w := walkerAt(n, "127.0.0.2")
+			w.queryTimeout, w.lookupTime = 2*time.Second, 10*time.Second
+			res, err := w.lookup(t.Context(), tc.name, dns.TypeA)
+			if tc.over {
+				wantIndeterminate(t, res, err)
+				wantLimit(t, err, limitDelegations)
+				return
+			}
+			if err != nil || len(res.answer) != 1 {
+				t.Fatalf("result %+v with error %v, want one record", res, err)
+			}
+		})
+	}
+}
+
 // swapWords returns key with the 16-bit word of raw, its public key, at off
 // swapped with the first.
 func swapWords(key *dns.DNSKEY, raw []byte, off int) *dns.DNSKEY {
