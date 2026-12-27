@@ -71,8 +71,10 @@ type ResolverConfig struct {
 	// When empty, the system resolver from /etc/resolv.conf is used.
 	Server string
 
-	// UseTLS enables DNS-over-TLS (DoT). A Server given without a port uses
-	// port 853. When Server is empty, the port from /etc/resolv.conf is used.
+	// UseTLS enables DNS-over-TLS (DoT). A host name or IPv4 address in
+	// Server without a port uses port 853. An IPv6 address gets no default
+	// port: write it with brackets and a port, such as "[2001:db8::1]:853".
+	// When Server is empty, the port from /etc/resolv.conf is used.
 	UseTLS bool
 
 	// TLSServerName is the TLS Server Name Indication (SNI) value

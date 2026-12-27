@@ -623,6 +623,11 @@ func TestNewResolver_ServerPortParsing(t *testing.T) {
 		{"plain_with_port", "8.8.8.8:5353", false, "8.8.8.8:5353"},
 		{"tls_no_port", "dns.google", true, "dns.google:853"},
 		{"tls_with_port", "dns.google:8853", true, "dns.google:8853"},
+		{"tls_ipv4_no_port", "8.8.8.8", true, "8.8.8.8:853"},
+		{"tls_ipv6_with_port", "[2001:db8::1]:853", true, "[2001:db8::1]:853"},
+		// An IPv6 address gets no default port, as ResolverConfig.UseTLS says.
+		{"tls_ipv6_no_port", "2001:db8::1", true, "2001:db8::1"},
+		{"tls_ipv6_brackets_no_port", "[2001:db8::1]", true, "[2001:db8::1]"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
