@@ -131,6 +131,10 @@ GOBENCH     := $(GO) test -bench=. -benchmem -count=1
 # could only ever fetch a linter a major version behind the gate.
 GOLANGCI_LINT_VERSION := v2.14.0
 
+# The generator of the release SBOMs (#126). An exact release: the SBOMs are
+# published, so the tool that writes them does not change unreviewed.
+CYCLONEDX_GOMOD_VERSION := v1.12.0
+
 # Docker
 DOCKER            := docker
 DOCKER_IMAGE      := $(PROJECT)
@@ -172,7 +176,7 @@ GOSEC_EXCLUDE := G115,G304,G402
 	install-tools install-gosec install-govulncheck install-trivy install-shellcheck \
 	docker-build docker-run \
 	version bump-major bump-minor bump-patch \
-	release release-binaries help
+	release release-binaries sbom sbom-image test-sbom test-sbom-image install-cyclonedx-gomod help
 
 ## ============================================================================
 ## Build
@@ -731,7 +735,12 @@ install-shellcheck: ## Install shellcheck for actionlint's SC* rules (pinned, ch
 	"$$install_dir/shellcheck" --version | sed -n '2p'; \
 	echo "shellcheck $$version installed at $$install_dir/shellcheck"
 
-install-tools: install-gosec install-govulncheck install-trivy install-shellcheck ## Install all development/security tools
+install-cyclonedx-gomod: ## Install cyclonedx-gomod, the SBOM generator (pinned)
+	@printf "$(CYAN)Installing cyclonedx-gomod $(CYCLONEDX_GOMOD_VERSION)...$(NC)\n"
+	@$(GO) install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@$(CYCLONEDX_GOMOD_VERSION)
+	@printf "$(GREEN)cyclonedx-gomod installed$(NC)\n"
+
+install-tools: install-gosec install-govulncheck install-trivy install-shellcheck install-cyclonedx-gomod ## Install all development/security tools
 	@printf "$(CYAN)Installing golangci-lint...$(NC)\n"
 	@if ! command -v golangci-lint >/dev/null 2>&1 && ! [ -x "$$HOME/go/bin/golangci-lint" ]; then \
 		$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
@@ -804,6 +813,49 @@ release-binaries: ## Build release binaries for all platforms
 	@$(GO_ENV) GOOS=windows GOARCH=amd64 $(GO) build $(LDFLAGS) -o dist/truststrap-windows-amd64.exe ./cmd/truststrap
 	@$(GO_ENV) GOOS=windows GOARCH=arm64 $(GO) build $(LDFLAGS) -o dist/truststrap-windows-arm64.exe ./cmd/truststrap
 	@printf "$(GREEN)Release binaries built in dist/$(NC)\n"
+
+# ---- release SBOMs (#126) ----
+#
+# release.yml calls these two targets, and `make test-sbom` and
+# `make test-sbom-image` run them on real artifacts and check the result with
+# the release gate (internal/releasesbom). docs/sbom/user.md names the files.
+#
+# The binary's version is given with its "v": the generator looks the module up
+# under it, and a Go module version has one. The module's own version comes from
+# the checkout's tag, so outside a tagged checkout its SBOM may state none, and
+# the release gate refuses it.
+SBOM_DIST     ?= dist
+SBOM_PLATFORM ?= linux/amd64
+
+sbom: ## Write the SBOM of the module and of every binary in SBOM_DIST
+	@printf "$(CYAN)Writing SBOMs to $(SBOM_DIST)...$(NC)\n"
+	@set -eu; \
+	gen=$$(command -v cyclonedx-gomod 2>/dev/null || echo "$$($(GO) env GOPATH)/bin/cyclonedx-gomod"); \
+	[ -x "$$gen" ] || { echo "error: cyclonedx-gomod is required: make install-cyclonedx-gomod" >&2; exit 1; }; \
+	mkdir -p "$(SBOM_DIST)"; \
+	"$$gen" mod -json -licenses -output "$(SBOM_DIST)/truststrap-module.cdx.json" .; \
+	for bin in "$(SBOM_DIST)"/truststrap-*; do \
+		case "$$bin" in *.cdx.json) continue ;; esac; \
+		"$$gen" bin -json -licenses -version "v$(BUILD_VERSION)" -output "$$bin.cdx.json" "$$bin"; \
+	done
+	@printf "$(GREEN)SBOMs written$(NC)\n"
+
+sbom-image: ## Write the SBOM of a container image (IMAGE=<ref> SBOM_PLATFORM=<os>/<arch>)
+	@test -n "$(IMAGE)" || { echo "error: IMAGE is required" >&2; exit 2; }
+	@printf "$(CYAN)Writing the SBOM of $(IMAGE) for $(SBOM_PLATFORM)...$(NC)\n"
+	@set -eu; \
+	trivy=$$(command -v trivy 2>/dev/null || echo "$(TRIVY_INSTALL_DIR)/trivy"); \
+	[ -x "$$trivy" ] || { $(TRIVY_MISSING_HINT); }; \
+	mkdir -p "$(SBOM_DIST)"; \
+	"$$trivy" image --format cyclonedx --scanners license --platform "$(SBOM_PLATFORM)" \
+		--output "$(SBOM_DIST)/truststrap-image-$(subst /,-,$(SBOM_PLATFORM)).cdx.json" "$(IMAGE)"
+	@printf "$(GREEN)Image SBOM written$(NC)\n"
+
+test-sbom: ## Test the SBOM recipe on real binaries (needs cyclonedx-gomod)
+	@$(GO) test -count=1 -tags=sbomtool -run '^TestTheSBOMRecipe' ./internal/releasesbom/
+
+test-sbom-image: ## Test the image SBOM recipe on the built image (needs Docker, trivy and cyclonedx-gomod)
+	@$(GO) test -count=1 -tags=sbomimage -timeout=20m -run '^TestTheImageSBOMRecipe' ./internal/releasesbom/
 
 ## ============================================================================
 ## Help
