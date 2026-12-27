@@ -3,6 +3,14 @@
 
 //go:build integration
 
+// Package integration runs the truststrap CLI end to end: against a CoreDNS
+// server, against HTTPS servers inside the test process, and against
+// `truststrap serve`. The zone is not signed, so the suite does not cover DNSSEC.
+//
+// The files have the integration build tag, so a plain `go test ./...` leaves
+// them out. `make integration-test` runs the suite in a container and needs only
+// Docker. `make integration-test-host` runs it on the host and needs coredns on
+// PATH and TCP and UDP port 1053 free.
 package integration
 
 import (
@@ -22,16 +30,16 @@ import (
 	"time"
 )
 
-// Global state populated by TestMain.
+// Package state that TestMain sets before the tests run.
 var (
 	projectRoot string
 	cliBinary   string
 	testdataDir string
 
-	// Expected CA bundle PEM loaded once in TestMain.
+	// The generated ca.pem, which every fetch must return.
 	expectedCABundle []byte
 
-	// Metadata loaded from metadata.env.
+	// Values that loadMetadata reads from metadata.env.
 	metaNoisePublicKey string
 	metaSPKIPin        string
 	metaDANEEEHash     string
@@ -40,17 +48,19 @@ var (
 	metaHTTPSPort      string
 	metaHostname       string
 
-	// CoreDNS process managed by TestMain.
+	// CoreDNS process that TestMain starts and stops.
 	corednsCmd *exec.Cmd
 )
 
-// TestMain orchestrates integration test infrastructure:
-// 1. Locate project root and CLI binary
-// 2. Generate fresh fixtures into a temporary directory
-// 3. Load metadata and CA bundle
-// 4. Start CoreDNS
-// 5. Run tests
-// 6. Tear down CoreDNS
+// TestMain prepares what the tests share, runs them and cleans up:
+//  1. Find the project root, and build the CLI if bin/truststrap does not exist
+//  2. Generate new fixtures in a temporary directory
+//  3. Load the metadata and the CA bundle
+//  4. Start CoreDNS and wait until it accepts connections
+//  5. Run the tests
+//  6. Stop CoreDNS and remove the temporary directory
+//
+// It exits with an error, before any test runs, if one of the steps 1 to 4 fails.
 func TestMain(m *testing.M) {
 	var err error
 
@@ -62,7 +72,8 @@ func TestMain(m *testing.M) {
 
 	cliBinary = filepath.Join(projectRoot, "bin", "truststrap")
 
-	// Build CLI if not present.
+	// Build the CLI only if it is missing. An existing binary is used as it is,
+	// even if it is older than the source; the make targets build it first.
 	if _, err := os.Stat(cliBinary); os.IsNotExist(err) {
 		fmt.Println("==> Building CLI binary...")
 		cmd := exec.Command("make", "build-cli")
@@ -75,8 +86,8 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	// Generate a fresh PKI, Noise key and DNS zone for this run, in a
-	// directory nobody else writes to (fixtures_test.go).
+	// Generate a new PKI, Noise key and DNS zone for this run, in a new
+	// temporary directory.
 	testdataDir, err = os.MkdirTemp("", "truststrap-integration-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ERROR: creating the fixture directory: %v\n", err)
@@ -104,11 +115,9 @@ func TestMain(m *testing.M) {
 		fail("reading CA bundle: %v", err)
 	}
 
-	// The suite needs a real CoreDNS to serve the TLSA records the DANE
-	// resolver validates. Say so plainly rather than failing later inside
-	// exec.Start with a bare "file not found": this suite ran green on one
-	// workstation and nowhere else precisely because the dependency was
-	// implicit. `make integration-test` builds an image that has it.
+	// The DANE tests look up TLSA records from CoreDNS. Check for the binary
+	// here, so that the message says what is missing and how to run the suite
+	// without installing it.
 	if _, err := exec.LookPath("coredns"); err != nil {
 		fmt.Fprintln(os.Stderr, "ERROR: coredns is not on PATH.")
 		fmt.Fprintln(os.Stderr, "  The integration suite drives a real CoreDNS instance.")
@@ -153,7 +162,7 @@ func TestMain(m *testing.M) {
 // ---------------------------------------------------------------------------
 
 func TestVersion(t *testing.T) {
-	// Read the VERSION file to know what to expect.
+	// The Makefile builds the version in the VERSION file into the CLI.
 	versionData, err := os.ReadFile(filepath.Join(projectRoot, "VERSION"))
 	if err != nil {
 		t.Fatalf("reading VERSION file: %v", err)
@@ -228,19 +237,20 @@ func TestNoiseServeAndFetch(t *testing.T) {
 
 	serverPubKey, listenAddr := startNoiseServer(t, caFile, noiseKeyFile)
 
-	// Verify the server public key matches the metadata (same key file).
+	// The server must log the public key that `noise show` printed for the same
+	// key file when the fixtures were made.
 	if serverPubKey != metaNoisePublicKey {
 		t.Fatalf("server public key does not match metadata:\n  got:  %s\n  want: %s",
 			serverPubKey, metaNoisePublicKey)
 	}
 
-	// Fetch the CA bundle via real Noise_NK encrypted channel.
+	// Fetch the CA bundle over the Noise_NK encrypted channel.
 	fetchOut := runCLIMustSucceed(t, "--debug", "noise", "fetch",
 		"--server-addr", listenAddr,
 		"--server-key", serverPubKey,
 	)
 
-	// Validate the fetched PEM is byte-identical to the CA bundle.
+	// The fetched PEM must be the CA bundle.
 	assertBundleMatchesCA(t, fetchOut, "noise fetch")
 
 	// Parse and validate the PEM is a real X.509 certificate.
@@ -278,7 +288,7 @@ func TestDANEShow(t *testing.T) {
 		t.Errorf("expected exactly 2 records in dane show output:\n%s", stdout)
 	}
 
-	// Verify the exact hash data matches what the fixtures computed.
+	// Verify the output contains both hashes that the fixtures computed.
 	if !strings.Contains(stdout, metaDANEEEHash) {
 		t.Errorf("dane show output missing DANE-EE hash %s:\n%s", metaDANEEEHash, stdout)
 	}
@@ -317,10 +327,9 @@ func TestDANEGenerate(t *testing.T) {
 		t.Fatalf("expected TLSA 2 1 1 record in output:\n%s", stdout)
 	}
 
-	// The DANE-TA SPKI hash of the server cert should NOT match the DANE-TA
-	// hash from metadata (which is from the CA cert). They are different certs.
-	// But the hash in the output IS the SPKI hash of the server cert, which
-	// should match the DANE-EE hash (same cert, same SPKI, same algo).
+	// The record has usage 2 (DANE-TA), but it is made from the server
+	// certificate, so its data is the server's SPKI hash. The fixtures keep that
+	// hash as the DANE-EE hash; their DANE-TA hash is the one of the CA.
 	if !strings.Contains(stdout, metaDANEEEHash) {
 		t.Fatalf("DANE generate hash does not match expected server SPKI hash %s:\n%s",
 			metaDANEEEHash, stdout)
@@ -359,7 +368,7 @@ func TestDANEGenerateAll(t *testing.T) {
 		}
 	}
 
-	// Verify each line has the correct DNS name.
+	// Verify each line starts with the correct DNS name and record type.
 	for i, line := range lines {
 		if !strings.HasPrefix(line, "_8443._tcp.example.com. IN TLSA") {
 			t.Errorf("line %d has wrong format: %s", i+1, line)
@@ -391,7 +400,8 @@ func TestDANEVerifyServerCert(t *testing.T) {
 		t.Fatalf("expected successful verification:\n%s", stdout)
 	}
 
-	// Verify cert subject is displayed.
+	// The host name must be in the output. This does not prove that the subject
+	// is shown, because the heading of the record list has the same name.
 	if !strings.Contains(stdout, "example.com") {
 		t.Errorf("expected example.com in certificate subject:\n%s", stdout)
 	}
@@ -428,14 +438,14 @@ func TestDANEVerifyCACert(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI: dane verify (negative test: wrong cert must fail)
+// CLI: dane verify (negative test: the wrong certificate must fail)
 // ---------------------------------------------------------------------------
 
 func TestDANEVerifyMismatch(t *testing.T) {
 	dnsServer := "127.0.0.1:" + metaDNSPort
 
 	// Port 8443 has DANE-EE (server cert hash).
-	// Verify with CA cert — should FAIL because the SPKI hash won't match.
+	// Verifying the CA cert against it must fail, because the SPKI hash differs.
 	caCert := filepath.Join(testdataDir, "ca.pem")
 	_, stderr, err := runCLI(t, "dane", "verify",
 		"--hostname", metaHostname,
@@ -448,7 +458,8 @@ func TestDANEVerifyMismatch(t *testing.T) {
 		t.Fatal("dane verify with wrong cert should have failed but succeeded")
 	}
 
-	// Verify the error indicates verification failure.
+	// The CLI also reports a failed TLSA lookup as "verification failed", so this
+	// text alone does not show that the hashes were compared.
 	if !strings.Contains(stderr, "verification failed") {
 		t.Fatalf("expected 'verification failed' in error output:\n%s", stderr)
 	}
@@ -464,12 +475,15 @@ func TestDANEFetch(t *testing.T) {
 	keyFile := filepath.Join(testdataDir, "server.key")
 	caFile := filepath.Join(testdataDir, "ca.pem")
 
-	// Start a real HTTPS server serving the CA bundle with real TLS cert.
+	// Start an HTTPS server that has the server certificate and serves the CA
+	// bundle.
 	serverURL := startHTTPSServer(t, certFile, keyFile, caFile)
 
 	// DANE fetch: resolves TLSA records from CoreDNS, then connects to the
 	// HTTPS server and verifies the TLS certificate against the TLSA records.
-	// Port 8443 in DNS has DANE-EE (3 1 1) matching the server cert SPKI.
+	// Port 8443 in DNS has DANE-EE (3 1 1) matching the server cert SPKI. The
+	// port selects the TLSA record only; --server-url gives the address to
+	// connect to, which has another port.
 	stdout := runCLIMustSucceed(t, "--debug", "dane", "fetch",
 		"--hostname", metaHostname,
 		"--port", "8443",
@@ -477,7 +491,7 @@ func TestDANEFetch(t *testing.T) {
 		"--server-url", serverURL,
 	)
 
-	// Validate fetched bundle is byte-identical to the CA.
+	// The fetched bundle must be the CA bundle.
 	assertBundleMatchesCA(t, stdout, "dane fetch")
 
 	// Parse PEM and verify it's a valid CA certificate.
@@ -514,7 +528,7 @@ func TestSPKIShow(t *testing.T) {
 		t.Fatalf("SPKI pin is %d bytes, expected 32", len(pinBytes))
 	}
 
-	// Verify Subject and Issuer are displayed.
+	// Verify Subject and Issuer are displayed, and the host name with them.
 	if !strings.Contains(stdout, "Subject:") {
 		t.Error("missing Subject field in spki show output")
 	}
@@ -535,7 +549,7 @@ func TestSPKIFetch(t *testing.T) {
 	keyFile := filepath.Join(testdataDir, "server.key")
 	caFile := filepath.Join(testdataDir, "ca.pem")
 
-	// Start a real HTTPS server with real TLS.
+	// Start an HTTPS server that has the server certificate.
 	serverURL := startHTTPSServer(t, certFile, keyFile, caFile)
 
 	// SPKI fetch: connects to the HTTPS server and verifies the TLS
@@ -545,7 +559,7 @@ func TestSPKIFetch(t *testing.T) {
 		"--pin", metaSPKIPin,
 	)
 
-	// Validate fetched bundle is byte-identical to the CA.
+	// The fetched bundle must be the CA bundle.
 	assertBundleMatchesCA(t, stdout, "spki fetch")
 
 	// Parse PEM and verify it's a valid CA certificate.
@@ -589,7 +603,7 @@ func TestAutoFetchDANE(t *testing.T) {
 	keyFile := filepath.Join(testdataDir, "server.key")
 	caFile := filepath.Join(testdataDir, "ca.pem")
 
-	// Start a real HTTPS server.
+	// Start an HTTPS server that has the server certificate.
 	serverURL := startHTTPSServer(t, certFile, keyFile, caFile)
 
 	// Auto-fetch with dane-only method order.
@@ -617,7 +631,7 @@ func TestAutoFetchSPKI(t *testing.T) {
 	keyFile := filepath.Join(testdataDir, "server.key")
 	caFile := filepath.Join(testdataDir, "ca.pem")
 
-	// Start a real HTTPS server.
+	// Start an HTTPS server that has the server certificate.
 	serverURL := startHTTPSServer(t, certFile, keyFile, caFile)
 
 	// Auto-fetch with spki-only method order.
@@ -643,7 +657,7 @@ func TestOutputToFile(t *testing.T) {
 	keyFile := filepath.Join(testdataDir, "server.key")
 	caFile := filepath.Join(testdataDir, "ca.pem")
 
-	// Start a real HTTPS server.
+	// Start an HTTPS server that has the server certificate.
 	serverURL := startHTTPSServer(t, certFile, keyFile, caFile)
 
 	outFile := filepath.Join(t.TempDir(), "fetched-ca.pem")
@@ -661,7 +675,7 @@ func TestOutputToFile(t *testing.T) {
 		t.Fatalf("output file not written: %v", err)
 	}
 
-	// Verify it matches the CA bundle.
+	// Verify it matches the CA bundle, apart from white space at either end.
 	if strings.TrimSpace(string(data)) != strings.TrimSpace(string(expectedCABundle)) {
 		t.Fatalf("output file content does not match CA bundle:\n  got length: %d\n  want length: %d",
 			len(data), len(expectedCABundle))
@@ -701,7 +715,8 @@ func runCLI(t *testing.T, args ...string) (string, string, error) {
 	return stdout.String(), stderrStr, err
 }
 
-// runCLIMustSucceed executes the CLI and fails the test if it returns an error.
+// runCLIMustSucceed executes the CLI and returns its stdout. It fails the test if
+// the CLI returns an error.
 func runCLIMustSucceed(t *testing.T, args ...string) string {
 	t.Helper()
 	stdout, stderr, err := runCLI(t, args...)
@@ -711,9 +726,10 @@ func runCLIMustSucceed(t *testing.T, args ...string) string {
 	return stdout
 }
 
-// startHTTPSServer starts a real HTTPS server that serves the CA bundle
-// at /v1/ca/bootstrap using real TLS with the test certificates.
-// Returns the server URL (https://host:port).
+// startHTTPSServer starts an HTTPS server in the test process, on a free port of
+// 127.0.0.1, that serves the CA bundle at /v1/ca/bootstrap. It presents only the
+// certificate in certFile. The server stops when the test ends.
+// Returns the server URL (https://127.0.0.1:port).
 func startHTTPSServer(t *testing.T, certFile, keyFile, caBundleFile string) string {
 	t.Helper()
 
@@ -758,8 +774,9 @@ func startHTTPSServer(t *testing.T, certFile, keyFile, caBundleFile string) stri
 	return "https://" + addr
 }
 
-// startNoiseServer starts a real truststrap serve subprocess and waits for it
-// to be ready. Returns the server's public key and listen address.
+// startNoiseServer starts `truststrap serve` as a subprocess and waits until it
+// accepts connections. The subprocess is killed when the test ends. Returns the
+// public key that the server logs and its listen address.
 func startNoiseServer(t *testing.T, caFile, noiseKeyFile string) (pubKey, addr string) {
 	t.Helper()
 
@@ -787,8 +804,9 @@ func startNoiseServer(t *testing.T, caFile, noiseKeyFile string) (pubKey, addr s
 	})
 
 	// Read stderr to find the public key and readiness message (slog text format).
-	// slog output: time=... level=INFO msg="server public key" key=<hex>
-	//              time=... level=INFO msg=listening addr=<addr>
+	// The public key is logged at debug level, so the server needs --debug:
+	//   time=... level=DEBUG source=... msg="server public key" key=<hex>
+	//   time=... level=INFO source=... msg=listening addr=<addr>
 	scanner := bufio.NewScanner(stderrPipe)
 	var serverPubKey string
 	ready := false
@@ -825,8 +843,8 @@ func startNoiseServer(t *testing.T, caFile, noiseKeyFile string) (pubKey, addr s
 	return serverPubKey, listenAddr
 }
 
-// assertBundleMatchesCA verifies the CLI output is byte-identical to the
-// expected CA bundle PEM.
+// assertBundleMatchesCA fails the test if the CLI output is not the expected CA
+// bundle PEM. White space at the start and the end is ignored.
 func assertBundleMatchesCA(t *testing.T, stdout, context string) {
 	t.Helper()
 	if strings.TrimSpace(stdout) != strings.TrimSpace(string(expectedCABundle)) {
@@ -836,7 +854,7 @@ func assertBundleMatchesCA(t *testing.T, stdout, context string) {
 }
 
 // parsePEMCertificate decodes PEM data and parses the first certificate.
-// Fails the test if the data is not a valid PEM-encoded X.509 certificate.
+// Fails the test if the first PEM block is not a valid X.509 certificate.
 func parsePEMCertificate(t *testing.T, data []byte) *x509.Certificate {
 	t.Helper()
 	block, _ := pem.Decode(data)
@@ -867,7 +885,8 @@ func waitForPort(addr string, timeout time.Duration) error {
 	return fmt.Errorf("port %s not ready after %v", addr, timeout)
 }
 
-// findFreePort binds to :0, closes the listener, and returns the assigned port.
+// findFreePort listens on port 0 of 127.0.0.1, closes the listener, and returns
+// the port that the system assigned.
 func findFreePort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -879,7 +898,8 @@ func findFreePort(t *testing.T) int {
 	return port
 }
 
-// extractValue finds a line containing the prefix and returns the text after it.
+// extractValue returns the text after prefix on the first line that contains it,
+// without surrounding white space. Fails the test if no line does.
 func extractValue(t *testing.T, output, prefix string) string {
 	t.Helper()
 	for _, line := range strings.Split(output, "\n") {
@@ -892,7 +912,8 @@ func extractValue(t *testing.T, output, prefix string) string {
 }
 
 // extractSlogValue extracts the value for a given key from a slog text-format
-// log line. Handles both quoted ("value with spaces") and unquoted values.
+// log line, or "" if the key is not there. Handles both quoted ("value with
+// spaces") and unquoted values, but not escaped quotes inside a value.
 func extractSlogValue(line, key string) string {
 	needle := " " + key + "="
 	idx := strings.Index(line, needle)
@@ -918,7 +939,8 @@ func extractSlogValue(line, key string) string {
 	return strings.TrimSpace(rest)
 }
 
-// loadMetadata parses a KEY=VALUE file into global metadata variables.
+// loadMetadata parses a KEY=VALUE file into the meta variables. It returns an
+// error if one of them has no value.
 func loadMetadata(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -950,7 +972,7 @@ func loadMetadata(path string) error {
 		}
 	}
 
-	// Validate required values.
+	// Every key is required.
 	for key, ptr := range vars {
 		if *ptr == "" {
 			return fmt.Errorf("missing required metadata key: %s", key)
@@ -960,7 +982,8 @@ func loadMetadata(path string) error {
 	return nil
 }
 
-// findProjectRoot walks up from the current directory to find go.mod.
+// findProjectRoot returns the nearest directory with a go.mod file, from the
+// current directory upwards.
 func findProjectRoot() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
