@@ -252,12 +252,12 @@ Settings are command-line flags; the [CLI reference](docs/cli/cli.md) lists them
 | `TRUSTSTRAP_SERVE_LISTEN` | Listen address of `truststrap serve` | `:8445` | No | Process environment |
 | `TRUSTSTRAP_BUNDLE_FILE` | CA bundle to serve, passed as `--bundle-file` | `/etc/truststrap/ca-bundle.pem` | With the systemd unit | Unit's environment file |
 | `TRUSTSTRAP_KEY_FILE` | Noise static key file, passed as `--key-file` | `/etc/truststrap/noise.key` | With the systemd unit | Unit's environment file |
-| `TRUSTSTRAP_LISTEN` | Listen address, passed as `--listen` | `:8445` | With the systemd unit | Unit's environment file |
+| `TRUSTSTRAP_LISTEN` | Listen address, passed as `--listen` | `:8445` | No | Unit's environment file |
 | `TRUSTSTRAP_MAX_CONNECTIONS` | Concurrent connection limit, passed as `--max-connections` | `100` | With the systemd unit | Unit's environment file |
-| `TRUSTSTRAP_LOG_FORMAT` | `text` or `json`, passed as `--log-format` | `text` | With the systemd unit | Unit's environment file |
+| `TRUSTSTRAP_LOG_FORMAT` | `text` or `json`, passed as `--log-format` | `text` | No | Unit's environment file |
 | `LABSTRINGS_PATTERNS` | Absolute path of the [patterns file](docs/public-releasability/engineering.md#the-patterns-file) for the public-releasability test | None; the content check then has no patterns | No | Developer or CI environment |
 
-The process itself reads only `TRUSTSTRAP_SERVE_LISTEN`. The systemd unit expands the other `TRUSTSTRAP_` variables into flags; their defaults are the values in [`init/truststrap.env`](init/truststrap.env). The listen address can also come from `serve.listen` in `truststrap.yaml`. The precedence is flag, environment, file, default. See [Configuration sources](docs/cli/cli.md#configuration-sources).
+Of these, `truststrap` itself reads only `TRUSTSTRAP_SERVE_LISTEN`. Shell completion also reads [`TRUSTSTRAP_COMPLETION_DESCRIPTIONS`](docs/cli/cli.md#truststrap-completion). The systemd unit expands the other `TRUSTSTRAP_` variables in the table into flags; their defaults are the values in [`init/truststrap.env`](init/truststrap.env). The listen address can also come from `serve.listen` in `truststrap.yaml`. The precedence is flag, environment, file, default. See [Configuration sources](docs/cli/cli.md#configuration-sources).
 
 ## Bootstrap Methods
 
@@ -371,8 +371,8 @@ pkg/noiseproto/              Noise Protocol Framework primitives
   errors.go                  Package doc and sentinel errors
 
 pkg/noiseproto/bootstrap/    Bootstrap server and client for both suites
-  server.go                  TCP server with NK handshake + rate limiting
-  client.go                  TCP client with NK handshake
+  server.go                  TCP server for both handshakes, with rate limiting
+  client.go                  TCP client for both handshakes
   handler.go                 Request dispatch and CA bundle serving
   config.go                  ServerConfig, ClientConfig, BundleProvider interface
   negotiation.go             Per-connection suite selection (Noise_NK or P-256), FIPS probe
@@ -391,6 +391,14 @@ pkg/p256proto/               TSBOOT1_P256_AESGCM_SHA256, the FIPS-approved hands
   symmetric.go               Transcript hash and HKDF key schedule
   transport.go               Post-handshake Transport (Seal/Open)
   protected.go               go-enclave seam: budgeted locked-memory allocation
+  errors.go                  Sentinel errors for the package
+
+pkg/exportedauth/            Exported authenticators for TLS 1.3 connections (RFC 9261)
+  connection.go              Package doc, Config, Connection and its exporter keys
+  request.go                 Makes requests and verifies the answers
+  authenticator.go           Reads a peer's request and answers or declines it
+  messages.go                Handshake message encoding and parsing, size limits
+  scheme.go                  Signature schemes, signing and signature checks
   errors.go                  Sentinel errors for the package
 
 pkg/spkipin/                 SPKI pin computation and verification
@@ -466,7 +474,7 @@ assets/                      logo.svg, the project logo
 | `make test-fips` | Runs the build and unit tests in FIPS 140-3 only mode |
 | `make integration-test` | Runs the integration suite in a container; needs Docker |
 | `make test-sdk-kotlin` | Builds and tests the Kotlin SDK with the host's Gradle (>= 9) |
-| `make coverage` | Fails if a library package is below 90% coverage |
+| `make coverage` | Fails if `dane`, `noiseproto`, `p256proto`, `spkipin` or `truststrap` is below 90% coverage |
 | `make lint` | Runs golangci-lint and actionlint; needs shellcheck |
 | `make security` | Runs gosec, govulncheck, `go mod verify` and trivy |
 | `make ci-local` | Runs the format, vet, lint, security, build, unit test, release-recipe and coverage steps |
