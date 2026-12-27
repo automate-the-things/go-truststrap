@@ -57,8 +57,8 @@ func verifyRRSIG(sig *dns.RRSIG, key *dns.DNSKEY, rrset []dns.RR, now time.Time)
 	h := rrset[0].Header()
 	owner := dns.CanonicalName(h.Name)
 	fail := func(format string, a ...any) error {
-		lead := []any{owner, dns.TypeToString[h.Rrtype], sig.SignerName, sig.KeyTag}
-		return fmt.Errorf("dnssec: rrsig over %s %s by %s tag %d: "+format, append(lead, a...)...)
+		args := append([]any{owner, dns.TypeToString[h.Rrtype], sig.SignerName, sig.KeyTag}, a...)
+		return fmt.Errorf("dnssec: rrsig over %s %s by %s tag %d: "+format, args...)
 	}
 	for _, rr := range rrset[1:] {
 		if !ownerIs(rr, owner) || rr.Header().Rrtype != h.Rrtype || rr.Header().Class != h.Class {
@@ -131,10 +131,10 @@ func ownerLabels(owner string) int {
 // owner has more labels than the signature counts is signed under the
 // wildcard it was expanded from.
 func signedData(sig *dns.RRSIG, rrset []dns.RR) ([]byte, error) {
-	head := dns.Copy(sig).(*dns.RRSIG)
+	head := *sig
 	head.Signature = ""
 	head.SignerName = dns.CanonicalName(head.SignerName)
-	out, err := rdata(head)
+	out, err := rdata(&head)
 	if err != nil {
 		return nil, fmt.Errorf("pack the signature's fields: %w", err)
 	}

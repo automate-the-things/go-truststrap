@@ -203,7 +203,7 @@ func TestWalkFollowsTwoDelegations(t *testing.T) {
 		t.Fatalf("lookup: %v", err)
 	}
 	wantAddress(t, res, "192.0.2.1")
-	var zones []string
+	zones := make([]string, 0, len(res.cuts))
 	for _, c := range res.cuts {
 		zones = append(zones, c.zone)
 	}
@@ -329,7 +329,7 @@ func TestWalkRefusesBadName(t *testing.T) {
 
 // cutZones returns the zones a lookup's last walk passed through, in order.
 func cutZones(res *walkResult) string {
-	var zones []string
+	zones := make([]string, 0, len(res.cuts))
 	for _, c := range res.cuts {
 		zones = append(zones, c.zone)
 	}
@@ -412,7 +412,7 @@ func TestWalkAsksADeadServerOnce(t *testing.T) {
 	))
 	dead := &counted{h: silent{}}
 	n.serve("127.0.0.3", dead)
-	var zones multiZone
+	zones := make(multiZone, 0, 4)
 	for _, z := range []string{"dead.", "a.dead.", "b.a.dead.", "c.b.a.dead."} {
 		zones = append(zones, newTestZone(t, z, z+" 3600 IN NS ns1.dead.", z+" 3600 IN NS ns2.dead.",
 			"www."+z+" 3600 IN A 192.0.2.20"))
@@ -466,7 +466,7 @@ func TestWalkAsksTheChildsServerBesideSixParentServers(t *testing.T) {
 		"ns.low.six. 3600 IN A 127.0.0.9",
 		"www.low.six. 3600 IN A 192.0.2.22",
 	)
-	var delegation []string
+	delegation := make([]string, 0, 2*len(parents))
 	for i, ip := range parents {
 		ns := "ns" + string(rune('1'+i)) + ".six."
 		delegation = append(delegation, "six. 3600 IN NS "+ns, ns+" 3600 IN A "+ip)
