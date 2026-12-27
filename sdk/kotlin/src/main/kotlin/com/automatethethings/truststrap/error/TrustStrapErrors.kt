@@ -1,5 +1,6 @@
 package com.automatethethings.truststrap.error
 
+import com.automatethethings.truststrap.PinHash
 import com.automatethethings.truststrap.config.BootstrapMethod
 
 sealed class TrustStrapException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -33,8 +34,20 @@ class BootstrapFailedException(val attempts: List<MethodAttemptError>) :
 
 data class MethodAttemptError(val method: BootstrapMethod, val error: Throwable)
 
-class ConfigException(val reason: String, cause: Throwable? = null) :
+open class ConfigException(val reason: String, cause: Throwable? = null) :
     TrustStrapException("Invalid bootstrap configuration: $reason", cause)
+
+/** A pin names a hash that is not a [PinHash]. */
+class UnknownPinHashException(val hash: String) :
+    ConfigException("unknown pin hash \"$hash\", want one of ${PinHash.entries.joinToString(", ")}")
+
+/** A pin is under a hash that the caller does not accept. */
+class PinHashNotAllowedException(val hash: PinHash, val allowed: Set<PinHash>) :
+    ConfigException("pin hash $hash is not one of the accepted hashes: ${allowed.joinToString(", ")}")
+
+/** The digest of a pin is not hex, or not as long as its hash gives. */
+class PinFormatException(val hash: PinHash) :
+    ConfigException("SPKI pin must be ${hash.digestBytes * 2} hex characters ($hash)")
 
 /** The session has no exporter value: it is not TLS 1.3, or the platform cannot compute one. */
 class ExporterUnavailableException(val reason: String, cause: Throwable? = null) :

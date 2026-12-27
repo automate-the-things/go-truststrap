@@ -136,11 +136,11 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         if (spkiConfig.serverUrl.isBlank()) {
             throw SPKIException("", "SPKI server URL not configured")
         }
-        if (spkiConfig.spkiPinSha256.isBlank()) {
+        if (!spkiConfig.hasPin()) {
             throw SPKIException("", "SPKI pin not configured")
         }
 
-        val pinned = PinnedTls.socketFactory(spkiConfig.spkiPinSha256, spkiConfig.clientIdentity)
+        val pinned = PinnedTls.socketFactory(spkiConfig.pin(), spkiConfig.clientIdentity, spkiConfig.allowedHashes)
         val body = httpGet(bootstrapUrl(spkiConfig.serverUrl), pinned)
 
         val certificates = parsePEMCertificates(body)

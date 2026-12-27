@@ -15,7 +15,6 @@ import java.net.Socket
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -101,22 +100,16 @@ class ClientIdentity(val certificateChain: List<X509Certificate>, val privateKey
 /**
  * TLS 1.3 with the peer verified by its SPKI pin.
  *
- * The pin is the SHA-256 of the SubjectPublicKeyInfo in the certificate whose
- * key the peer proves in the handshake. A pin that matches another certificate
+ * The pin is a hash of the SubjectPublicKeyInfo in the certificate whose key the
+ * peer proves in the handshake. [SpkiPin] gives its form and [PinHash] the hashes. A pin that matches another certificate
  * the peer sends does not verify. No chain, name or date is checked.
  */
 object PinnedTls {
 
-    /** The hash of a pin. It is named here only. */
-    private const val PIN_HASH = "SHA-256"
-
-    /** The length of a pin in hex digits. */
-    private const val PIN_HEX_LENGTH = 64
-
-    /** Returns the SPKI pin of a certificate as lowercase hex. */
-    fun spkiPin(certificate: X509Certificate): String =
-        MessageDigest.getInstance(PIN_HASH).digest(certificate.publicKey.encoded)
-            .joinToString("") { "%02x".format(it) }
+    /** Returns the SPKI pin of a certificate under [hash], in the form [SpkiPin.parse] reads. */
+    @JvmOverloads
+    fun spkiPin(certificate: X509Certificate, hash: PinHash = PinHash.DEFAULT): String =
+        SpkiPin.of(certificate, hash).toString()
 
     /**
      * Returns a factory of TLS 1.3 client sockets that accept only the server
@@ -126,11 +119,19 @@ object PinnedTls {
      * A server with another key fails the handshake, and the cause of the
      * `SSLException` is an [SPKIException].
      *
-     * @throws ConfigException If the pin is not 64 hex digits, or the platform
+     * [allowedHashes] limits the hashes the pin may be under; an empty set
+     * accepts every [PinHash].
+     *
+     * @throws ConfigException If [SpkiPin.parse] refuses the pin, or the platform
      * cannot use the identity.
      */
-    fun socketFactory(serverPin: String, identity: ClientIdentity? = null): SSLSocketFactory {
-        val pin = normalizePin(serverPin)
+    @JvmOverloads
+    fun socketFactory(
+        serverPin: String,
+        identity: ClientIdentity? = null,
+        allowedHashes: Set<PinHash> = emptySet()
+    ): SSLSocketFactory {
+        val pin = SpkiPin.parse(serverPin, allowedHashes)
         try {
             val context = SSLContext.getInstance("TLSv1.3")
             context.init(
@@ -142,14 +143,6 @@ object PinnedTls {
         } catch (e: GeneralSecurityException) {
             throw ConfigException("the platform cannot set up pinned TLS 1.3", e)
         }
-    }
-
-    private fun normalizePin(pin: String): String {
-        val normalized = pin.trim().lowercase()
-        if (normalized.length != PIN_HEX_LENGTH || normalized.any { it !in '0'..'9' && it !in 'a'..'f' }) {
-            throw ConfigException("SPKI pin must be $PIN_HEX_LENGTH hex characters ($PIN_HASH)")
-        }
-        return normalized
     }
 
     private fun keyManagers(identity: ClientIdentity): Array<KeyManager> {
@@ -164,14 +157,14 @@ object PinnedTls {
     }
 
     /** Accepts a server by the pin of its end-entity certificate alone. */
-    private class PinTrustManager(private val pin: String) : X509ExtendedTrustManager() {
+    private class PinTrustManager(private val pin: SpkiPin) : X509ExtendedTrustManager() {
 
         private fun check(chain: Array<out X509Certificate>?) {
             val endEntity = chain?.firstOrNull()
-                ?: throw CertificateException("no server certificate", SPKIException(pin))
-            val actual = spkiPin(endEntity)
-            if (!MessageDigest.isEqual(actual.toByteArray(), pin.toByteArray())) {
-                throw CertificateException("SPKI pin mismatch", SPKIException(pin, actual))
+                ?: throw CertificateException("no server certificate", SPKIException(pin.toString()))
+            if (!pin.matches(endEntity)) {
+                throw CertificateException(
+                    "SPKI pin mismatch", SPKIException(pin.toString(), spkiPin(endEntity, pin.hash)))
             }
         }
 
