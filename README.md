@@ -474,7 +474,7 @@ assets/                      logo.svg, the project logo
 | `make test-fips` | Runs the build and unit tests in FIPS 140-3 only mode |
 | `make integration-test` | Runs the integration suite in a container; needs Docker |
 | `make test-sdk-kotlin` | Builds and tests the Kotlin SDK with the host's Gradle (>= 9) |
-| `make coverage` | Fails if `dane`, `noiseproto`, `p256proto`, `spkipin` or `truststrap` is below 90% coverage |
+| `make coverage` | Runs the unit tests of all packages with coverage; fails if a test fails, or if `dane`, `noiseproto`, `p256proto`, `spkipin` or `truststrap` is below 90% coverage |
 | `make lint` | Runs golangci-lint and actionlint; needs shellcheck |
 | `make security` | Runs gosec, govulncheck, `go mod verify` and trivy |
 | `make ci-local` | Runs the format, vet, lint, security, build, unit test, release-recipe and coverage steps |
