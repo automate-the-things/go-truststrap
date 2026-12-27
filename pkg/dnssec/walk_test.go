@@ -191,7 +191,7 @@ func wantIndeterminate(t *testing.T, res *walkResult, err error) {
 	if res != nil {
 		t.Fatalf("got an answer %v, want indeterminate", res.answer)
 	}
-	if !errors.Is(err, errIndeterminate) {
+	if !errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("error %v, want indeterminate", err)
 	}
 }
@@ -302,8 +302,8 @@ func TestWalkCNAMELoopStopsAtLimit(t *testing.T) {
 	tree := newWalkTree(t)
 	res, err := tree.lookup(t, "loop.example.", dns.TypeA)
 	wantIndeterminate(t, res, err)
-	var le *limitError
-	if !errors.As(err, &le) || le.limit != limitRedirections {
+	var le *LimitError
+	if !errors.As(err, &le) || le.Limit != limitRedirections {
 		t.Fatalf("error %v, want the %s limit", err, limitRedirections)
 	}
 }
@@ -312,8 +312,8 @@ func TestWalkServerNameCycleStopsAtLimit(t *testing.T) {
 	tree := newWalkTree(t)
 	res, err := tree.lookup(t, "www.a-cycle.", dns.TypeA)
 	wantIndeterminate(t, res, err)
-	var le *limitError
-	if !errors.As(err, &le) || le.limit != limitServerDepth {
+	var le *LimitError
+	if !errors.As(err, &le) || le.Limit != limitServerDepth {
 		t.Fatalf("error %v, want the %s limit", err, limitServerDepth)
 	}
 }
@@ -539,8 +539,8 @@ func TestWalkRedirectionLimitCoversServerNameLookups(t *testing.T) {
 	tree := newWalkTree(t)
 	res, err := tree.lookup(t, "www.deep.", dns.TypeA)
 	wantIndeterminate(t, res, err)
-	var le *limitError
-	if !errors.As(err, &le) || le.limit != limitRedirections {
+	var le *LimitError
+	if !errors.As(err, &le) || le.Limit != limitRedirections {
 		t.Fatalf("error %v, want the %s limit", err, limitRedirections)
 	}
 }

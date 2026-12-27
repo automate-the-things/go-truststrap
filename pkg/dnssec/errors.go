@@ -8,10 +8,10 @@ import (
 	"fmt"
 )
 
-// errIndeterminate marks a lookup that ended without an answer: a timeout, a
+// ErrIndeterminate marks a lookup that ended without an answer: a timeout, a
 // server failure, no server of a zone reachable, or a limit reached. It is
 // never an answer that a name or a type does not exist.
-var errIndeterminate = errors.New("dnssec: indeterminate")
+var ErrIndeterminate = errors.New("dnssec: indeterminate")
 
 // indeterminateError is a lookup that ended without an answer, with the
 // reason and the cause. errors.Is(err, errIndeterminate) holds for it.
@@ -30,34 +30,34 @@ func (e *indeterminateError) Error() string {
 func (e *indeterminateError) Unwrap() error { return e.err }
 
 // Is reports errIndeterminate as matching every indeterminateError.
-func (e *indeterminateError) Is(target error) bool { return target == errIndeterminate }
+func (e *indeterminateError) Is(target error) bool { return target == ErrIndeterminate }
 
-// limitError is a compiled-in limit a lookup reached. A lookup that reaches
+// LimitError is a compiled-in limit a lookup reached. A lookup that reaches
 // one stops; the limit is named in the error, and the lookup is
 // indeterminate, never an answer.
-type limitError struct {
-	limit string
+type LimitError struct {
+	Limit string
 }
 
-func (e *limitError) Error() string {
-	return fmt.Sprintf("dnssec: lookup stopped at the %s limit", e.limit)
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("dnssec: lookup stopped at the %s limit", e.Limit)
 }
 
 // stopsLookup reports whether err ends the whole lookup rather than one
 // server's attempt: a limit reached, or the lookup's context done.
 func stopsLookup(err error) bool {
-	var le *limitError
+	var le *LimitError
 	return errors.As(err, &le) || errors.Is(err, errLookupDone)
 }
 
 // errLookupDone marks a query that failed because the lookup's context ended.
 var errLookupDone = errors.New("dnssec: lookup ended")
 
-// errBogus marks data that does not validate: a signature or a proof that is
+// ErrBogus marks data that does not validate: a signature or a proof that is
 // missing or false where the chain of trust says there must be one.
-var errBogus = errors.New("dnssec: bogus")
+var ErrBogus = errors.New("dnssec: bogus")
 
 // bogusf returns an error that errBogus matches.
 func bogusf(format string, a ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{errBogus}, a...)...)
+	return fmt.Errorf("%w: "+format, append([]any{ErrBogus}, a...)...)
 }

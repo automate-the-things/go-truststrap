@@ -72,7 +72,7 @@ func TestNSECProofs(t *testing.T) {
 		if (tc.err == nil) != tc.proven {
 			t.Errorf("%s: %v, want proven %t", tc.what, tc.err, tc.proven)
 		}
-		if tc.err != nil && !errors.Is(tc.err, errBogus) {
+		if tc.err != nil && !errors.Is(tc.err, ErrBogus) {
 			t.Errorf("%s: %v is not bogus", tc.what, tc.err)
 		}
 	}
@@ -136,7 +136,7 @@ func TestNSEC3Proofs(t *testing.T) {
 			[]string{zone, "new.example."}, "does not opt out"},
 	} {
 		z.optOut = tc.optOut
-		d := &denial{zone: zone}
+		d := &denial{zone: zone, c: checks{st: &lookupState{}}}
 		for _, n := range tc.from {
 			d.nsec3 = append(d.nsec3, z.denialAt(n)[0].(*dns.NSEC3))
 		}
@@ -147,7 +147,7 @@ func TestNSEC3Proofs(t *testing.T) {
 		switch {
 		case tc.why == "" && err != nil:
 			t.Errorf("%s: %v, want proven", tc.what, err)
-		case tc.why != "" && (!errors.Is(err, errBogus) || !strings.Contains(err.Error(), tc.why)):
+		case tc.why != "" && (!errors.Is(err, ErrBogus) || !strings.Contains(err.Error(), tc.why)):
 			t.Errorf("%s: %v, want bogus with %q", tc.what, err, tc.why)
 		}
 	}
@@ -164,7 +164,7 @@ func TestNewDenialSkips(t *testing.T) {
 		rr := z.denialAt("example.")[0].(*dns.NSEC3)
 		change(rr)
 		msg := &dns.Msg{Ns: z.signed([]dns.RR{rr}, rr.Hdr.Name)}
-		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, now).nsec3)
+		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{}, at: now}).nsec3)
 	}
 	if take(func(*dns.NSEC3) {}) != 1 {
 		t.Fatal("a good record was not taken")
@@ -179,7 +179,7 @@ func TestNewDenialSkips(t *testing.T) {
 		}
 	}
 	msg := &dns.Msg{Ns: z.signed(testRRs(t, "*.example. 300 IN NSEC example. A"), "x.example.")}
-	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, now); len(d.nsec) != 0 || d.skipped == nil {
+	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{}, at: now}); len(d.nsec) != 0 || d.skipped == nil {
 		t.Error("a record expanded from a wildcard was taken")
 	}
 }
