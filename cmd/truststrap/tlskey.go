@@ -437,6 +437,21 @@ func addClientIdentityFlags(cmd *cobra.Command) {
 	cmd.Flags().String(flagClientKey, "", "PEM PKCS#8 private key file of this client, for two-sided pinning")
 }
 
+// clientIdentityFlags returns the values of the two flags of the two-sided form.
+// Both left out means the one-sided form. Otherwise both need a value: an empty
+// one is a path that got lost, for example an unset variable, and not the wish
+// to go without the client's identity.
+func clientIdentityFlags(cmd *cobra.Command) (certFile, keyFile string, err error) {
+	certFile, _ = cmd.Flags().GetString(flagClientCert)
+	keyFile, _ = cmd.Flags().GetString(flagClientKey)
+	given := cmd.Flags().Changed(flagClientCert) || cmd.Flags().Changed(flagClientKey)
+	if given && (certFile == "" || keyFile == "") {
+		return "", "", commandFailure("clientIdentityFlags", ErrInvalidInput,
+			"--"+flagClientCert+" and --"+flagClientKey+" go together and need a value each; leave both out for one-sided pinning")
+	}
+	return certFile, keyFile, nil
+}
+
 // loadClientIdentity reads the client certificate of the two-sided form. Both
 // paths empty means the one-sided form and gives nil. The caller must Destroy
 // the key when it is not nil.

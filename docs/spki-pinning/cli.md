@@ -20,8 +20,8 @@ truststrap spki fetch \
 |------|----------|---------|-------------|
 | `--server-url` | Yes | -- | Server HTTPS URL |
 | `--pin` | Yes | -- | Hex-encoded SHA-256 SPKI pin (64 chars) |
-| `--client-cert` | No | -- | PEM certificate file of this client, for [two-sided pinning](#two-sided-pinning) |
-| `--client-key` | With `--client-cert` | -- | PEM PKCS#8 private key file of that certificate |
+| `--client-cert` | No | -- | PEM certificate file of this client, for [two-sided pinning](#two-sided-pinning). An empty value is an error. |
+| `--client-key` | With `--client-cert` | -- | PEM PKCS#8 private key file of that certificate. An empty value is an error. |
 
 - The bundle goes to stdout, or to the global `--output` file, which is created with mode `0600`. Logs go to stderr. The command does not install the bundle into a trust store.
 - The bundle is written as the server sent it. One over 1 MiB is an error. The command does not check that it contains certificates.

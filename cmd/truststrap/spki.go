@@ -76,8 +76,10 @@ func init() {
 func runSPKIFetch(cmd *cobra.Command, args []string) error {
 	serverURL, _ := cmd.Flags().GetString("server-url")
 	pinHex, _ := cmd.Flags().GetString("pin")
-	certFile, _ := cmd.Flags().GetString(flagClientCert)
-	keyFile, _ := cmd.Flags().GetString(flagClientKey)
+	certFile, keyFile, err := clientIdentityFlags(cmd)
+	if err != nil {
+		return err
+	}
 
 	if serverURL == "" {
 		return fmt.Errorf("%w: --server-url is required", ErrInvalidInput)
