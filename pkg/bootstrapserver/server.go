@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package bootstrapserver serves a CA bundle over TLS 1.3 to clients that do
 // not have the CA yet.
