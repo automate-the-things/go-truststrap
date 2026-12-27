@@ -192,6 +192,8 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         requireTls13Property()
         val connection = url.openConnection() as HttpsURLConnection
         // A ResponseCache would answer without a handshake, so nothing would verify the server.
+        connection.useCaches = false
+
         connection.connectTimeout = config.timeoutSeconds * 1000
         connection.readTimeout = config.timeoutSeconds * 1000
         connection.requestMethod = "GET"
