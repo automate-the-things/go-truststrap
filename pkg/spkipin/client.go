@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 )
@@ -32,7 +33,9 @@ type ClientConfig struct {
 	// SPKIPinSHA256 is the hex-encoded SHA-256 hash of the server's SPKI.
 	SPKIPinSHA256 string
 
-	// ConnectTimeout is the timeout for the HTTP request. Defaults to DefaultConnectTimeout.
+	// ConnectTimeout is the timeout for the HTTP request, and also bounds the
+	// connect and the handshake, which can outlive a cancelled request. Defaults
+	// to DefaultConnectTimeout.
 	ConnectTimeout time.Duration
 
 	// Logger for structured logging. Defaults to slog.Default().
@@ -51,14 +54,20 @@ type ClientConfig struct {
 	KeyExchangeGroups []tls.CurveID
 }
 
-// transport builds the pinned transport of the form cfg asks for.
-func (cfg *ClientConfig) transport() (*http.Transport, error) {
+// transport builds the pinned transport of the form cfg asks for. In both forms
+// ConnectTimeout bounds the connect and the handshake. The dials are nil in the
+// one-sided form, which has no key to protect.
+func (cfg *ClientConfig) transport() (*http.Transport, *ownedDials, error) {
 	if cfg.Certificate == nil {
 		tlsConfig, err := NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return &http.Transport{TLSClientConfig: tlsConfig}, nil
+		return &http.Transport{
+			TLSClientConfig:     tlsConfig,
+			DialContext:         (&net.Dialer{Timeout: cfg.ConnectTimeout}).DialContext,
+			TLSHandshakeTimeout: cfg.ConnectTimeout,
+		}, nil, nil
 	}
 	dialer, err := NewMutualDialer(&MutualConfig{
 		Certificate:       *cfg.Certificate,
@@ -66,15 +75,17 @@ func (cfg *ClientConfig) transport() (*http.Transport, error) {
 		KeyExchangeGroups: cfg.KeyExchangeGroups,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &http.Transport{DialTLSContext: dialer.DialContext}, nil
+	dials := newOwnedDials(dialer.DialContext, cfg.ConnectTimeout)
+	return &http.Transport{DialTLSContext: dials.DialContext}, dials, nil
 }
 
 // Client fetches CA bundles from a bootstrap server using SPKI-pinned TLS.
 type Client struct {
 	config     *ClientConfig
 	httpClient *http.Client
+	dials      *ownedDials // nil in the one-sided form
 	logger     *slog.Logger
 }
 
@@ -99,7 +110,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 		cfg.BundlePath = CABundlePath
 	}
 
-	transport, err := cfg.transport()
+	transport, dials, err := cfg.transport()
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +118,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 	return &Client{
 		config:     cfg,
 		httpClient: NewHTTPSClient(transport, cfg.ConnectTimeout),
+		dials:      dials,
 		logger:     cfg.Logger.With("component", "spkipin_client"),
 	}, nil
 }
@@ -148,7 +160,15 @@ func (c *Client) FetchCABundle(ctx context.Context, storeType, algorithm string)
 }
 
 // Close releases resources held by the client.
+//
+// In the two-sided form it also cancels every handshake that a fetch left
+// running and waits for it, so nothing uses the private key of
+// ClientConfig.Certificate after Close returns. A later fetch fails with an
+// error that wraps net.ErrClosed.
 func (c *Client) Close() error {
+	if c.dials != nil {
+		c.dials.close()
+	}
 	c.httpClient.CloseIdleConnections()
 	return nil
 }
