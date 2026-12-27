@@ -51,6 +51,7 @@ The context is random so that somebody who has the peer's private key for a shor
 ## What the caller must do
 
 - **Finish the handshake first.** A server must have verified the client's `Finished` message (section 9). The library checks this for `crypto/tls` connections. When you pass in an exporter function, you vouch for it.
+- **Do not allow renegotiation in Go.** `crypto/tls` gives no exporter when the `tls.Config` allows renegotiation, on TLS 1.3 too, and the library then refuses the connection with [`ErrNoExporter`](engineering.md#making-the-connection-object). The default does not allow it.
 - **Keep one connection object for each TLS connection.** It remembers which contexts were used. A second object for the same connection does not know them.
 - **Carry the messages on a secure channel.** The TLS connection itself is the usual choice. Your protocol must also mark where a message ends, and whether it is a request or an answer.
 - **Choose the signature schemes.** There is no default list.
