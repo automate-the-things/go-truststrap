@@ -19,15 +19,14 @@ import (
 // repository root so it is reviewed with every change that adds to it.
 const ExemptFile = "releasability-exempt.txt"
 
-// binarySniff is how much of a file is inspected for a NUL byte, the same
-// heuristic git uses to call a file binary.
+// binarySniff is how much of a file is inspected for a NUL byte (8 KiB). Git
+// calls a file binary by a similar test.
 const binarySniff = 8 << 10
 
 // MaxTextSize is the size in bytes (1 MiB) of the largest tracked file the gate
-// accepts as reviewable text.
-// Nothing hand-written in this tree comes near it; a file past it is generated
-// output or a capture, which is exactly what has to be looked at by a person
-// before it is published.
+// accepts as reviewable text. Nothing hand-written in this tree comes near it; a
+// larger file is most likely generated output or a capture, which a person has to
+// look at before it is published.
 const MaxTextSize = 1 << 20
 
 // Exemption is one entry of ExemptFile: an exact tracked path and why it may be
@@ -137,8 +136,8 @@ func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFi
 }
 
 // unscannableReason says why the file at p cannot be vouched for as text, or ""
-// when it can. Symlinks are judged by their target string, which Scan reads, so
-// they are never unscannable.
+// when it can, is absent or is not a regular file. Symlinks are judged by their
+// target string, which Scan reads, so they are never unscannable.
 func unscannableReason(p string) (string, error) {
 	info, err := os.Lstat(p)
 	if err != nil {
