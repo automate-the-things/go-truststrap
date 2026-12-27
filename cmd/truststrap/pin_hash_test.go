@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,7 +26,7 @@ func setFlags(t *testing.T, cmd *cobra.Command, values map[string]string) {
 	for name, value := range values {
 		flag := cmd.Flags().Lookup(name)
 		require.NotNil(t, flag, name)
-		if list, ok := flag.Value.(pflag.SliceValue); ok {
+		if list, ok := flag.Value.(interface{ Replace([]string) error }); ok {
 			require.NoError(t, list.Replace(nil))
 			t.Cleanup(func() { _ = list.Replace(nil); flag.Changed = false })
 		} else {
