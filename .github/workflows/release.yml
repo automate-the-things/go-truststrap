@@ -1,5 +1,5 @@
 # Copyright 2026 Jeremy Hahn
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 name: Release
 
@@ -75,6 +75,9 @@ jobs:
                 -o "dist/${name}" ./cmd/truststrap
             done
           done
+          # Ship the licence with the binaries: written before the checksum
+          # step, so SHA256SUMS.txt lists it and both publishers upload it.
+          cp LICENSE dist/LICENSE
 
       - name: Generate checksums
         run: |

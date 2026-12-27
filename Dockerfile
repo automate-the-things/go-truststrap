@@ -39,4 +39,5 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
 
 FROM gcr.io/distroless/static-debian12
 COPY --from=builder /build/bin/truststrap /usr/local/bin/truststrap
+COPY --from=builder /build/LICENSE /licenses/LICENSE
 ENTRYPOINT ["truststrap"]

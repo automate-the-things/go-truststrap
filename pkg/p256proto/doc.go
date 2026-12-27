@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package p256proto implements TSBOOT1_P256_AESGCM_SHA256, the FIPS-approved
 // trust-bootstrap handshake that runs alongside Noise_NK.
