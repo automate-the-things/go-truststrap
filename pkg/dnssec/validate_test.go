@@ -17,23 +17,23 @@ import (
 
 // wantStatus looks name up and asserts the status, an answer exactly when
 // the zone has one, and an error exactly for bogus and indeterminate.
-func wantStatus(t *testing.T, v *validator, name string, qtype uint16, want status) *result {
+func wantStatus(t *testing.T, v *Resolver, name string, qtype uint16, want Status) *Result {
 	t.Helper()
 	res, err := v.lookup(context.Background(), name, qtype)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	if res.status != want {
-		t.Fatalf("%s %s: %s (%v), want %s", name, dns.TypeToString[qtype], res.status, res.err, want)
+	if res.Status != want {
+		t.Fatalf("%s %s: %s (%v), want %s", name, dns.TypeToString[qtype], res.Status, res.Err, want)
 	}
-	failed := want == statusBogus || want == statusIndeterminate
-	if (res.err != nil) != failed {
-		t.Fatalf("%s: status %s with error %v", name, res.status, res.err)
+	failed := want == Bogus || want == Indeterminate
+	if (res.Err != nil) != failed {
+		t.Fatalf("%s: status %s with error %v", name, res.Status, res.Err)
 	}
-	if want != statusSecure && want != statusInsecure && len(res.answer) != 0 {
-		t.Fatalf("%s: status %s with records %v", name, res.status, res.answer)
+	if want != Secure && want != Insecure && len(res.Records) != 0 {
+		t.Fatalf("%s: status %s with records %v", name, res.Status, res.Records)
 	}
-	if want == statusSecure && len(res.answer) == 0 {
+	if want == Secure && len(res.Records) == 0 {
 		t.Fatalf("%s: secure with no record", name)
 	}
 	return res
@@ -42,11 +42,11 @@ func wantStatus(t *testing.T, v *validator, name string, qtype uint16, want stat
 // hashedDenial is the result of a denial NSEC3 records prove: a secure
 // denial, and indeterminate under a strict FIPS build, which cannot hash with
 // SHA-1.
-func hashedDenial() status {
+func hashedDenial() Status {
 	if strictFIPS() {
-		return statusIndeterminate
+		return Indeterminate
 	}
-	return statusSecureDenial
+	return SecureDenial
 }
 
 // The five results but indeterminate, in every checked algorithm. Under a
@@ -60,21 +60,21 @@ func TestValidatorEveryCheckedAlgorithm(t *testing.T) {
 			for _, tc := range []struct {
 				name  string
 				qtype uint16
-				want  status
+				want  Status
 			}{
-				{"www.signed.", dns.TypeA, statusSecure},
-				{"www.hashed.", dns.TypeA, statusSecure},
-				{"www.sub.signed.", dns.TypeA, statusSecure},
-				{"www.unsigned.", dns.TypeA, statusInsecure},
-				{"missing.unsigned.", dns.TypeA, statusInsecure},
-				{"www.bogus.", dns.TypeA, statusBogus},
-				{"missing.signed.", dns.TypeA, statusSecureDenial},
+				{"www.signed.", dns.TypeA, Secure},
+				{"www.hashed.", dns.TypeA, Secure},
+				{"www.sub.signed.", dns.TypeA, Secure},
+				{"www.unsigned.", dns.TypeA, Insecure},
+				{"missing.unsigned.", dns.TypeA, Insecure},
+				{"www.bogus.", dns.TypeA, Bogus},
+				{"missing.signed.", dns.TypeA, SecureDenial},
 				{"missing.hashed.", dns.TypeA, hashedDenial()},
-				{"www.signed.", dns.TypeAAAA, statusSecureDenial},
+				{"www.signed.", dns.TypeAAAA, SecureDenial},
 				{"www.hashed.", dns.TypeAAAA, hashedDenial()},
 			} {
 				if !sigAlgorithms[i].fipsOnly && strictFIPS() {
-					tc.want = statusInsecure
+					tc.want = Insecure
 				}
 				wantStatus(t, v, tc.name, tc.qtype, tc.want)
 			}
@@ -90,28 +90,28 @@ func TestValidatorAnswerShapes(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		qtype                  uint16
-		nsec, nsec3, nsec3Opts status
+		nsec, nsec3, nsec3Opts Status
 	}{
-		{"www.", dns.TypeA, statusSecure, statusSecure, statusSecure},
-		{"alias.", dns.TypeA, statusSecure, statusSecure, statusSecure},
-		{"www.moved.", dns.TypeA, statusSecure, statusSecure, statusSecure},
-		{"alias.", dns.TypeCNAME, statusSecure, statusSecure, statusSecure},
-		{"www.moved.", dns.TypeCNAME, statusSecure, statusSecure, statusSecure},
-		{"moved.", dns.TypeDNAME, statusSecure, statusSecure, statusSecure},
-		{"x.wild.", dns.TypeA, statusSecure, statusSecure, statusInsecure},
-		{"y.x.wild.", dns.TypeA, statusSecure, statusSecure, statusInsecure},
-		{"x.wild.", dns.TypeAAAA, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"ent.", dns.TypeA, statusSecureDenial, statusSecureDenial, statusSecureDenial},
-		{"gap.", dns.TypeA, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"gap.", dns.TypeTXT, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"gap.", dns.TypeCAA, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"missing.", dns.TypeA, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"a.b.missing.", dns.TypeA, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"missing.sub.", dns.TypeA, statusSecureDenial, statusSecureDenial, statusSecureDenial},
-		{"sub.", dns.TypeDS, statusSecure, statusSecure, statusSecure},
-		{"plain.", dns.TypeDS, statusSecureDenial, statusSecureDenial, statusInsecure},
-		{"www.plain.", dns.TypeA, statusInsecure, statusInsecure, statusInsecure},
-		{"", dns.TypeDNSKEY, statusSecure, statusSecure, statusSecure},
+		{"www.", dns.TypeA, Secure, Secure, Secure},
+		{"alias.", dns.TypeA, Secure, Secure, Secure},
+		{"www.moved.", dns.TypeA, Secure, Secure, Secure},
+		{"alias.", dns.TypeCNAME, Secure, Secure, Secure},
+		{"www.moved.", dns.TypeCNAME, Secure, Secure, Secure},
+		{"moved.", dns.TypeDNAME, Secure, Secure, Secure},
+		{"x.wild.", dns.TypeA, Secure, Secure, Insecure},
+		{"y.x.wild.", dns.TypeA, Secure, Secure, Insecure},
+		{"x.wild.", dns.TypeAAAA, SecureDenial, SecureDenial, Insecure},
+		{"ent.", dns.TypeA, SecureDenial, SecureDenial, SecureDenial},
+		{"gap.", dns.TypeA, SecureDenial, SecureDenial, Insecure},
+		{"gap.", dns.TypeTXT, SecureDenial, SecureDenial, Insecure},
+		{"gap.", dns.TypeCAA, SecureDenial, SecureDenial, Insecure},
+		{"missing.", dns.TypeA, SecureDenial, SecureDenial, Insecure},
+		{"a.b.missing.", dns.TypeA, SecureDenial, SecureDenial, Insecure},
+		{"missing.sub.", dns.TypeA, SecureDenial, SecureDenial, SecureDenial},
+		{"sub.", dns.TypeDS, Secure, Secure, Secure},
+		{"plain.", dns.TypeDS, SecureDenial, SecureDenial, Insecure},
+		{"www.plain.", dns.TypeA, Insecure, Insecure, Insecure},
+		{"", dns.TypeDNSKEY, Secure, Secure, Secure},
 	} {
 		wantStatus(t, v, tc.name+"signed.", tc.qtype, tc.nsec)
 		// What a strict FIPS build makes of NSEC3 is TestValidatorStrictFIPS.
@@ -120,8 +120,8 @@ func TestValidatorAnswerShapes(t *testing.T) {
 			wantStatus(t, v, tc.name+"optout.", tc.qtype, tc.nsec3Opts)
 		})
 	}
-	if res := wantStatus(t, v, "alias.signed.", dns.TypeA, statusSecure); res.name != "www.signed." {
-		t.Fatalf("the name that answered is %s, want www.signed.", res.name)
+	if res := wantStatus(t, v, "alias.signed.", dns.TypeA, Secure); res.Name != "www.signed." {
+		t.Fatalf("the name that answered is %s, want www.signed.", res.Name)
 	}
 }
 
@@ -139,12 +139,12 @@ func TestValidatorRedirectionTakesTheWeakestZone(t *testing.T) {
 		tr.zones["unsigned."].rrs = append(tr.zones["unsigned."].rrs, back...)
 	})
 	v := tr.validator()
-	wantStatus(t, v, "plain.links.signed.", dns.TypeA, statusInsecure)
-	wantStatus(t, v, "back.unsigned.", dns.TypeA, statusInsecure)
-	wantStatus(t, v, "bogus.links.signed.", dns.TypeA, statusBogus)
+	wantStatus(t, v, "plain.links.signed.", dns.TypeA, Insecure)
+	wantStatus(t, v, "back.unsigned.", dns.TypeA, Insecure)
+	wantStatus(t, v, "bogus.links.signed.", dns.TypeA, Bogus)
 	wantStatus(t, v, "missing.links.signed.", dns.TypeA, hashedDenial())
-	wantStatus(t, v, "far.links.signed.", dns.TypeA, statusSecure)
-	wantStatus(t, v, "plain.links.signed.", dns.TypeCNAME, statusSecure)
+	wantStatus(t, v, "far.links.signed.", dns.TypeA, Secure)
+	wantStatus(t, v, "plain.links.signed.", dns.TypeCNAME, Secure)
 }
 
 // Under a strict FIPS build nothing NSEC3 proves can be checked: the lookup
@@ -157,22 +157,22 @@ func TestValidatorStrictFIPS(t *testing.T) {
 	key := newTestKey(t, "ed448.", algByName(t, "Ed448"))
 	addZone(t, tr, "ed448.", dns.SHA256, key)
 	v := tr.validator()
-	fips140.WithoutEnforcement(func() { wantStatus(t, v, "www.ed448.", dns.TypeA, statusSecure) })
+	fips140.WithoutEnforcement(func() { wantStatus(t, v, "www.ed448.", dns.TypeA, Secure) })
 
 	// In an ordinary build only the resolver's own check is strict; under
 	// make test-fips the build is too, and only the servers hash with SHA-1.
 	strictFIPS = func() bool { return true }
 	for _, name := range []string{"missing.hashed.", "www.plain.hashed.", "x.wild.hashed.", "missing.optout."} {
-		if res := wantStatus(t, v, name, dns.TypeA, statusIndeterminate); !errors.Is(res.err, errNSEC3Strict) ||
-			!errors.Is(res.err, errIndeterminate) {
-			t.Fatalf("%s: %v, want the strict build named", name, res.err)
+		if res := wantStatus(t, v, name, dns.TypeA, Indeterminate); !errors.Is(res.Err, errNSEC3Strict) ||
+			!errors.Is(res.Err, ErrIndeterminate) {
+			t.Fatalf("%s: %v, want the strict build named", name, res.Err)
 		}
 	}
-	wantStatus(t, v, "www.hashed.", dns.TypeAAAA, statusIndeterminate)
-	wantStatus(t, v, "www.hashed.", dns.TypeA, statusSecure)
-	wantStatus(t, v, "missing.signed.", dns.TypeA, statusSecureDenial)
-	wantStatus(t, v, "www.plain.signed.", dns.TypeA, statusInsecure)
-	wantStatus(t, v, "www.ed448.", dns.TypeA, statusInsecure)
+	wantStatus(t, v, "www.hashed.", dns.TypeAAAA, Indeterminate)
+	wantStatus(t, v, "www.hashed.", dns.TypeA, Secure)
+	wantStatus(t, v, "missing.signed.", dns.TypeA, SecureDenial)
+	wantStatus(t, v, "www.plain.signed.", dns.TypeA, Insecure)
+	wantStatus(t, v, "www.ed448.", dns.TypeA, Insecure)
 }
 
 // addZone replaces zone bogus. of tr by origin, signed by keys and delegated
@@ -209,18 +209,18 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 		tr.change(func() { *tr.root = *root })
 		key := newTestKey(t, "odd.", &algs[i])
 		z := addZone(t, tr, "odd.", dns.SHA256, key)
-		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, statusInsecure)
-		wantStatus(t, tr.validator(), "missing.odd.", dns.TypeA, statusInsecure)
+		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, Insecure)
+		wantStatus(t, tr.validator(), "missing.odd.", dns.TypeA, Insecure)
 
 		good := newTestKey(t, "odd.", ed)
 		tr.change(func() {
 			tr.root.delegate("odd.", dns.SHA384, good)
 			z.keys, z.rrs = append(z.keys, good), append(z.rrs, good.dnskey)
 		})
-		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, statusSecure)
+		wantStatus(t, tr.validator(), "www.odd.", dns.TypeA, Secure)
 	}
 	addZone(t, tr, "sha1.", dns.SHA1, newTestKey(t, "sha1.", ed))
-	wantStatus(t, tr.validator(), "www.sha1.", dns.TypeA, statusInsecure)
+	wantStatus(t, tr.validator(), "www.sha1.", dns.TypeA, Insecure)
 }
 
 // dropType removes the records of type t and their signatures.
@@ -364,18 +364,18 @@ func TestValidatorBogus(t *testing.T) {
 				z = tr.zones[tc.zone]
 			}
 			tr.change(func() { tc.change(t, tr, z) })
-			var res *result
-			look := func() { res = wantStatus(t, tr.validator(), tc.name, tc.qtype, statusBogus) }
+			var res *Result
+			look := func() { res = wantStatus(t, tr.validator(), tc.name, tc.qtype, Bogus) }
 			if z.hashed {
 				// A strict FIPS build reads no NSEC3 proof, false or not.
 				fips140.WithoutEnforcement(look)
 			} else {
 				look()
 			}
-			if !errors.Is(res.err, errBogus) {
-				t.Fatalf("error %v is not bogus", res.err)
-			} else if !strings.Contains(res.err.Error(), tc.why) {
-				t.Fatalf("error %v, want %q", res.err, tc.why)
+			if !errors.Is(res.Err, ErrBogus) {
+				t.Fatalf("error %v is not bogus", res.Err)
+			} else if !strings.Contains(res.Err.Error(), tc.why) {
+				t.Fatalf("error %v, want %q", res.Err, tc.why)
 			}
 		})
 	}
@@ -389,13 +389,13 @@ func TestValidatorTrustedKey(t *testing.T) {
 	tr := newSignedTree(t, ed)
 	v := tr.validator()
 	v.anchors = []*dns.DNSKEY{newTestKey(t, ".", ed).dnskey}
-	wantStatus(t, v, "www.signed.", dns.TypeA, statusBogus)
+	wantStatus(t, v, "www.signed.", dns.TypeA, Bogus)
 	forbidden := *ed
 	forbidden.number = dns.RSASHA1
 	v.anchors = []*dns.DNSKEY{newTestKey(t, ".", &forbidden).dnskey}
-	wantStatus(t, v, "www.signed.", dns.TypeA, statusInsecure)
+	wantStatus(t, v, "www.signed.", dns.TypeA, Insecure)
 	v.anchors = nil
-	wantStatus(t, v, "www.signed.", dns.TypeA, statusIndeterminate)
+	wantStatus(t, v, "www.signed.", dns.TypeA, Indeterminate)
 }
 
 // A server that fails or never answers gives indeterminate, for the answer
@@ -408,16 +408,16 @@ func TestValidatorServerFailureIsIndeterminate(t *testing.T) {
 		}
 	}
 	tr.change(func() { tr.zones["signed."].edit = fail })
-	wantStatus(t, tr.validator(), "www.signed.", dns.TypeA, statusIndeterminate)
+	wantStatus(t, tr.validator(), "www.signed.", dns.TypeA, Indeterminate)
 	tr.change(func() {
 		tr.zones["signed."].edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
 	})
-	wantStatus(t, tr.validator(), "missing.signed.", dns.TypeA, statusIndeterminate)
+	wantStatus(t, tr.validator(), "missing.signed.", dns.TypeA, Indeterminate)
 
 	n := newTestNet(t, "127.0.0.2")
 	v := tr.validator()
 	v.walker = n.walker("127.0.0.2")
-	wantStatus(t, v, "www.signed.", dns.TypeA, statusIndeterminate)
+	wantStatus(t, v, "www.signed.", dns.TypeA, Indeterminate)
 }
 
 // The AD flag is a server's word, and no result rests on it: with the flag
@@ -438,15 +438,15 @@ func TestValidatorIgnoresADFlag(t *testing.T) {
 	}
 	cases := []struct {
 		name string
-		want status
+		want Status
 	}{
-		{"www.bogus.", statusBogus},
-		{"www.unsigned.", statusInsecure},
-		{"missing.unsigned.", statusInsecure},
-		{"www.plain.signed.", statusInsecure},
-		{"missing.signed.", statusSecureDenial},
-		{"www.signed.", statusSecure},
-		{"www.sub.signed.", statusIndeterminate},
+		{"www.bogus.", Bogus},
+		{"www.unsigned.", Insecure},
+		{"missing.unsigned.", Insecure},
+		{"www.plain.signed.", Insecure},
+		{"missing.signed.", SecureDenial},
+		{"www.signed.", Secure},
+		{"www.sub.signed.", Indeterminate},
 	}
 	tr.change(func() {
 		tr.zones["sub.signed."].edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
@@ -485,7 +485,7 @@ func TestValidatorRefusesQuestion(t *testing.T) {
 
 func TestStatusString(t *testing.T) {
 	for s, want := range []string{"indeterminate", "secure", "secure denial", "insecure", "bogus"} {
-		if got := status(s).String(); got != want {
+		if got := Status(s).String(); got != want {
 			t.Fatalf("status %d reads %q, want %q", s, got, want)
 		}
 	}

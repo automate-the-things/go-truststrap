@@ -25,6 +25,8 @@ type signedZone struct {
 	// at is the time the signatures are made valid around.
 	at     time.Time
 	hashed bool
+	// iterations are the NSEC3 iterations; testIterations when 0.
+	iterations uint16
 	// optOut leaves unsigned delegations out of the NSEC3 records, which
 	// all say so.
 	optOut bool
@@ -115,13 +117,17 @@ func (z *signedZone) owners() map[string][]uint16 {
 	return out
 }
 
-const testSalt = "AABB"
+// The NSEC3 parameters of the test zones.
+const (
+	testSalt       = "AABB"
+	testIterations = 2
+)
 
 // hashName hashes name for an NSEC3 record, as a zone's signer does. The
 // signer is not the resolver, so it hashes with SHA-1 in a strict FIPS build
 // too; the resolver's own code stays under the build's enforcement.
 func hashName(name string) (h string) {
-	fips140.WithoutEnforcement(func() { h = dns.HashName(name, dns.SHA1, 2, testSalt) })
+	fips140.WithoutEnforcement(func() { h = dns.HashName(name, dns.SHA1, testIterations, testSalt) })
 	return h
 }
 
@@ -163,7 +169,7 @@ func (z *signedZone) denialAt(name string) []dns.RR {
 	var rr dns.RR = &dns.NSEC{Hdr: h, NextDomain: next, TypeBitMap: byKey[keys[at]]}
 	if z.hashed {
 		h.Name, h.Rrtype = strings.ToLower(keys[at])+"."+strings.TrimPrefix(z.origin, "."), dns.TypeNSEC3
-		n := &dns.NSEC3{Hdr: h, Hash: dns.SHA1, Iterations: 2, SaltLength: 2, Salt: testSalt,
+		n := &dns.NSEC3{Hdr: h, Hash: dns.SHA1, Iterations: max(testIterations, z.iterations), SaltLength: 2, Salt: testSalt,
 			HashLength: 20, NextDomain: next, TypeBitMap: byKey[keys[at]]}
 		if z.optOut {
 			n.Flags = nsec3OptOut
@@ -344,7 +350,7 @@ func (tr *signedTree) change(f func()) {
 }
 
 // validator returns a validator that holds the test root's key.
-func (tr *signedTree) validator() *validator {
+func (tr *signedTree) validator() *Resolver {
 	w := tr.net.walker("127.0.0.2")
 	w.queryTimeout, w.lookupTime = 2*time.Second, 20*time.Second
 	v := newValidator(w.roots, []*dns.DNSKEY{tr.rootKey.dnskey})

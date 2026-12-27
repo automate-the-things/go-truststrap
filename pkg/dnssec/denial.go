@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/miekg/dns"
 )
@@ -37,20 +36,24 @@ type denial struct {
 	nsec3 []*dns.NSEC3
 	// skipped says why records of the response were not taken.
 	skipped error
+	// c checks the signatures and counts the hashes.
+	c checks
+	// limit is the limit on NSEC3 work, once it is reached.
+	limit error
 }
 
 // newDenial collects the NSEC and NSEC3 records of msg's authority section
 // that keys, the keys of zone, signed. A record expanded from a wildcard
 // is not taken: it does not stand at the name it carries.
-func newDenial(msg *dns.Msg, zone string, keys []*dns.DNSKEY, now time.Time) *denial {
-	d := &denial{zone: zone}
+func newDenial(msg *dns.Msg, zone string, keys []*dns.DNSKEY, c checks) *denial {
+	d := &denial{zone: zone, c: c}
 	for _, rr := range msg.Ns {
 		t := rr.Header().Rrtype
 		if (t != dns.TypeNSEC && t != dns.TypeNSEC3) || !isIN(rr) {
 			continue
 		}
 		owner := dns.CanonicalName(rr.Header().Name)
-		sig, err := verifySet([]dns.RR{rr}, msg.Ns, keys, zone, now)
+		sig, err := c.verifySet([]dns.RR{rr}, msg.Ns, keys, zone)
 		if err == nil && int(sig.Labels) != ownerLabels(owner) {
 			err = bogusf("the %s record at %s is expanded from a wildcard", dns.TypeToString[t], owner)
 		}
@@ -95,7 +98,11 @@ func (d *denial) prove(what string, byNSEC func() error, byNSEC3 func() (bool, e
 		if strictFIPS() {
 			return false, errNSEC3Strict
 		}
-		if optOut, err = byNSEC3(); err == nil {
+		optOut, err = byNSEC3()
+		if d.limit != nil {
+			return false, d.limit
+		}
+		if err == nil {
 			return optOut, nil
 		}
 	}
@@ -301,8 +308,15 @@ func nsec3Label(n *dns.NSEC3) string {
 	return strings.ToUpper(label)
 }
 
-// nsec3Hash hashes name with the parameters the records share.
+// nsec3Hash hashes name with the parameters the records share. It returns ""
+// once the limit on NSEC3 work is reached, and prove then takes no proof.
 func (d *denial) nsec3Hash(name string) string {
+	if d.limit == nil {
+		d.limit = d.c.st.spendNSEC3(d.nsec3[0].Iterations)
+	}
+	if d.limit != nil {
+		return ""
+	}
 	return dns.HashName(name, dns.SHA1, d.nsec3[0].Iterations, d.nsec3[0].Salt)
 }
 

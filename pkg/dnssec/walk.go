@@ -82,6 +82,30 @@ type lookupState struct {
 	// lookups of server names included, so a nested lookup never starts
 	// the count again.
 	redirections int
+	// signatures are the signatures checked.
+	signatures int
+	// nsec3 is the SHA-1 runs spent on NSEC3 records.
+	nsec3 int
+}
+
+// spendSignature counts one signature check, or returns the limit reached.
+func (st *lookupState) spendSignature() error {
+	if st.signatures == maxSignatureChecks {
+		return &LimitError{Limit: limitSignatureChecks}
+	}
+	st.signatures++
+	return nil
+}
+
+// spendNSEC3 counts the hash of one name with iterations, before it is made,
+// or returns the limit reached.
+func (st *lookupState) spendNSEC3(iterations uint16) error {
+	runs := int(iterations) + 1
+	if st.nsec3+runs > maxNSEC3Work {
+		return &LimitError{Limit: limitNSEC3}
+	}
+	st.nsec3 += runs
+	return nil
 }
 
 // lookup resolves qname and qtype from the root. An error is always
@@ -92,7 +116,7 @@ func (w *walker) lookup(ctx context.Context, qname string, qtype uint16) (*walkR
 		return nil, fmt.Errorf("dnssec: %q is not a domain name", qname)
 	}
 	qname = dns.CanonicalName(qname)
-	ctx, cancel := context.WithTimeoutCause(ctx, w.lookupTime, &limitError{limit: limitTime})
+	ctx, cancel := context.WithTimeoutCause(ctx, w.lookupTime, &LimitError{Limit: limitTime})
 	defer cancel()
 	res, err := w.resolve(ctx, &lookupState{}, qname, qtype, nil)
 	if err != nil {
@@ -129,7 +153,7 @@ func (w *walker) resolve(ctx context.Context, st *lookupState, qname string, qty
 			return res, nil
 		}
 		if st.redirections == maxRedirections {
-			return nil, &limitError{limit: limitRedirections}
+			return nil, &LimitError{Limit: limitRedirections}
 		}
 		st.redirections++
 		chain = append(chain, cname)
@@ -194,7 +218,7 @@ func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype 
 			}, nil
 		}
 		if delegations == maxDelegations {
-			return nil, &limitError{limit: limitDelegations}
+			return nil, &LimitError{Limit: limitDelegations}
 		}
 		cut = *next
 	}
@@ -293,8 +317,10 @@ func ownerIs(rr dns.RR, name string) bool {
 // no server gives one the error says why the last one failed.
 func (w *walker) queryZone(ctx context.Context, st *lookupState, cut zoneCut, qname string, qtype uint16) (msg *dns.Msg, child string, from nameServer, err error) {
 	servers := cut.servers
+	// limit is the bound that left a server or an address untried.
+	var limit string
 	if len(servers) > maxServersPerZone {
-		servers = servers[:maxServersPerZone]
+		servers, limit = servers[:maxServersPerZone], limitServers
 	}
 	var lastErr error
 	// The servers with a known address are tried first, in the order of the
@@ -319,6 +345,9 @@ func (w *walker) queryZone(ctx context.Context, st *lookupState, cut zoneCut, qn
 			}
 			if len(addrs) > maxAddrsPerServer {
 				addrs = addrs[:maxAddrsPerServer]
+				if limit == "" {
+					limit = limitServerAddrs
+				}
 			}
 			for _, addr := range addrs {
 				msg, err := w.exchange(ctx, st, addr, qname, qtype)
@@ -338,6 +367,9 @@ func (w *walker) queryZone(ctx context.Context, st *lookupState, cut zoneCut, qn
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no server address known")
+	}
+	if limit != "" {
+		lastErr = fmt.Errorf("%w: %w", &LimitError{Limit: limit}, lastErr)
 	}
 	return nil, "", nameServer{}, fmt.Errorf("no server of zone %s answered: %w", cut.zone, lastErr)
 }
@@ -443,7 +475,7 @@ func glueAddrs(msg *dns.Msg, name string) []netip.Addr {
 // addresses, from the root, nested at most maxServerDepth deep.
 func (w *walker) serverAddrs(ctx context.Context, st *lookupState, name string) ([]netip.Addr, error) {
 	if st.depth == maxServerDepth {
-		return nil, &limitError{limit: limitServerDepth}
+		return nil, &LimitError{Limit: limitServerDepth}
 	}
 	st.depth++
 	defer func() { st.depth-- }()
@@ -498,7 +530,7 @@ func (w *walker) exchange(ctx context.Context, st *lookupState, addr netip.Addr,
 // send counts and sends one query over network ("udp" or "tcp").
 func (w *walker) send(ctx context.Context, st *lookupState, network string, m *dns.Msg, server string) (*dns.Msg, error) {
 	if st.queries == maxQueries {
-		return nil, &limitError{limit: limitQueries}
+		return nil, &LimitError{Limit: limitQueries}
 	}
 	st.queries++
 	qctx, cancel := context.WithTimeout(ctx, w.queryTimeout)

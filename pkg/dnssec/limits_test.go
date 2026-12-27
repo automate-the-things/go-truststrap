@@ -1,0 +1,143 @@
+// Copyright 2026 Jeremy Hahn
+// SPDX-License-Identifier: MIT
+
+package dnssec
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+// wantLimit fails the test unless err is indeterminate and names limit.
+func wantLimit(t *testing.T, err error, limit string) {
+	t.Helper()
+	var le *LimitError
+	if !errors.Is(err, ErrIndeterminate) || !errors.As(err, &le) || le.Limit != limit {
+		t.Fatalf("error %v, want indeterminate at the %s limit", err, limit)
+	}
+}
+
+// Each limit on the walk ends the lookup and is named.
+func TestWalkLimits(t *testing.T) {
+	const ip = "127.0.0.3"
+	deep := func(n int) string { return strings.Repeat("a.", n) }
+	// many formats n records, each with its number and the next.
+	many := func(n int, format string) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf(format, i, i+1))
+		}
+		return out
+	}
+	zone := func(origin string, records ...string) *testZone { return newTestZone(t, origin, records...) }
+	var nested multiZone
+	for n := range maxDelegations + 2 {
+		origin := dns.Fqdn(strings.TrimSuffix(deep(n), "."))
+		nested = append(nested, zone(origin, origin+" 60 IN NS ns.test.", "ns.test. 60 IN A "+ip))
+	}
+	servers := zone(".", many(maxServersPerZone+1, "x. 60 IN NS ns%[1]d.x.")...)
+	for i := range maxServersPerZone + 1 {
+		servers.rrs = append(servers.rrs, zone(".", fmt.Sprintf("ns%d.x. 60 IN A 127.0.0.3", i)).rrs...)
+	}
+	for _, tc := range []struct {
+		limit, name string
+		root        dns.Handler
+	}{
+		{limitTime, "x.", silent{}},
+		{limitQueries, deep(maxQueries + 6), zone(".", deep(maxQueries+6)+" 60 IN A 192.0.2.1")},
+		{limitDelegations, "www." + deep(maxDelegations+1), nested},
+		{limitRedirections, "c0.", zone(".", many(maxRedirections+1, "c%[1]d. 60 IN CNAME c%[2]d.")...)},
+		{limitServers, "www.x.", servers},
+		{limitServerAddrs, "www.x.", zone(".", append(many(maxAddrsPerServer+1, "ns.x. 60 IN A 127.0.1.%[1]d"), "x. 60 IN NS ns.x.")...)},
+		{limitServerDepth, "www.x0.", zone(".", many(maxServerDepth+2, "x%[1]d. 60 IN NS ns.x%[2]d.")...)},
+	} {
+		t.Run(tc.limit, func(t *testing.T) {
+			n := newTestNet(t, "127.0.0.2", ip)
+			n.serve("127.0.0.2", tc.root)
+			n.serve(ip, rcodeOnly(dns.RcodeServerFailure))
+			w := n.walker("127.0.0.2")
+			w.queryTimeout, w.lookupTime = 2*time.Second, 10*time.Second
+			if tc.limit == limitTime {
+				w.lookupTime = 100 * time.Millisecond
+			}
+			_, err := w.lookup(context.Background(), tc.name, dns.TypeA)
+			wantLimit(t, err, tc.limit)
+		})
+	}
+}
+
+// swapWords returns key with the 16-bit word of raw, its public key, at off
+// swapped with the first.
+func swapWords(key *dns.DNSKEY, raw []byte, off int) *dns.DNSKEY {
+	b := slices.Clone(raw)
+	b[0], b[1], b[off], b[off+1] = b[off], b[off+1], b[0], b[1]
+	k := dns.Copy(key).(*dns.DNSKEY)
+	k.PublicKey = base64.StdEncoding.EncodeToString(b)
+	return k
+}
+
+// Each limit on the validation ends the lookup, which is indeterminate and
+// hands out no record.
+func TestValidationLimits(t *testing.T) {
+	ed := algByName(t, "Ed25519")
+	for _, tc := range []struct {
+		limit, name string
+		change      func(z *signedZone)
+	}{
+		{limitKeys, "www.signed.", func(z *signedZone) {
+			for range maxKeysPerZone {
+				z.rrs = append(z.rrs, newTestKey(t, z.origin, ed).dnskey)
+			}
+		}},
+		{limitKeyTags, "www.signed.", func(z *signedZone) {
+			// A key tag is a sum of 16-bit words, so swapping two words of a
+			// key gives another key of the same tag.
+			raw, err := keyBytes(z.keys[0].dnskey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range maxKeyTagCollisions {
+				z.rrs = append(z.rrs, swapWords(z.keys[0].dnskey, raw, 2*i+2))
+			}
+		}},
+		{limitSignatureChecks, "www.signed.", func(z *signedZone) {
+			z.edit = func(q dns.Question, m *dns.Msg) {
+				if q.Qtype != dns.TypeA {
+					return
+				}
+				for _, rr := range m.Answer {
+					sig, ok := rr.(*dns.RRSIG)
+					if !ok {
+						continue
+					}
+					bad := make([]dns.RR, maxSignatureChecks)
+					for i := range bad {
+						c := dns.Copy(sig).(*dns.RRSIG)
+						c.OrigTtl += uint32(i) + 1
+						bad[i] = c
+					}
+					m.Answer = append(bad, m.Answer...)
+					return
+				}
+			}
+		}},
+		{limitNSEC3, "none.hashed.", func(z *signedZone) { z.iterations = maxNSEC3Work }},
+	} {
+		t.Run(tc.limit, func(t *testing.T) {
+			if tc.limit == limitNSEC3 && strictFIPS() {
+				t.Skip("a strict FIPS build hashes no name")
+			}
+			tr := newSignedTree(t, ed)
+			tr.change(func() { tc.change(tr.zones[parentName(tc.name)]) })
+			res := wantStatus(t, tr.validator(), tc.name, dns.TypeA, Indeterminate)
+			wantLimit(t, res.Err, tc.limit)
+		})
+	}
+}
