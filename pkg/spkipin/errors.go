@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Package spkipin provides SPKI pin computation and verification for TLS
-// certificate pinning. A pin is the SHA-256 hash of a peer's Subject Public Key
-// Info, checked inside a TLS 1.3 handshake against the key the peer proves. In
-// the one-sided form the client pins the server; in the two-sided form each side
-// pins the other.
+// certificate pinning. A pin is the hash of a peer's Subject Public Key Info,
+// checked inside a TLS 1.3 handshake against the key the peer proves. It states
+// its hash, and one that states none is under SHA-256. In the one-sided form the
+// client pins the server; in the two-sided form each side pins the other.
 package spkipin
 
 import (
@@ -29,6 +29,17 @@ var (
 	// ErrInvalidPinFormat is returned when the SPKI pin is not valid hex or wrong length.
 	ErrInvalidPinFormat = errors.New("spkipin: invalid pin format")
 
+	// ErrUnknownHash is returned when a hash name is not one of Hashes.
+	ErrUnknownHash = errors.New("spkipin: unknown pin hash")
+
+	// ErrHashNotAllowed is returned when a pin is under a hash outside the
+	// caller's list.
+	ErrHashNotAllowed = errors.New("spkipin: pin hash not allowed")
+
+	// ErrAmbiguousPin is returned when a configuration sets both of its pin
+	// fields.
+	ErrAmbiguousPin = errors.New("spkipin: set SPKIPin or SPKIPinSHA256, not both")
+
 	// ErrEmptyResponse is returned when the server returns an empty response body.
 	ErrEmptyResponse = errors.New("spkipin: empty response")
 
@@ -45,6 +56,67 @@ var (
 
 // PinMismatchError is returned when the key a peer proved is not the pinned
 // one. It wraps ErrSPKIPinMismatch.
+// UnknownHashError is returned for a hash name that is not one of Hashes. It
+// wraps ErrUnknownHash.
+type UnknownHashError struct {
+	// Hash is the name as it was given.
+	Hash string
+}
+
+// Error names the hash and the known ones.
+func (e *UnknownHashError) Error() string {
+	return fmt.Sprintf("%v %q: known are %q", ErrUnknownHash, e.Hash, Hashes())
+}
+
+// Unwrap returns ErrUnknownHash.
+func (e *UnknownHashError) Unwrap() error {
+	return ErrUnknownHash
+}
+
+// HashNotAllowedError is returned for a pin under a known hash that the
+// caller's list does not hold. It wraps ErrHashNotAllowed.
+type HashNotAllowedError struct {
+	// Hash is the hash of the pin.
+	Hash Hash
+
+	// Allowed is the caller's list.
+	Allowed []Hash
+}
+
+// Error names the hash and the allowed ones.
+func (e *HashNotAllowedError) Error() string {
+	return fmt.Sprintf("%v: %s, allowed are %q", ErrHashNotAllowed, e.Hash, e.Allowed)
+}
+
+// Unwrap returns ErrHashNotAllowed.
+func (e *HashNotAllowedError) Unwrap() error {
+	return ErrHashNotAllowed
+}
+
+// PinFormatError is returned for a digest that is not hex or does not have the
+// length its hash gives. It wraps ErrInvalidPinFormat.
+type PinFormatError struct {
+	// Hash is the hash the pin states, or DefaultHash if it states none.
+	Hash Hash
+
+	// Expected is the number of hex characters of a digest under Hash.
+	Expected int
+
+	// Digest is the digest as it was given.
+	Digest string
+}
+
+// Error names the hash, the expected length and the digest.
+func (e *PinFormatError) Error() string {
+	return fmt.Sprintf("%v: expected %d hex chars for %s, got %q (%d chars)",
+		ErrInvalidPinFormat, e.Expected, e.Hash, e.Digest, len(e.Digest))
+}
+
+// Unwrap returns ErrInvalidPinFormat.
+func (e *PinFormatError) Unwrap() error {
+	return ErrInvalidPinFormat
+}
+
 type PinMismatchError struct {
 	// Expected is the configured pin.
 	Expected string

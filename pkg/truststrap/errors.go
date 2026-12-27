@@ -88,6 +88,13 @@ func (e NilPinError) Error() string {
 type InvalidPinError struct {
 	// Reason describes the specific validation failure.
 	Reason string
+	// Err is the error of the SPKI pin's parser, or nil.
+	Err error
+}
+
+// Unwrap returns the parser's error, or nil.
+func (e InvalidPinError) Unwrap() error {
+	return e.Err
 }
 
 // Error returns the validation failure message.
