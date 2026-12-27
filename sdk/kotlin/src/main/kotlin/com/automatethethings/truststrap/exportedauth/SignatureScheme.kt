@@ -12,7 +12,10 @@ import java.security.spec.MGF1ParameterSpec
 import java.security.spec.PSSParameterSpec
 import java.security.spec.X509EncodedKeySpec
 
-/** The largest RSA key whose signature is checked. It bounds the work a peer can cause. */
+/**
+ * The size in bits of the largest RSA key that may sign or whose signature is checked. It bounds the
+ * work a peer can cause.
+ */
 private const val MAX_RSA_BITS = 8192
 
 private const val EC_KEY = "06072a8648ce3d0201"
@@ -20,11 +23,13 @@ private const val RSA_KEY = "06092a864886f70d0101010500"
 private const val ML_DSA_KEY = "06096086480165030403"
 
 /**
- * A TLS signature scheme that is valid in a TLS 1.3 CertificateVerify message (RFC 8446 section
- * 4.2.3). [value] is its number in the IANA registry. RSASSA-PKCS1-v1_5 and SHA-1 are not among
- * them (RFC 9261 section 5.2.2).
+ * A TLS signature scheme that the SDK can use in a TLS 1.3 CertificateVerify message (RFC 8446 section
+ * 4.4.3). RSASSA-PKCS1-v1_5 and SHA-1 are not among them (RFC 9261 section 5.2.2), and neither are
+ * Ed448 and the schemes for RSASSA-PSS keys (rsa_pss_pss).
  *
- * The security providers of the platform do the work, so a scheme can be missing: see [isSupported].
+ * The installed security providers do the work, so a scheme can be missing: see [isSupported].
+ *
+ * @property value the number of the scheme in the IANA registry of TLS signature schemes
  */
 enum class SignatureScheme(
     val value: Int,
@@ -34,20 +39,39 @@ enum class SignatureScheme(
     /** The hash length of an RSASSA-PSS scheme, or zero. */
     private val pssHashSize: Int = 0,
 ) {
+    /** ML-DSA-44 (FIPS 204). */
     ML_DSA_44(0x0904, "ML-DSA-44", ML_DSA_KEY + "11"),
+
+    /** ML-DSA-65 (FIPS 204). */
     ML_DSA_65(0x0905, "ML-DSA-65", ML_DSA_KEY + "12"),
+
+    /** ML-DSA-87 (FIPS 204). */
     ML_DSA_87(0x0906, "ML-DSA-87", ML_DSA_KEY + "13"),
+
+    /** ECDSA with a key on the curve P-256, and SHA-256. */
     ECDSA_SECP256R1_SHA256(0x0403, "SHA256withECDSA", EC_KEY + "06082a8648ce3d030107"),
+
+    /** ECDSA with a key on the curve P-384, and SHA-384. */
     ECDSA_SECP384R1_SHA384(0x0503, "SHA384withECDSA", EC_KEY + "06052b81040022"),
+
+    /** ECDSA with a key on the curve P-521, and SHA-512. */
     ECDSA_SECP521R1_SHA512(0x0603, "SHA512withECDSA", EC_KEY + "06052b81040023"),
+
+    /** Ed25519. */
     ED25519(0x0807, "Ed25519", "06032b6570"),
+
+    /** RSASSA-PSS with SHA-256 and an ordinary RSA key (rsaEncryption) of at most 8192 bits. */
     RSA_PSS_RSAE_SHA256(0x0804, "SHA256withRSA/PSS", RSA_KEY, 32),
+
+    /** RSASSA-PSS with SHA-384 and an ordinary RSA key (rsaEncryption) of at most 8192 bits. */
     RSA_PSS_RSAE_SHA384(0x0805, "SHA384withRSA/PSS", RSA_KEY, 48),
+
+    /** RSASSA-PSS with SHA-512 and an ordinary RSA key (rsaEncryption) of at most 8192 bits. */
     RSA_PSS_RSAE_SHA512(0x0806, "SHA512withRSA/PSS", RSA_KEY, 64);
 
     private val isMlDsa: Boolean get() = keyIdentifier.startsWith(ML_DSA_KEY)
 
-    /** Whether a security provider that is installed now implements the scheme. */
+    /** Whether a security provider that is installed now implements the scheme. Each read looks again. */
     val isSupported: Boolean
         get() = try {
             newSignature()
@@ -118,7 +142,10 @@ enum class SignatureScheme(
     companion object {
         private const val JDK_PSS = "RSASSA-PSS"
 
-        /** The schemes that the installed security providers implement. Not a recommendation. */
+        /**
+         * Returns the schemes that the installed security providers implement now, in the order of the
+         * entries of [SignatureScheme]. It is not a recommendation.
+         */
         fun supported(): List<SignatureScheme> = entries.filter { it.isSupported }
 
         internal fun of(value: Int): SignatureScheme? = entries.find { it.value == value }
