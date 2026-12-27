@@ -1,6 +1,6 @@
 # Embedded bootstrap: engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [documentation index](../README.md). Code: `pkg/truststrap/embedded.go`.
@@ -54,6 +54,7 @@ fmt.Printf("Fetched %d certificates\n", len(resp.Certificates))
 
 - Each `FetchCABundle` call calls the provider. Nothing is cached.
 - The context is not used, because `CABundle` does not take one. Cancelling it does not stop the provider.
+- A nil request applies no filter.
 - `Close` does nothing.
 
 ## Filters
@@ -66,21 +67,22 @@ The client applies the filters itself. Both must match when both are set.
 | `intermediate` | All other CA certificates |
 | `leaf`, `end-entity` | Certificates that are not CA certificates |
 
-The self-signature check is `CheckSignatureFrom` of `crypto/x509`. It rejects SHA-1 signatures, and certificates whose key usage does not allow certificate signing. A self-signed CA certificate of either kind counts as `intermediate`.
+The self-signature check is `CheckSignatureFrom` of `crypto/x509`. It rejects SHA-1 signatures, and certificates whose key usage extension does not allow certificate signing. A self-signed CA certificate of either kind counts as `intermediate`.
 
-`Algorithm` is the public key algorithm: `RSA`, `ECDSA`, `Ed25519` or `DSA`. It is case-sensitive. An unknown value in either field matches nothing.
+`Algorithm` is the public key algorithm: `RSA`, `ECDSA`, `Ed25519` or `DSA`. It is case-sensitive. An unknown value in either field matches nothing. There is no value for ML-DSA: to get certificates with ML-DSA keys, leave `Algorithm` empty.
 
 ## Response
 
 - Without a filter, `BundlePEM` is the provider's data unchanged. With a filter, it is re-encoded from the matching certificates.
-- PEM blocks other than `CERTIFICATE` are not added to `Certificates`.
+- `Certificates` holds the DER data of each `CERTIFICATE` block. Other PEM blocks are not added to it.
+- `ContentType` is always `application/pem-certificate-chain`.
 - An empty bundle, or a filter that matches nothing, is not an error. Check that `Certificates` is not empty.
 
 ## Errors
 
 | Error | Returned when |
 |---|---|
-| `ErrBundlerNil` | The provider is nil. |
+| `ErrBundlerNil` | The provider is a nil interface value. A nil pointer of your own type is not detected. |
 | `ErrFetchFailed` | The provider returned an error, or a `CERTIFICATE` block did not parse. The cause is wrapped. |
 
 One malformed certificate fails the whole call. DANE, SPKI pinning, Direct HTTPS and TOFU skip it instead.

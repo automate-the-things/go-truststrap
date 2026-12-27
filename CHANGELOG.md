@@ -4,17 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **The licence is Apache-2.0** (#138). Version 0.7.1-alpha and earlier were
+  released under the MIT licence.
+
 ### Security
 
-- labstrings: the loader takes the patterns file's class set as the file states it, with fixed guidance per class; loader errors carry file and line only
-- labstrings: the scan windows hold back 1044 bytes, so a match of up to 1042 bytes is seen whole; a longer one is still refused at load with the file and line only
-- **The releasability gate no longer quotes what it finds.** A
-  `labstrings` finding renders its path, line and class only; the matched text
-  and the line around it stay out of the report and the CI log.
-- **The releasability gate checks its patterns file before reading it.** The
-  path in `LABSTRINGS_PATTERNS` must be absolute and name a regular file (a
-  symlink is refused) of at most 1 MiB.
-- ci: the labstrings gate fails on a push to main when RELEASABILITY_PATTERNS is empty
+- **The public-releasability gate reads its patterns from a file outside the
+  repository**, named by `LABSTRINGS_PATTERNS`. Without that variable, the gate
+  checks for forbidden, binary and oversize files, but checks no line for private
+  values.
+- **The gate checks the patterns file before it reads it.** The path must be
+  absolute and name a regular file, not a symlink, of at most 1 MiB. An error in
+  the file is reported with its path and line number, without the line's text.
+- **The gate no longer quotes what it finds.** A finding shows the path, the line
+  number and the class. The matched text stays out of the report and the CI log.
+- **The gate sees every match of up to 1042 bytes whole.** It refuses a pattern
+  that can match more when it loads the patterns file.
+- CI fails on a push to `main` when the `RELEASABILITY_PATTERNS` secret is empty.
 
 ## [0.7.1-alpha] - 2026-11-07
 

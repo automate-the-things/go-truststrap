@@ -1,49 +1,33 @@
 ### Changed
 
 - **BREAKING: `pkg/noiseproto` holds Noise static keys in go-enclave, and
-  `memguard` leaves `go.mod`** (#7, following #19). `StaticKey`'s private scalar
-  moves from a memguard `LockedBuffer` to a go-enclave `MemoryEnclave`, admitted
-  against the process's locked-memory budget (`enclave.ProcessAllocator`) and
-  frozen read-only once filled. An exhausted budget is now a returned error,
-  `noiseproto.ErrProtectedMemory` wrapping `enclave.ErrBudgetExhausted` or
-  `enclave.ErrLockedMemoryUnavailable`, where memguard purged every protected
-  buffer in the process and panicked.
+  memguard is no longer a dependency** (#7). The private key is in locked memory,
+  counted against the process's locked-memory budget and frozen read-only. When
+  the budget is used up, the call returns `noiseproto.ErrProtectedMemory`, which
+  wraps go-enclave's own error. memguard wiped every protected buffer in the
+  process and panicked. Released in v0.5.0-alpha.
 
-  **Exported surface that changed.**
-  - `StaticKey` no longer embeds `noise.DHKey`, so there is no `Private` or
-    `Public` field to alias the locked pages outside a borrow. It gains
-    `PublicBytes()` (a copy) and `WithDHKey(func(noise.DHKey) error) error`,
-    which lends the key pair for the length of one callback and holds the
-    enclave's read lock throughout.
+  **What changed in the API.**
+  - `StaticKey` no longer embeds `noise.DHKey`, so it has no `Private` or `Public`
+    field. Use `PublicBytes()` for a copy of the public key, and
+    `WithDHKey(func(noise.DHKey) error) error` to use the key pair during one
+    callback.
   - `SessionConfig.LocalStaticKey` and `bootstrap.ServerConfig.StaticKey` take a
-    `*noiseproto.StaticKey` where they took a `*noise.DHKey`, so an unprotected
-    key pair cannot be configured. `NewServer` refuses a Noise key that is not
-    a live key pair, such as a destroyed key.
-  - `Session.LocalStaticPrivateKey()` is **removed**: it handed the live scalar
-    out as a plain `[]byte`.
-  - `Session` gains `Destroy()`, which releases a static key the session
-    generated for itself and **never** one the caller supplied. Destruction is
-    terminal whatever the session holds: afterwards `InitHandshake` and
-    `HandshakeMessage` return the new `ErrSessionDestroyed`, and `Encrypt`,
+    `*noiseproto.StaticKey` where they took a `*noise.DHKey`. `NewServer` refuses
+    a destroyed key.
+  - `Session.LocalStaticPrivateKey()` is removed.
+  - `Session.Destroy()` is new. It releases a static key that the session
+    generated, and never one that the caller supplied. Afterwards `InitHandshake`
+    and `HandshakeMessage` return the new `ErrSessionDestroyed`, and `Encrypt`,
     `Decrypt` and `ChannelBinding` return `ErrSessionNotReady`.
-  - New sentinels `noiseproto.ErrProtectedMemory` and
-    `noiseproto.ErrSessionDestroyed`. `EncodeStaticKey` on a
-    destroyed key now reports `ErrProtectedMemory` (wrapping `enclave.ErrEnclaveDestroyed`)
-    instead of `ErrInvalidKeySize`.
+  - `EncodeStaticKey` on a destroyed key returns `ErrProtectedMemory` instead of
+    `ErrInvalidKeySize`.
 
-  **Behaviour.** `NewSession` no longer generates a static key for a role the
-  pattern gives none. That is the NK initiator, which is how every
-  `truststrap` Noise client connects. The key was never used, so it is no
-  longer created at all. Where a pattern does need one and none was supplied,
-  it is drawn with `GenerateStaticKey`, born in locked memory. A key destroyed
-  or wiped by a shutdown sweep while the bootstrap server is running fails
-  **that one Noise connection** with an error wrapping
-  `enclave.ErrEnclaveDestroyed`. The server keeps serving. The Noise server
-  allocates no locked memory per connection.
+  **What changed in behaviour.** `NewSession` generates a static key only for a
+  role that needs one, so the client side of Noise_NK no longer creates one. If
+  the server's key is destroyed while it runs, each Noise connection fails with an
+  error that wraps `enclave.ErrEnclaveDestroyed`, and the server keeps running.
 
-  **What this does not close.** The `flynn/noise` path still leaves one unwiped
-  heap copy of the static scalar per X25519 operation. `x/crypto/curve25519`
-  delegates to `crypto/ecdh.NewPrivateKey`, which clones the scalar. The key is
-  in locked memory between operations, but it is not true that it never reaches
-  the heap. `docs/noise/engineering.md` lists every secret the Noise path touches and where
-  each one lives.
+  **What remains.** Each X25519 operation still leaves one copy of the private key
+  on the ordinary heap, made by `crypto/ecdh`. `docs/noise/engineering.md` lists
+  every secret of the Noise path and where it is held.

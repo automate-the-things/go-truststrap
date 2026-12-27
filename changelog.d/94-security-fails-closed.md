@@ -1,11 +1,12 @@
 ### Fixed
 
-- **`make security` no longer passes vacuously** (#94). The `trivy` and
-  `trivy-image` targets printed "skipping" and exited 0 when trivy was not on
-  PATH; they now fail with an install hint (`make install-trivy`). With trivy
-  present the scanners, severities and exit codes are unchanged. `make vuln`
-  also discarded govulncheck's exit status and reported a pass on any failure;
-  it now fails when govulncheck does.
-- **`make lint` lints the workflows**. After golangci-lint it runs actionlint
-  with `.github/actionlint.yaml`, and it requires shellcheck on PATH, because
-  without it actionlint silently skips its SC* rules.
+- **`make security` fails when a scanner is missing or fails** (#94). Without
+  trivy on `PATH`, the `trivy` and `trivy-image` targets printed "skipping" and
+  passed; they now fail and name `make install-trivy`. `make vuln` now fails when
+  govulncheck fails. Released in v0.7.0-alpha.
+
+### Changed
+
+- **`make lint` also checks the workflows** (#98), with actionlint and
+  `.github/actionlint.yaml`. actionlint and shellcheck must be on `PATH`. Released
+  in v0.7.0-alpha.
