@@ -15,6 +15,8 @@ status, and records every cancel.
   C6 an unknown state cancels nothing and fails
   C7 a close time that is no UTC timestamp fails before any read
   C8 a cancel that fails warns; the run stays green
+  C9 a workflow path with an @<ref> suffix is matched; another file whose
+     path only looks alike is not
 
 Usage: python3 -I pr-closed-tests.py [path/to/pr-closed.yml]
 """
@@ -148,6 +150,16 @@ def main():
     rc, out, got, _ = go(before, ["closed"], failcancel=[1])
     check(rc == 0 and got == [2] and "could not cancel run 1" in out,
           f"C8 a failed cancel warns and the run stays green (rc={rc}, {got})")
+
+    reffed = [run(7, ".github/workflows/ci.yml@refs/heads/main", rid=1),
+              run(7, ".github/workflows/code-review.yml@refs/heads/main", "pull_request_target", rid=2),
+              run(7, ".github/workflows/code-review.yml@" + HEAD, "pull_request_target", rid=3)]
+    alike = [run(7, ".github/workflows/other-ci.yml@refs/heads/main", rid=4), run(7, "x/.github/workflows/ci.yml", rid=5),
+             run(7, ".github/workflows/ci.yml.bak@refs/heads/main", rid=6), run(7, ".github/workflows/ciXyml", rid=7),
+             run(7, ".github/workflows/other.yml@refs/heads/ci.yml", rid=8), run(7, "", rid=9),
+             run(7, "x/code-review.yml", "pull_request_target", rid=10)]
+    rc, out, got, _ = go(reffed + alike, ["closed"])
+    check(rc == 0 and got == [1, 2, 3], f"C9 the exact path, with or without @<ref> (rc={rc}, {got})")
 
     print(f"{failures} FAILED" if failures else "all passed")
     return 1 if failures else 0
