@@ -122,7 +122,7 @@ func ForbiddenFiles(files []string, rules []ForbiddenRule) ([]ForbiddenFinding, 
 			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Problem: "no path pattern"}
 		}
 		if r.Reason == "" {
-			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: "no reason given"}
+			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: noReasonProblem}
 		}
 		if err := validatePattern(r.Path); err != nil {
 			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}

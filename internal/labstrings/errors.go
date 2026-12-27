@@ -61,6 +61,9 @@ func (e *ReadError) Error() string {
 // Unwrap returns Err.
 func (e *ReadError) Unwrap() error { return e.Err }
 
+// noReasonProblem is the Problem of an entry without a reason, in any of the lists.
+const noReasonProblem = "no reason given"
+
 // AllowRuleError is returned when an AllowRule or a ForbiddenRule is not usable.
 // The rules are the gate's own configuration: an unexplained allow-list entry
 // silently accepts whatever it covers, and a malformed pattern matches nothing,

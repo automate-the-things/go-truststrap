@@ -60,7 +60,7 @@ func ParseExemptions(r io.Reader) ([]Exemption, error) {
 		reason := strings.TrimSpace(strings.TrimPrefix(line, path))
 		switch {
 		case reason == "":
-			return nil, &ExemptionError{Line: n, Path: path, Problem: "no reason given"}
+			return nil, &ExemptionError{Line: n, Path: path, Problem: noReasonProblem}
 		case seen[path]:
 			return nil, &ExemptionError{Line: n, Path: path, Problem: "listed more than once"}
 		}

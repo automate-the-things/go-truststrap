@@ -58,7 +58,7 @@ func ValidateAllowList(rules []AllowRule) error {
 		case r.Path == "":
 			return &AllowRuleError{List: allowListName, Index: i, Problem: "no path pattern"}
 		case strings.TrimSpace(r.Reason) == "":
-			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "no reason given"}
+			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: noReasonProblem}
 		case len(r.Classes) == 0:
 			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "no classes listed"}
 		}
