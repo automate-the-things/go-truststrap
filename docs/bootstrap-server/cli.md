@@ -45,8 +45,9 @@ next start completes one that was killed between the two files.
 
 In every other case where only one of the two exists, the command fails: a new
 key would change the pin that clients hold. Any other failure to read a file is
-an error. The server never replaces or removes a file that was there before. A
-relative path, including the defaults, is resolved against the working directory.
+an error. The server never replaces or removes a file that was there before. On
+a filesystem where it cannot create a file in one step without that risk, the
+first start fails and writes nothing. A relative path, including the defaults, is resolved against the working directory.
 
 The server holds the private key in locked memory.
 
