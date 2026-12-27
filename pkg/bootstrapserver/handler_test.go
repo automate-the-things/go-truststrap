@@ -50,6 +50,9 @@ func TestHandler_Filters(t *testing.T) {
 		"unknown store type":      {"store_type=roots", `unknown store type "roots"`, http.StatusBadRequest},
 		"empty value":             {"algorithm=", `unknown algorithm ""`, http.StatusBadRequest},
 		"given twice":             {"algorithm=ECDSA&algorithm=RSA", "more than one algorithm", http.StatusBadRequest},
+		"broken escape":           {"algorithm=%zz", "malformed query", http.StatusBadRequest},
+		"broken escape in a name": {"%zz=root&algorithm=ECDSA", "malformed query", http.StatusBadRequest},
+		"semicolon":               {"store_type=leaf;algorithm=RSA", "malformed query", http.StatusBadRequest},
 		"another parameter":       {"x=1", "", http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
