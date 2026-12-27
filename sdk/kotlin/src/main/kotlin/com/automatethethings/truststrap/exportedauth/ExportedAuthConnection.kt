@@ -95,9 +95,9 @@ class ExportedAuthConnection private constructor(
      *
      * [serverName] is the DNS host name whose certificate a client asks for. It guides the choice of
      * the server and is not checked against the certificate: that is part of the
-     * [CertificateValidator]. Only a client may set it. An IP address or a name with a trailing dot is
-     * refused, and an internationalized name must be in its ASCII form. With null, the default, the
-     * request has no server name.
+     * [CertificateValidator]. Only a client may set it. An empty string, an IP address or a name with a
+     * trailing dot is refused, and an internationalized name must be in its ASCII form. With null, the
+     * default, the request has no server name.
      *
      * @throws InvalidServerNameException if [serverName] is not a DNS host name, or a server sets one
      * @throws TooManyRequestsException if the connection has used [MAX_CONTEXTS] contexts

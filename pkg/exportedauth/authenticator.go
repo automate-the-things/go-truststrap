@@ -21,8 +21,10 @@ type PeerRequest struct {
 
 // ParseRequest reads an authenticator request of the peer. A request of the local
 // endpoint that comes back is refused with ErrWrongRole, one of more than
-// MaxRequestSize bytes with ErrMessageTooLarge, and one with a wrong encoding with
-// ErrMalformedMessage. Extensions it does not know are ignored.
+// MaxRequestSize bytes with ErrMessageTooLarge. ErrMalformedMessage refuses one
+// that has a wrong encoding, has no signature scheme, or has a server name that is
+// not a DNS host name or comes from a server. Extensions it does not know are
+// ignored.
 //
 // It does not check whether the request context was used before: that is done when
 // the request is answered. The PeerRequest does not refer to data, which the

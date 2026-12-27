@@ -110,8 +110,10 @@ func (r *Request) Context() []byte { return slices.Clone(r.context) }
 // The first authentic answer is the only one. It gives an Identity,
 // ErrPeerDeclined or ErrCertificateRejected, and every later call for this request
 // returns ErrAlreadyAnswered. So does a concurrent call with another authentic
-// answer. An authenticator refused for another reason is not an answer, and the
-// request stays open. The reasons are ErrMessageTooLarge, ErrMalformedMessage,
+// answer. The request is closed before validate is called.
+//
+// An authenticator refused for another reason is not an answer, and the request
+// stays open. The reasons are ErrMessageTooLarge, ErrMalformedMessage,
 // ErrContextMismatch, ErrSchemeNotAllowed, ErrFinishedMismatch,
 // ErrInvalidCertificate and ErrInvalidSignature.
 //

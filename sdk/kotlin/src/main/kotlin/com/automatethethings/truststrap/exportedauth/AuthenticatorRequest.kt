@@ -85,10 +85,12 @@ class AuthenticatorRequest internal constructor(
      * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
      * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does
      *   not have the encoding of RFC 9261, or it has an extension in a certificate entry
-     * @throws ContextMismatchException if it answers another request
-     * @throws SchemeNotAllowedException if its signature scheme is not one of the connection's
-     * @throws FinishedMismatchException if it is of another connection or of the other role, or it was
-     *   changed
+     * @throws ContextMismatchException if it carries the context of another request. An empty
+     *   authenticator carries none, so one that answers another request gives [FinishedMismatchException]
+     * @throws SchemeNotAllowedException if its signature scheme is not one of the connection's. Neither
+     *   its signature nor its Finished value has been checked, so it may not come from the peer
+     * @throws FinishedMismatchException if it was made on another connection or in the other role, it or
+     *   the request was changed, or it is an empty one for another request
      * @throws InvalidCertificateException if a certificate does not parse, or the key usage of the first
      *   one does not allow signatures
      * @throws InvalidSignatureException if the signature does not verify with the key of the first
@@ -180,8 +182,9 @@ class PeerAuthenticatorRequest internal constructor(
      * @throws NoCommonSchemeException if no scheme is in the connection's list and in the request and
      *   fits the key of the first certificate
      * @throws com.automatethethings.truststrap.error.SigningFailedException if [key] cannot sign with
-     *   the scheme
-     * @throws KeyMismatchException if [key] is not the key of the first certificate
+     *   the scheme, for example because it is of another type than the key of the first certificate
+     * @throws KeyMismatchException if [key] can sign with the scheme, but is not the key of the first
+     *   certificate
      * @throws MessageTooLargeException if the authenticator would have more than 262144 bytes
      * @throws com.automatethethings.truststrap.error.ContextReusedException if the context was already
      *   used on the connection
@@ -251,7 +254,7 @@ class PeerAuthenticatorRequest internal constructor(
  *
  * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
  * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does not
- *   have the encoding of RFC 9261
+ *   have the encoding of RFC 9261, or it has an extension in a certificate entry
  */
 fun authenticatorContext(authenticator: ByteArray): ByteArray? =
     AuthenticatorMessage.decode(authenticator).proof?.context

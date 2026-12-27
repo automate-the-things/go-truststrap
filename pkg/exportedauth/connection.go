@@ -97,7 +97,8 @@ type Config struct {
 // Exporter is the exporter of a TLS 1.3 connection (RFC 8446 section 7.5),
 // computed from its exporter_master_secret and never from the
 // early_exporter_master_secret. It returns length bytes. The context it gets is
-// empty and not nil.
+// empty and not nil. The package copies the result and does not clear the returned
+// slice.
 type Exporter func(label string, context []byte, length int) ([]byte, error)
 
 // ExporterParams describes a TLS 1.3 connection of a TLS library other than

@@ -94,7 +94,8 @@ var (
 	ErrContextMismatch = errors.New("exportedauth: authenticator answers another request")
 
 	// ErrSchemeNotAllowed is returned when an authenticator is signed with a
-	// scheme outside the caller's list. Its signature has not been checked.
+	// scheme outside the caller's list. Neither its signature nor its Finished
+	// value has been checked, so it may not come from the peer.
 	ErrSchemeNotAllowed = errors.New("exportedauth: signature scheme not allowed")
 
 	// ErrFinishedMismatch is returned when the Finished value is wrong: the
