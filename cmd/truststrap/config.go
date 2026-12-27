@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
+	"github.com/jeremyhahn/go-truststrap/pkg/bootstrapserver"
 )
 
 // ErrConfigRead is returned when a configuration file is present but cannot be
@@ -54,7 +54,7 @@ func loadConfig(configFile string) (*viper.Viper, error) {
 
 	// Defaults layer. The value is the library's own default rather than a
 	// literal, so the CLI and the server cannot drift apart.
-	v.SetDefault(keyServeListen, bootstrap.DefaultListenAddr)
+	v.SetDefault(keyServeListen, bootstrapserver.DefaultListenAddr)
 
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))

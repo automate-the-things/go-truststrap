@@ -1,13 +1,13 @@
 # SPKI pinning bootstrap: user guide
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [cli.md](cli.md) for every flag, [architecture.md](architecture.md) for how the pin is checked.
 
 ## Pin Distribution
 
-The SPKI pin is a SHA-256 hash of the server certificate's SubjectPublicKeyInfo in DER format. It is a 64-character lowercase hex string. Compute it from the server's certificate file:
+The SPKI pin is a SHA-256 hash of the server certificate's SubjectPublicKeyInfo in DER format. It is a 64-character lowercase hex string. If you run `truststrap serve`, the server also logs its pin at startup. Compute it from the server's certificate file:
 
 ```bash
 truststrap spki show --cert-file server.pem

@@ -90,8 +90,8 @@ func TestCommandError_Error(t *testing.T) {
 // CONTENTS are the private key, so an error about one must never render them
 // (security-review.md: secrets by shape, never by value).
 func TestSizeLimitDetail(t *testing.T) {
-	if got, want := sizeLimitDetail("/var/lib/truststrap/noise.key", 128),
-		"/var/lib/truststrap/noise.key exceeds 128 bytes"; got != want {
+	if got, want := sizeLimitDetail("/var/lib/truststrap/tls.key", 128),
+		"/var/lib/truststrap/tls.key exceeds 128 bytes"; got != want {
 		t.Errorf("sizeLimitDetail = %q, want %q", got, want)
 	}
 }
@@ -114,16 +114,16 @@ func requireCommandError(t *testing.T, err error, op string) *CommandError {
 
 func TestCommandWrapDetail_CarriesDetailAndCause(t *testing.T) {
 	cause := errors.New("disk full")
-	err := commandWrapDetail("runNoiseGenerate", ErrFileOperation, "writing key file /tmp/k", cause)
+	err := commandWrapDetail("generateIdentity", ErrFileOperation, "writing key file /tmp/k", cause)
 
-	cmdErr := requireCommandError(t, err, "runNoiseGenerate")
+	cmdErr := requireCommandError(t, err, "generateIdentity")
 	if cmdErr.Detail != "writing key file /tmp/k" {
 		t.Fatalf("Detail = %q", cmdErr.Detail)
 	}
 	if !errors.Is(err, ErrFileOperation) || !errors.Is(err, cause) {
 		t.Fatalf("errors.Is must match both sentinel and cause: %v", err)
 	}
-	want := "runNoiseGenerate: file operation failed: writing key file /tmp/k: disk full"
+	want := "generateIdentity: file operation failed: writing key file /tmp/k: disk full"
 	if err.Error() != want {
 		t.Fatalf("Error() = %q, want %q", err.Error(), want)
 	}

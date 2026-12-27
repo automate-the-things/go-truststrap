@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,11 +46,13 @@ type testInfra struct {
 	dnsServer  *dns.Server
 	httpServer *http.Server
 	listener   net.Listener
+	dnsQueries *atomic.Int32
 }
 
 // setupTestInfra creates a self-signed cert, starts a local DNS server that
 // serves TLSA records for that cert, and starts an HTTPS server using the cert.
-func setupTestInfra(t *testing.T) *testInfra {
+// The options change the HTTPS server before it starts.
+func setupTestInfra(t *testing.T, options ...func(*tls.Config, *http.Server)) *testInfra {
 	t.Helper()
 
 	hostname := "test.example.com"
@@ -97,7 +100,16 @@ func setupTestInfra(t *testing.T) *testInfra {
 	}
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{tlsCert},
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(spkipin.CABundlePath, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write(certPEM)
+	})
+	httpServer := &http.Server{Handler: mux}
+	for _, option := range options {
+		option(tlsCfg, httpServer)
 	}
 
 	// Listen on a random port.
@@ -110,13 +122,6 @@ func setupTestInfra(t *testing.T) *testInfra {
 	port, err := strconv.Atoi(portStr)
 	require.NoError(t, err)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc(spkipin.CABundlePath, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write(certPEM)
-	})
-
-	httpServer := &http.Server{Handler: mux}
 	go httpServer.Serve(tlsListener)
 
 	// Start DNS server that returns TLSA records.
@@ -124,7 +129,9 @@ func setupTestInfra(t *testing.T) *testInfra {
 	require.NoError(t, err)
 
 	dnsAddr := dnsListener.LocalAddr().String()
+	dnsQueries := new(atomic.Int32)
 	dnsHandler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		dnsQueries.Add(1)
 		m := new(dns.Msg)
 		m.SetReply(r)
 		m.Authoritative = true
@@ -170,6 +177,7 @@ func setupTestInfra(t *testing.T) *testInfra {
 		dnsServer:  dnsServer,
 		httpServer: httpServer,
 		listener:   tlsListener,
+		dnsQueries: dnsQueries,
 	}
 }
 

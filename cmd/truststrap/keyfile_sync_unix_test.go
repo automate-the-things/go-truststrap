@@ -6,11 +6,78 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// TestSyncDir_Errors proves that a directory entry that could not be made
+// durable is reported. Only a filesystem that has no directory-sync operation
+// at all is tolerated.
+func TestSyncDir_Errors(t *testing.T) {
+	errSyncIO := errors.New("injected directory sync failure")
+	errClose := errors.New("injected directory close failure")
+
+	tests := []struct {
+		name    string
+		dir     stubDir
+		openErr error
+		wantErr error
+	}{
+		{name: "directory cannot be opened", openErr: errDirOpen, wantErr: errDirOpen},
+		{name: "sync fails", dir: stubDir{syncErr: errSyncIO}, wantErr: errSyncIO},
+		{name: "close fails", dir: stubDir{closeErr: errClose}, wantErr: errClose},
+		{name: "sync unsupported by the filesystem", dir: stubDir{syncErr: errors.ErrUnsupported}},
+		{name: "sync succeeds"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := tt.dir
+			injectDir(t, &dir, tt.openErr)
+
+			require.ErrorIs(t, syncDir(t.TempDir()), tt.wantErr)
+			if tt.openErr == nil {
+				assert.True(t, dir.closed, "the opened directory must always be closed")
+			}
+		})
+	}
+}
+
+var errDirOpen = errors.New("injected directory open failure")
+
+// stubDir stands in for the opened directory so a sync or close failure can be
+// injected: a real temporary directory cannot be made to fail on demand.
+type stubDir struct {
+	syncErr  error
+	closeErr error
+	closed   bool
+}
+
+func (d *stubDir) Sync() error { return d.syncErr }
+
+func (d *stubDir) Close() error {
+	d.closed = true
+	return d.closeErr
+}
+
+// injectDir replaces the directory that syncDir opens for the duration of the
+// test.
+func injectDir(t *testing.T, dir *stubDir, openErr error) {
+	t.Helper()
+
+	original := openDir
+	openDir = func(string) (syncCloser, error) {
+		if openErr != nil {
+			return nil, openErr
+		}
+		return dir, nil
+	}
+	t.Cleanup(func() { openDir = original })
+}
 
 // TestSyncDir_RealDirectory keeps the production path -- a genuine directory
 // handle, not a stub -- covered.

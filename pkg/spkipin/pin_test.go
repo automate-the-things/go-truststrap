@@ -131,11 +131,11 @@ func TestVerifySPKIPin_MultipleCerts(t *testing.T) {
 	cert1, _ := generateTestCert(t)
 	cert2, _ := generateTestCert(t)
 
-	// Pin matches the second certificate in the chain.
-	pin := ComputeSPKIPin(cert2)
+	certs := []*x509.Certificate{cert1, cert2}
 
-	err := VerifySPKIPin([]*x509.Certificate{cert1, cert2}, pin)
-	assert.NoError(t, err)
+	// Only the end-entity certificate, the first, is checked.
+	assert.NoError(t, VerifySPKIPin(certs, ComputeSPKIPin(cert1)))
+	assert.ErrorIs(t, VerifySPKIPin(certs, ComputeSPKIPin(cert2)), ErrSPKIPinMismatch)
 }
 
 func TestNewPinnedTLSConfig_Valid(t *testing.T) {
@@ -209,7 +209,7 @@ func TestNewPinnedTLSConfig_VerifyCallback_NoCerts(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoCertificates)
 }
 
-func TestNewPinnedTLSConfig_VerifyCallback_MatchLaterInChain(t *testing.T) {
+func TestNewPinnedTLSConfig_VerifyCallback_RefusesMatchLaterInChain(t *testing.T) {
 	cert, _ := generateTestCert(t)
 	other, _ := generateTestCert(t)
 	pin := ComputeSPKIPin(cert)
@@ -217,9 +217,9 @@ func TestNewPinnedTLSConfig_VerifyCallback_MatchLaterInChain(t *testing.T) {
 	tlsCfg, err := NewPinnedTLSConfig(pin)
 	require.NoError(t, err)
 
-	// Any certificate in the presented chain may carry the pinned key.
+	// Only the end-entity certificate's key is proved in the handshake.
 	err = tlsCfg.VerifyConnection(tls.ConnectionState{
 		PeerCertificates: []*x509.Certificate{other, cert},
 	})
-	assert.NoError(t, err)
+	assert.ErrorIs(t, err, ErrSPKIPinMismatch)
 }

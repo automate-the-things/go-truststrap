@@ -5,9 +5,9 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,8 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
+	"github.com/jeremyhahn/go-truststrap/pkg/bootstrapserver"
 )
 
 // Sentinel errors for the serve command.
@@ -27,36 +26,63 @@ var (
 	// ErrBundleFileNotFound is returned when the specified bundle file does not exist.
 	ErrBundleFileNotFound = errors.New("serve: bundle file not found")
 
-	// ErrKeyGeneration is returned when Noise static key generation fails.
+	// ErrBundleFileInvalid is returned when the bundle file cannot be read or
+	// holds no bundle the server can serve.
+	ErrBundleFileInvalid = errors.New("serve: bundle file cannot be served")
+
+	// ErrKeyGeneration is returned when the TLS key and its certificate cannot
+	// be made or written.
 	ErrKeyGeneration = errors.New("serve: key generation failed")
 
-	// ErrKeyLoad is returned when loading a Noise static key from disk fails.
-	ErrKeyLoad = errors.New("serve: key load failed")
+	// ErrKeyLoad is returned when a TLS key cannot be loaded.
+	ErrKeyLoad = errors.New("key load failed")
+
+	// ErrCertificateLoad is returned when a TLS certificate cannot be loaded or
+	// is not the certificate of its key.
+	ErrCertificateLoad = errors.New("certificate load failed")
+
+	// ErrIdentityBusy is returned when another start on the same certificate and
+	// key files does not finish.
+	ErrIdentityBusy = errors.New("serve: another start is using the certificate and key files")
 
 	// ErrServerStart is returned when the bootstrap server fails to start.
 	ErrServerStart = errors.New("serve: server start failed")
 
 	// ErrServerStop is returned when the bootstrap server fails to shut down.
 	// It is distinct from ErrServerStart because the two say different things
-	// about the static key: a start failure means no worker ever read it, a
-	// stop failure means one may still be reading it.
+	// about the TLS key: a start failure means no connection ever used it, a
+	// stop failure means one may still be using it.
 	ErrServerStop = errors.New("serve: server stop failed")
 )
 
-// flagListen is the name of the serve listen address flag. It is referenced
-// by name when asking whether the operator actually set it.
-const flagListen = "listen"
+const (
+	// flagListen is the name of the serve listen address flag. It is referenced
+	// by name when asking whether the operator actually set it.
+	flagListen = "listen"
+
+	// flagClientPin is the name of the flag that turns on the two-sided form.
+	flagClientPin = "client-pin"
+
+	// serveStopTimeout bounds the graceful shutdown.
+	serveStopTimeout = 10 * time.Second
+)
 
 // Flag variables for the serve command.
 var (
 	serveBundleFile     string
 	serveConfigFile     string
+	serveCertFile       string
 	serveKeyFile        string
+	serveClientPin      string
 	serveListenAddr     string
 	serveMaxConnections int
 )
 
-// fileBundleProvider implements bootstrap.BundleProvider by reading a PEM file
+// serveStarted is called with the bound address once the server listens. Tests
+// replace it to learn the address.
+var serveStarted = func(net.Addr) {}
+
+// fileBundleProvider implements truststrap.BundleProvider by reading a PEM file
 // from disk on each invocation.
 type fileBundleProvider struct {
 	path string
@@ -67,19 +93,22 @@ func (p *fileBundleProvider) CABundle() ([]byte, error) {
 	return os.ReadFile(p.path)
 }
 
-// serveCmd runs a Noise_NK bootstrap server that serves a CA bundle PEM file
-// over an encrypted channel.
+// serveCmd runs a TLS 1.3 bootstrap server that serves a CA bundle PEM file.
 var serveCmd = &cobra.Command{
 	Use:   "serve",
-	Short: "Run Noise_NK bootstrap server",
-	Long: `Run a Noise_NK bootstrap server that serves a CA certificate bundle PEM
-file over an encrypted Noise_NK channel. Clients connect using the server's
-Curve25519 static public key to establish a secure session and retrieve the
-CA bundle for PKI trust bootstrapping.
+	Short: "Run the TLS 1.3 bootstrap server",
+	Long: `Run a bootstrap server that serves a CA certificate bundle PEM file over
+TLS 1.3 at ` + bootstrapserver.DefaultBundlePath + `.
 
-The server generates or loads a Noise static key pair and listens for incoming
-TCP connections. Each client performs an NK handshake, then requests the CA
-bundle over the encrypted session.
+Clients verify the server by the pin of its public key (spki), by a TLSA
+record (dane) or by the system trust store (direct). The server logs its pin at
+startup. If neither the certificate file nor the key file exists, the server
+makes a P-256 key and a self-signed certificate and writes them there.
+
+With --client-pin the session is two-sided: the server serves only the client
+whose certificate carries the pinned key.
+
+The server does not start when it cannot read the bundle.
 
 The listen address is configurable through the YAML configuration file
 (serve.listen), the environment (TRUSTSTRAP_SERVE_LISTEN) and the --listen
@@ -90,30 +119,44 @@ flag, in that order of increasing precedence.`,
 func init() {
 	serveCmd.Flags().StringVar(&serveBundleFile, "bundle-file", "",
 		"path to PEM CA bundle file (required)")
-	serveCmd.Flags().StringVar(&serveKeyFile, "key-file", "truststrap-noise.key",
-		"path to Noise static key file (hex-encoded)")
-	serveCmd.Flags().StringVar(&serveListenAddr, flagListen, bootstrap.DefaultListenAddr,
+	serveCmd.Flags().StringVar(&serveCertFile, "cert-file", "truststrap-tls.crt",
+		"path to the PEM certificate chain of the server")
+	serveCmd.Flags().StringVar(&serveKeyFile, "key-file", "truststrap-tls.key",
+		"path to the PEM PKCS#8 private key of the server")
+	serveCmd.Flags().StringVar(&serveClientPin, flagClientPin, "",
+		"hex-encoded SHA-256 SPKI pin of the one client to serve (default: serve every client)")
+	serveCmd.Flags().StringVar(&serveListenAddr, flagListen, bootstrapserver.DefaultListenAddr,
 		"TCP listen address (config serve.listen, env "+envPrefix+"_SERVE_LISTEN)")
-	serveCmd.Flags().IntVar(&serveMaxConnections, "max-connections", 100,
+	serveCmd.Flags().IntVar(&serveMaxConnections, "max-connections", bootstrapserver.DefaultMaxConnections,
 		"maximum concurrent connections")
 	serveCmd.Flags().StringVar(&serveConfigFile, "config", "",
 		"path to YAML configuration file (default: truststrap.yaml in ., $HOME/.truststrap, /etc/truststrap)")
 }
 
 // runServe validates inputs, resolves the configuration, loads or generates
-// the Noise static key, starts the bootstrap server, and waits for a
-// termination signal.
+// the TLS key, starts the bootstrap server, and waits for a termination signal.
 func runServe(cmd *cobra.Command, args []string) error {
 	const op = "runServe"
 
-	// Validate --bundle-file is provided.
 	if serveBundleFile == "" {
 		return ErrBundleFileRequired
 	}
+	// An empty value is a pin that got lost, for example an unset variable, and
+	// not the wish to serve every client.
+	if cmd.Flags().Changed(flagClientPin) && serveClientPin == "" {
+		return commandFailure(op, ErrInvalidInput, "--"+flagClientPin+" is empty; leave it out to serve every client")
+	}
+	sigCtx, sigStop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+	defer sigStop()
 
-	// Validate the bundle file exists on disk.
-	if _, err := os.Stat(serveBundleFile); os.IsNotExist(err) {
-		return commandFailure(op, ErrBundleFileNotFound, serveBundleFile)
+	// The bundle comes first: a server that has nothing to serve must not make
+	// a key.
+	provider := &fileBundleProvider{path: serveBundleFile}
+	if _, err := bootstrapserver.LoadBundle(sigCtx, provider); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return commandWrapDetail(op, ErrBundleFileNotFound, serveBundleFile, err)
+		}
+		return commandWrapDetail(op, ErrBundleFileInvalid, serveBundleFile, err)
 	}
 
 	// Resolve the configuration: defaults, then file, then environment, with
@@ -124,67 +167,58 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	listenAddr := resolveListenAddr(serveListenAddr, cmd.Flags().Changed(flagListen), v)
 
-	// Load or generate the Noise static key.
-	staticKey, err := loadOrGenerateKey(serveKeyFile)
+	id, err := prepareIdentity(sigCtx, serveCertFile, serveKeyFile)
 	if err != nil {
 		return err
 	}
+	defer id.unlock()
 	// Destroying the key unmaps its locked pages, so it must not happen while
-	// a connection could still be using the key pair. Everything up to a
-	// graceful stop is safe; the shutdown path below decides the rest.
+	// a connection could still be signing with it. Everything up to a graceful
+	// stop is safe; the shutdown path below decides the rest.
 	destroyKey := true
 	defer func() {
 		if destroyKey {
-			staticKey.Destroy()
+			id.key.Destroy()
 		}
 	}()
 
-	publicKeyHex := hex.EncodeToString(staticKey.PublicBytes())
-	slog.Debug("server public key", "key", publicKeyHex)
-
-	// Build the server configuration.
-	cfg := &bootstrap.ServerConfig{
+	server, err := bootstrapserver.New(&bootstrapserver.Config{
 		ListenAddr:     listenAddr,
-		StaticKey:      staticKey,
-		CABundler:      &fileBundleProvider{path: serveBundleFile},
+		Certificate:    id.cert,
+		ClientPin:      serveClientPin,
+		BundleProvider: provider,
 		MaxConnections: serveMaxConnections,
 		Logger:         slog.Default(),
-	}
-
-	// Create and start the server.
-	server, err := bootstrap.NewServer(cfg)
+	})
 	if err != nil {
 		return commandWrap(op, ErrServerStart, err)
 	}
-
-	if err := server.Start(); err != nil {
+	// The files are written last: a start that fails on its configuration or on
+	// its address leaves none.
+	if err := server.Listen(); err != nil {
 		return commandWrap(op, ErrServerStart, err)
 	}
-
-	slog.Info("listening", "addr", listenAddr)
-
-	// Wait for SIGINT or SIGTERM.
-	sigCtx, sigStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer sigStop()
+	if err := id.publish(); err != nil {
+		return errors.Join(err, server.Stop(context.Background()))
+	}
+	if err := server.Start(); err != nil {
+		return commandWrap(op, ErrServerStart, errors.Join(err, server.Stop(context.Background())))
+	}
+	slog.Info("listening", "addr", server.Addr().String(), "spki_pin", pinOf(id.cert), "two_sided", serveClientPin != "")
+	serveStarted(server.Addr())
 
 	<-sigCtx.Done()
 	slog.Info("shutdown signal received")
 
-	// Graceful shutdown with a 10-second timeout.
-	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), serveStopTimeout)
 	defer stopCancel()
 
-	// Stop reports the drain directly, so the deadline no longer has to be
-	// inferred from stopCtx: a nil error is the only proof that every handshake
-	// worker exited. On anything else a worker may still be using the key pair,
-	// so the locked pages stay mapped and process exit reclaims them.
+	// A nil error is the only proof that no connection uses the key any more.
+	// On every other outcome the locked pages stay mapped, and process exit
+	// reclaims them.
 	if err := server.Stop(stopCtx); err != nil {
-		// Conservative on every non-nil outcome, not just the expected one: a
-		// nil return is the ONLY proof that no worker still uses the key pair,
-		// so an unrecognised error retains the pages exactly like a known
-		// incomplete drain.
 		destroyKey = false
-		if !errors.Is(err, bootstrap.ErrShutdownIncomplete) {
+		if !errors.Is(err, bootstrapserver.ErrShutdownIncomplete) {
 			return commandWrap(op, ErrServerStop, err)
 		}
 		slog.Warn("shutdown incomplete, key material released at process exit")
@@ -192,41 +226,4 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	slog.Info("server stopped")
 	return nil
-}
-
-// loadOrGenerateKey attempts to load a Noise static key from the given file
-// path. If the file does not exist, it generates a new key and writes the
-// hex-encoded private key to the file with 0600 permissions. The private key
-// is held in locked memory throughout; the caller owns the returned key and
-// must Destroy it.
-func loadOrGenerateKey(keyFile string) (*noiseproto.StaticKey, error) {
-	const op = "loadOrGenerateKey"
-
-	key, err := readStaticKeyFile(keyFile)
-	if err == nil {
-		slog.Info("loaded Noise static key", "path", keyFile)
-		return key, nil
-	}
-
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, commandWrapDetail(op, ErrKeyLoad, "reading "+keyFile, err)
-	}
-
-	// File does not exist -- generate a new key.
-	slog.Debug("generating new Noise static key")
-
-	key, err = noiseproto.GenerateStaticKey()
-	if err != nil {
-		return nil, commandWrap(op, ErrKeyGeneration, err)
-	}
-
-	if err := writeStaticKeyFile(keyFile, key); err != nil {
-		key.Destroy()
-		return nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile, err)
-	}
-
-	slog.Info("key written", "path", keyFile)
-	slog.Debug("generated public key", "key", hex.EncodeToString(key.PublicBytes()))
-
-	return key, nil
 }

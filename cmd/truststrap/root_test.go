@@ -89,7 +89,7 @@ func TestRootCmd_HasExpectedSubcommands(t *testing.T) {
 	assert.True(t, names["version"])
 	assert.True(t, names["fetch"])
 	assert.True(t, names["dane"])
-	assert.True(t, names["noise"])
+	assert.False(t, names["noise"])
 	assert.True(t, names["spki"])
 	assert.True(t, names["serve"])
 }

@@ -601,6 +601,25 @@ func TestFilterCertificates_NoFilters(t *testing.T) {
 	}
 }
 
+// Only the exact spelling of an algorithm selects certificates; any other value
+// gives an empty result and no error.
+func TestEmbeddedBootstrapper_FetchCABundle_UnknownAlgorithmIsEmpty(t *testing.T) {
+	bundle := newTestCertBundle(t)
+	bs, err := NewEmbeddedBootstrapper(&mockBundleProvider{bundle: bundle.combinedPEM})
+	if err != nil {
+		t.Fatalf("NewEmbeddedBootstrapper() error = %v", err)
+	}
+	for _, name := range []string{"unknown", "ecdsa", "ML-DSA"} {
+		resp, err := bs.FetchCABundle(context.Background(), &CABundleRequest{Algorithm: name})
+		if err != nil {
+			t.Fatalf("FetchCABundle(%q) error = %v", name, err)
+		}
+		if len(resp.Certificates) != 0 {
+			t.Errorf("FetchCABundle(%q) gave %d certificates, want 0", name, len(resp.Certificates))
+		}
+	}
+}
+
 func TestFilterCertificates_UnknownAlgorithm(t *testing.T) {
 	bundle := newTestCertBundle(t)
 	certs := []*x509.Certificate{bundle.rsaRootCert, bundle.ecdsaIntCert}

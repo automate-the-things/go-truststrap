@@ -46,14 +46,15 @@ func NewVerifiedTLSConfig(ctx context.Context, hostname string, port uint16, loo
 // The returned config uses the documented custom-verifier pattern:
 // InsecureSkipVerify disables WebPKI verification only, the VerifyConnection
 // callback is the sole verifier, and session tickets are disabled so every
-// connection performs a full handshake through the verifier.
+// connection performs a full handshake through the verifier. It accepts
+// TLS 1.3 only.
 func NewVerifiedTLSConfigFromRecords(records []*TLSARecord, hostname string) (*tls.Config, error) {
 	if !hasUsableRecords(records) {
 		return nil, ErrNoUsableTLSARecords
 	}
 	return &tls.Config{
 		ServerName:             hostname,
-		MinVersion:             tls.VersionTLS12,
+		MinVersion:             tls.VersionTLS13,
 		InsecureSkipVerify:     true, //nolint:gosec // custom-verifier pattern: VerifyConnection below performs DANE validation
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {

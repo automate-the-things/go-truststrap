@@ -15,8 +15,8 @@
 # developer's filesystem (infra/gitea lessons.md, "the daemon's world").
 FROM golang:1.27.5-bookworm
 
-# make drives build-cli, which the suite needs before it can generate the
-# Noise static key. The test PKI is minted in Go by the suite itself
+# make drives build-cli, which the suite needs because it runs the real
+# binary. The test PKI is minted in Go by the suite itself
 # (fixtures_test.go) -- openssl and testdata/gen.sh went in #75.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

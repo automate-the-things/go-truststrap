@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeremyhahn/go-truststrap/pkg/dane"
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 const (
@@ -124,6 +125,11 @@ func runDANEFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%w: --hostname is required", ErrInvalidInput)
 	}
 
+	serverURL, err := daneServerURL(serverURL, hostname, port)
+	if err != nil {
+		return err
+	}
+
 	resolverCfg := &dane.ResolverConfig{
 		Server:        dnsServer,
 		UseTLS:        dnsOverTLS,
@@ -150,10 +156,6 @@ func runDANEFetch(cmd *cobra.Command, args []string) error {
 
 	slog.Info("resolved TLSA records", "hostname", hostname, "port", port, "count", len(records))
 
-	if serverURL == "" {
-		serverURL = fmt.Sprintf("https://%s:%d", hostname, port)
-	}
-
 	// Construct a TLS config whose sole verifier is DANE/TLSA validation
 	// of the presented chain (RFC 7671).
 	tlsCfg, err := dane.NewVerifiedTLSConfigFromRecords(records, hostname)
@@ -161,12 +163,9 @@ func runDANEFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%w: %w", ErrVerificationFailed, err)
 	}
 
-	httpClient := &http.Client{
-		Timeout: defaultDANEResolveTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: tlsCfg,
-		},
-	}
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: tlsCfg,
+	}, defaultDANEResolveTimeout)
 	defer httpClient.CloseIdleConnections()
 
 	slog.Debug("fetching CA bundle with DANE verification", "url", serverURL)

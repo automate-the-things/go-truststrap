@@ -38,8 +38,8 @@ var (
 	// ErrFileOperation is returned when a file read or write operation fails.
 	ErrFileOperation = errors.New("file operation failed")
 
-	// ErrKeyFileMalformed is returned when a key file cannot hold a valid
-	// hex-encoded Noise static key.
+	// ErrKeyFileMalformed is returned when a key file does not hold a PEM
+	// PKCS#8 private key.
 	ErrKeyFileMalformed = errors.New("malformed key file")
 )
 
@@ -59,11 +59,10 @@ var (
 // errors.Is matches BOTH the sentinel and the cause, because Unwrap returns
 // them together: errors.Is(err, ErrKeyOperation) classifies, and
 // errors.Is(err, enclave.ErrBudgetExhausted) still reaches the original. It
-// mirrors p256proto.ProtocolError deliberately -- go-truststrap is Layer 0 and
-// cannot import the go-qrdb error framework (conventions/errors.md section 3),
-// so one shape is repeated rather than two invented.
+// carries its own shape because go-truststrap is Layer 0 and cannot import a
+// higher layer's error framework.
 type CommandError struct {
-	// Op is the operation that failed, e.g. "readStaticKeyFile".
+	// Op is the operation that failed, e.g. "readTLSKeyFile".
 	Op string
 
 	// Kind is the sentinel classifying the failure. Always set.

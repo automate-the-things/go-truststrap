@@ -30,9 +30,6 @@ type AutoConfig struct {
 	// DANE configures the DANE/TLSA bootstrapper. Nil means skip DANE.
 	DANE *DANEConfig
 
-	// Noise configures the Noise_NK bootstrapper. Nil means skip Noise.
-	Noise *NoiseConfig
-
 	// SPKI configures the SPKI-pinned TLS bootstrapper. Nil means skip SPKI.
 	SPKI *SPKIConfig
 
@@ -95,12 +92,6 @@ func NewAutoBootstrapper(cfg *AutoConfig) (*AutoBootstrapper, error) {
 		daneCfg := cfg.DANE
 		factories[MethodDANE] = func() (Bootstrapper, error) {
 			return NewDANEBootstrapper(daneCfg)
-		}
-	}
-	if cfg.Noise != nil {
-		noiseCfg := cfg.Noise
-		factories[MethodNoise] = func() (Bootstrapper, error) {
-			return NewNoiseBootstrapper(noiseCfg)
 		}
 	}
 	if cfg.SPKI != nil {

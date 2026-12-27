@@ -5,13 +5,15 @@ package truststrap
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 const (
@@ -22,9 +24,6 @@ const (
 	// DefaultDirectBundlePath is the default REST API path for the
 	// bootstrap CA bundle endpoint.
 	DefaultDirectBundlePath = "/v1/ca/bootstrap"
-
-	// directMaxResponseSize is the maximum allowed response body size (1 MB).
-	directMaxResponseSize = 1 << 20
 )
 
 // DirectConfig configures the direct HTTPS bootstrapper.
@@ -83,9 +82,10 @@ func NewDirectBootstrapper(cfg *DirectConfig) (*DirectBootstrapper, error) {
 	return &DirectBootstrapper{
 		serverURL:  cfg.ServerURL,
 		bundlePath: bundlePath,
-		client: &http.Client{
-			Timeout: connectTO,
-		},
+		client: spkipin.NewHTTPSClient(&http.Transport{
+			Proxy:           http.ProxyFromEnvironment,
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13},
+		}, connectTO),
 		logger: logger.With("component", "direct_bootstrapper"),
 	}, nil
 }
@@ -120,17 +120,9 @@ func (b *DirectBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReq
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned %d", ErrDirectFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, directMaxResponseSize))
+	body, err := spkipin.ReadBundleResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read body: %w", ErrDirectFetchFailed, err)
-	}
-
-	if len(body) == 0 {
-		return nil, fmt.Errorf("%w: empty response", ErrDirectFetchFailed)
+		return nil, fmt.Errorf("%w: %w", ErrDirectFetchFailed, err)
 	}
 
 	// Parse individual DER certificates from the PEM bundle.

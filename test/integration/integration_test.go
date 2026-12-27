@@ -32,13 +32,13 @@ var (
 	expectedCABundle []byte
 
 	// Metadata loaded from metadata.env.
-	metaNoisePublicKey string
-	metaSPKIPin        string
-	metaDANEEEHash     string
-	metaDANETAHash     string
-	metaDNSPort        string
-	metaHTTPSPort      string
-	metaHostname       string
+	metaSPKIPin    string
+	metaClientPin  string
+	metaDANEEEHash string
+	metaDANETAHash string
+	metaDNSPort    string
+	metaHTTPSPort  string
+	metaHostname   string
 
 	// CoreDNS process managed by TestMain.
 	corednsCmd *exec.Cmd
@@ -75,7 +75,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	// Generate a fresh PKI, Noise key and DNS zone for this run, in a
+	// Generate a fresh PKI and DNS zone for this run, in a
 	// directory nobody else writes to (fixtures_test.go).
 	testdataDir, err = os.MkdirTemp("", "truststrap-integration-")
 	if err != nil {
@@ -88,7 +88,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fmt.Println("==> Generating fixtures in", testdataDir)
-	if err := generateFixtures(testdataDir, cliBinary); err != nil {
+	if err := generateFixtures(testdataDir); err != nil {
 		fail("generating fixtures: %v", err)
 	}
 	caFile := filepath.Join(testdataDir, "ca.pem")
@@ -168,89 +168,92 @@ func TestVersion(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI: noise generate, noise show
+// CLI: serve + fetch over TLS 1.3, in each form the client has
 // ---------------------------------------------------------------------------
 
-func TestNoiseGenerateAndShow(t *testing.T) {
-	tmpDir := t.TempDir()
-	keyFile := filepath.Join(tmpDir, "test-noise.key")
+// TestServeMakesItsIdentity starts serve with no certificate and no key, and
+// fetches with the pin that serve reports.
+func TestServeMakesItsIdentity(t *testing.T) {
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "tls.crt")
+	keyFile := filepath.Join(dir, "tls.key")
 
-	// Generate a new keypair.
-	genOut := runCLIMustSucceed(t, "noise", "generate", "--output", keyFile)
-	pubKey := extractValue(t, genOut, "Public key: ")
-	if len(pubKey) != 64 {
-		t.Fatalf("expected 64 hex char public key, got %d chars: %q", len(pubKey), pubKey)
-	}
+	pin, addr := startBootstrapServer(t, certFile, keyFile)
 
-	// Validate the public key is valid hex.
-	if _, err := hex.DecodeString(pubKey); err != nil {
-		t.Fatalf("public key is not valid hex: %v", err)
-	}
-
-	// Verify the key file was written to disk.
-	keyData, err := os.ReadFile(keyFile)
+	info, err := os.Stat(keyFile)
 	if err != nil {
 		t.Fatalf("key file not written: %v", err)
 	}
-	privKeyHex := strings.TrimSpace(string(keyData))
-	if len(privKeyHex) != 64 {
-		t.Fatalf("expected 64 hex char private key on disk, got %d: %q", len(privKeyHex), privKeyHex)
-	}
-	if _, err := hex.DecodeString(privKeyHex); err != nil {
-		t.Fatalf("private key on disk is not valid hex: %v", err)
-	}
-
-	// Verify key file permissions are restricted.
-	info, err := os.Stat(keyFile)
-	if err != nil {
-		t.Fatalf("stat key file: %v", err)
-	}
-	perm := info.Mode().Perm()
-	if perm != 0600 {
+	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("key file permissions: got %o, want 0600", perm)
 	}
-
-	// Show the public key from the generated file.
-	showOut := runCLIMustSucceed(t, "noise", "show", "--key-file", keyFile)
-	showPubKey := extractValue(t, showOut, "Public key: ")
-	if pubKey != showPubKey {
-		t.Fatalf("generate and show public keys differ:\n  generate: %s\n  show:     %s", pubKey, showPubKey)
+	shown := extractValue(t, runCLIMustSucceed(t, "spki", "show", "--cert-file", certFile), "SPKI SHA-256: ")
+	if shown != pin {
+		t.Fatalf("serve reports pin %s, the certificate has %s", pin, shown)
 	}
+
+	stdout := runCLIMustSucceed(t, "spki", "fetch", "--server-url", "https://"+addr, "--pin", pin)
+	assertBundleMatchesCA(t, stdout, "spki fetch from serve")
 }
 
-// ---------------------------------------------------------------------------
-// CLI: serve + noise fetch (Noise_NK encrypted channel)
-// ---------------------------------------------------------------------------
+// TestServeOneSided fetches from serve by pin, by DANE record and by the
+// default method order.
+func TestServeOneSided(t *testing.T) {
+	pin, addr := startBootstrapServer(t,
+		filepath.Join(testdataDir, "server.pem"), filepath.Join(testdataDir, "server.key"))
+	if pin != metaSPKIPin {
+		t.Fatalf("serve reports pin %s, want %s", pin, metaSPKIPin)
+	}
+	serverURL := "https://" + addr
 
-func TestNoiseServeAndFetch(t *testing.T) {
-	caFile := filepath.Join(testdataDir, "ca.pem")
-	noiseKeyFile := filepath.Join(testdataDir, "noise-static.key")
-
-	serverPubKey, listenAddr := startNoiseServer(t, caFile, noiseKeyFile)
-
-	// Verify the server public key matches the metadata (same key file).
-	if serverPubKey != metaNoisePublicKey {
-		t.Fatalf("server public key does not match metadata:\n  got:  %s\n  want: %s",
-			serverPubKey, metaNoisePublicKey)
+	for name, args := range map[string][]string{
+		"spki": {"spki", "fetch", "--server-url", serverURL, "--pin", pin},
+		"dane": {"dane", "fetch", "--hostname", metaHostname, "--port", "8443",
+			"--dns-server", "127.0.0.1:" + metaDNSPort, "--server-url", serverURL},
+		"default order": {"fetch", "--server-url", serverURL, "--spki-pin", pin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertBundleMatchesCA(t, runCLIMustSucceed(t, args...), name)
+		})
 	}
 
-	// Fetch the CA bundle via real Noise_NK encrypted channel.
-	fetchOut := runCLIMustSucceed(t, "--debug", "noise", "fetch",
-		"--server-addr", listenAddr,
-		"--server-key", serverPubKey,
-	)
+	t.Run("wrong pin", func(t *testing.T) {
+		stdout, _, err := runCLI(t, "spki", "fetch", "--server-url", serverURL, "--pin", metaClientPin)
+		if err == nil || stdout != "" {
+			t.Fatalf("a wrong pin was accepted: err=%v stdout=%q", err, stdout)
+		}
+	})
+}
 
-	// Validate the fetched PEM is byte-identical to the CA bundle.
-	assertBundleMatchesCA(t, fetchOut, "noise fetch")
+// TestServeTwoSided starts serve with a client pin. The client that holds the
+// pinned key gets the bundle, and every other client gets nothing.
+func TestServeTwoSided(t *testing.T) {
+	pin, addr := startBootstrapServer(t,
+		filepath.Join(testdataDir, "server.pem"), filepath.Join(testdataDir, "server.key"),
+		"--client-pin", metaClientPin)
+	base := []string{"spki", "fetch", "--server-url", "https://" + addr, "--pin", pin}
 
-	// Parse and validate the PEM is a real X.509 certificate.
-	cert := parsePEMCertificate(t, []byte(fetchOut))
-	if cert.Subject.CommonName != "TrustStrap Test Root CA" {
-		t.Fatalf("unexpected certificate CN: %s", cert.Subject.CommonName)
-	}
-	if !cert.IsCA {
-		t.Fatal("fetched certificate is not a CA")
-	}
+	t.Run("pinned client", func(t *testing.T) {
+		args := append(append([]string{}, base...),
+			"--client-cert", filepath.Join(testdataDir, "client.pem"),
+			"--client-key", filepath.Join(testdataDir, "client.key"))
+		assertBundleMatchesCA(t, runCLIMustSucceed(t, args...), "two-sided fetch")
+	})
+	t.Run("other client", func(t *testing.T) {
+		args := append(append([]string{}, base...),
+			"--client-cert", filepath.Join(testdataDir, "server.pem"),
+			"--client-key", filepath.Join(testdataDir, "server.key"))
+		stdout, _, err := runCLI(t, args...)
+		if err == nil || stdout != "" {
+			t.Fatalf("a client with another key was served: err=%v stdout=%q", err, stdout)
+		}
+	})
+	t.Run("no client certificate", func(t *testing.T) {
+		stdout, _, err := runCLI(t, base...)
+		if err == nil || stdout != "" {
+			t.Fatalf("a client with no certificate was served: err=%v stdout=%q", err, stdout)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -556,30 +559,6 @@ func TestSPKIFetch(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI: fetch --method-order noise (auto-fetch via Noise_NK)
-// ---------------------------------------------------------------------------
-
-func TestAutoFetchNoise(t *testing.T) {
-	caFile := filepath.Join(testdataDir, "ca.pem")
-	noiseKeyFile := filepath.Join(testdataDir, "noise-static.key")
-
-	serverPubKey, listenAddr := startNoiseServer(t, caFile, noiseKeyFile)
-
-	// Auto-fetch with noise-only method order.
-	stdout := runCLIMustSucceed(t, "--debug", "fetch",
-		"--noise-addr", listenAddr,
-		"--noise-server-key", serverPubKey,
-		"--method-order", "noise",
-	)
-
-	assertBundleMatchesCA(t, stdout, "auto-fetch noise")
-	cert := parsePEMCertificate(t, []byte(stdout))
-	if !cert.IsCA {
-		t.Fatal("auto-fetch noise certificate is not a CA")
-	}
-}
-
-// ---------------------------------------------------------------------------
 // CLI: fetch --method-order dane (auto-fetch via DANE)
 // ---------------------------------------------------------------------------
 
@@ -735,7 +714,7 @@ func startHTTPSServer(t *testing.T, certFile, keyFile, caBundleFile string) stri
 
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -758,71 +737,62 @@ func startHTTPSServer(t *testing.T, certFile, keyFile, caBundleFile string) stri
 	return "https://" + addr
 }
 
-// startNoiseServer starts a real truststrap serve subprocess and waits for it
-// to be ready. Returns the server's public key and listen address.
-func startNoiseServer(t *testing.T, caFile, noiseKeyFile string) (pubKey, addr string) {
+// startBootstrapServer starts a real `truststrap serve` process on a free port
+// and waits until it listens. It returns the SPKI pin that serve reports and
+// the listen address.
+func startBootstrapServer(t *testing.T, certFile, keyFile string, extra ...string) (pin, addr string) {
 	t.Helper()
 
-	port := findFreePort(t)
-	listenAddr := fmt.Sprintf("127.0.0.1:%d", port)
-
-	cmd := exec.Command(cliBinary, "--debug", "serve",
-		"--bundle-file", caFile,
-		"--key-file", noiseKeyFile,
-		"--listen", listenAddr,
-	)
+	args := append([]string{"serve",
+		"--bundle-file", filepath.Join(testdataDir, "ca.pem"),
+		"--cert-file", certFile,
+		"--key-file", keyFile,
+		"--listen", "127.0.0.1:0",
+	}, extra...)
+	cmd := exec.Command(cliBinary, args...)
 	cmd.Dir = testdataDir
 
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatalf("creating stderr pipe: %v", err)
 	}
-
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting noise server: %v", err)
+		t.Fatalf("starting the bootstrap server: %v", err)
 	}
+
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(stderrPipe)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			default: // nobody reads after startup
+			}
+		}
+	}()
 	t.Cleanup(func() {
 		cmd.Process.Kill() //nolint:errcheck
-		cmd.Wait()         //nolint:errcheck
+		for range lines {  // until the pipe closes
+		}
+		cmd.Wait() //nolint:errcheck
 	})
 
-	// Read stderr to find the public key and readiness message (slog text format).
-	// slog output: time=... level=INFO msg="server public key" key=<hex>
-	//              time=... level=INFO msg=listening addr=<addr>
-	scanner := bufio.NewScanner(stderrPipe)
-	var serverPubKey string
-	ready := false
 	deadline := time.After(10 * time.Second)
-
-	for !ready {
+	for {
 		select {
 		case <-deadline:
-			t.Fatal("timeout waiting for noise server to be ready")
-		default:
-		}
-		if !scanner.Scan() {
-			t.Fatalf("noise server stderr ended unexpectedly: %v", scanner.Err())
-		}
-		line := scanner.Text()
-		t.Logf("serve stderr: %s", line)
-
-		if strings.Contains(line, `msg="server public key"`) {
-			serverPubKey = extractSlogValue(line, "key")
-		}
-		if strings.Contains(line, "msg=listening") {
-			ready = true
+			t.Fatal("timeout waiting for the bootstrap server")
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatal("the bootstrap server stopped before it listened")
+			}
+			t.Logf("serve stderr: %s", line)
+			if strings.Contains(line, "msg=listening") {
+				return extractSlogValue(line, "spki_pin"), extractSlogValue(line, "addr")
+			}
 		}
 	}
-
-	if serverPubKey == "" {
-		t.Fatal("could not parse server public key from serve output")
-	}
-
-	if err := waitForPort(listenAddr, 5*time.Second); err != nil {
-		t.Fatalf("noise server port not ready: %v", err)
-	}
-
-	return serverPubKey, listenAddr
 }
 
 // assertBundleMatchesCA verifies the CLI output is byte-identical to the
@@ -865,18 +835,6 @@ func waitForPort(addr string, timeout time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("port %s not ready after %v", addr, timeout)
-}
-
-// findFreePort binds to :0, closes the listener, and returns the assigned port.
-func findFreePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("finding free port: %v", err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	return port
 }
 
 // extractValue finds a line containing the prefix and returns the text after it.
@@ -926,13 +884,13 @@ func loadMetadata(path string) error {
 	}
 
 	vars := map[string]*string{
-		"NOISE_PUBLIC_KEY": &metaNoisePublicKey,
-		"SPKI_PIN":         &metaSPKIPin,
-		"DANE_EE_HASH":     &metaDANEEEHash,
-		"DANE_TA_HASH":     &metaDANETAHash,
-		"DNS_PORT":         &metaDNSPort,
-		"HTTPS_PORT":       &metaHTTPSPort,
-		"HOSTNAME":         &metaHostname,
+		"SPKI_PIN":     &metaSPKIPin,
+		"CLIENT_PIN":   &metaClientPin,
+		"DANE_EE_HASH": &metaDANEEEHash,
+		"DANE_TA_HASH": &metaDANETAHash,
+		"DNS_PORT":     &metaDNSPort,
+		"HTTPS_PORT":   &metaHTTPSPort,
+		"HOSTNAME":     &metaHostname,
 	}
 
 	for _, line := range strings.Split(string(data), "\n") {

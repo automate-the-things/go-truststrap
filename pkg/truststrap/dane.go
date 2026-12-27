@@ -9,7 +9,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,15 +16,13 @@ import (
 	"time"
 
 	"github.com/jeremyhahn/go-truststrap/pkg/dane"
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 const (
 	// DefaultDANETimeout is the default HTTP request timeout for the
 	// DANE bootstrapper.
 	DefaultDANETimeout = 10 * time.Second
-
-	// daneMaxResponseSize is the maximum allowed response body size (1 MB).
-	daneMaxResponseSize = 1 << 20
 
 	// DefaultDANEBundlePath is the REST API path for the bootstrap CA bundle endpoint.
 	DefaultDANEBundlePath = "/v1/ca/bootstrap"
@@ -171,13 +168,18 @@ func NewDANEBootstrapper(cfg *DANEConfig) (*DANEBootstrapper, error) {
 	}, nil
 }
 
-// FetchCABundle retrieves the CA bundle via DANE-verified HTTPS. It performs
-// TLSA record lookup, fetches the CA bundle over an HTTPS connection whose
-// serving certificate chain is verified against the TLSA records (DANE
+// FetchCABundle retrieves the CA bundle via DANE-verified HTTPS. A server URL
+// that is not https fails before the DNS query. It performs TLSA record lookup,
+// fetches the CA bundle over an HTTPS connection whose serving certificate chain is verified against the TLSA records (DANE
 // replaces CA-based trust for the transport), and then verifies the bundle
 // itself against the DANE-TA records. At least one CA certificate in the
 // bundle must match a DANE-TA (Usage=2) TLSA record.
 func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleRequest) (*CABundleResponse, error) {
+	// The URL is checked before anything is sent, the DNS query included.
+	bundleURL := b.serverURL + b.bundlePath
+	if err := spkipin.CheckServerURL(bundleURL); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+	}
 	if b.resolver == nil {
 		return nil, fmt.Errorf("%w: no TLSA resolver configured", ErrDNSLookupFailed)
 	}
@@ -210,15 +212,10 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDANEVerificationFailed, err)
 	}
-	httpClient := &http.Client{
-		Timeout: b.connectTO,
-		Transport: &http.Transport{
-			TLSClientConfig: tlsCfg,
-		},
-	}
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: tlsCfg,
+	}, b.connectTO)
 	defer httpClient.CloseIdleConnections()
-
-	bundleURL := b.serverURL + b.bundlePath
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, bundleURL, nil)
 	if err != nil {
@@ -249,17 +246,9 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned %d", ErrFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, daneMaxResponseSize))
+	body, err := spkipin.ReadBundleResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read body: %w", ErrFetchFailed, err)
-	}
-
-	if len(body) == 0 {
-		return nil, fmt.Errorf("%w: empty response", ErrFetchFailed)
+		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
 	// Step 3: Parse PEM certificates from the response body.

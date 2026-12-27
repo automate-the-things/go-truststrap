@@ -53,7 +53,7 @@ func TestNewAutoBootstrapper_NoMethodsConfigured(t *testing.T) {
 func TestNewAutoBootstrapper_MethodOrderNotInFactories(t *testing.T) {
 	// Provide a custom method order that does not match any configured method.
 	bs, err := NewAutoBootstrapper(&AutoConfig{
-		MethodOrder: []Method{MethodDANE, MethodNoise},
+		MethodOrder: []Method{MethodDANE, MethodSPKI},
 		Direct: &DirectConfig{
 			ServerURL: "https://kms.example.com:8443",
 		},
@@ -137,26 +137,6 @@ func TestNewAutoBootstrapper_CustomTimeout(t *testing.T) {
 	}
 }
 
-func TestNewAutoBootstrapper_NoiseFactory(t *testing.T) {
-	key := strings.Repeat("ab", 32)
-	bs, err := NewAutoBootstrapper(&AutoConfig{
-		MethodOrder: []Method{MethodNoise},
-		Noise: &NoiseConfig{
-			ServerAddr:      "kms.example.com:8445",
-			ServerStaticKey: key,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewAutoBootstrapper() error = %v", err)
-	}
-	if bs == nil {
-		t.Fatal("NewAutoBootstrapper() returned nil bootstrapper")
-	}
-	if _, ok := bs.factories[MethodNoise]; !ok {
-		t.Error("factories should contain MethodNoise")
-	}
-}
-
 func TestNewAutoBootstrapper_SPKIFactory(t *testing.T) {
 	pin := strings.Repeat("ab", 32)
 	bs, err := NewAutoBootstrapper(&AutoConfig{
@@ -178,15 +158,10 @@ func TestNewAutoBootstrapper_SPKIFactory(t *testing.T) {
 }
 
 func TestNewAutoBootstrapper_AllFactories(t *testing.T) {
-	key := strings.Repeat("ab", 32)
 	pin := strings.Repeat("cd", 32)
 	bs, err := NewAutoBootstrapper(&AutoConfig{
 		DANE: &DANEConfig{
 			ServerURL: "https://kms.example.com:8443",
-		},
-		Noise: &NoiseConfig{
-			ServerAddr:      "kms.example.com:8445",
-			ServerStaticKey: key,
 		},
 		SPKI: &SPKIConfig{
 			ServerURL:     "https://kms.example.com:8443",
@@ -199,15 +174,15 @@ func TestNewAutoBootstrapper_AllFactories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAutoBootstrapper() error = %v", err)
 	}
-	if len(bs.factories) != 4 {
-		t.Errorf("factories count = %d, want 4", len(bs.factories))
+	if len(bs.factories) != 3 {
+		t.Errorf("factories count = %d, want 3", len(bs.factories))
 	}
 }
 
 func TestAutoBootstrapper_FetchCABundle_DirectSuccess(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -274,7 +249,7 @@ func TestAutoBootstrapper_FetchCABundle_SPKISuccess(t *testing.T) {
 
 func TestAutoBootstrapper_FetchCABundle_AllFail(t *testing.T) {
 	// Direct server returns 500.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server error", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -315,7 +290,7 @@ func TestAutoBootstrapper_FetchCABundle_FallbackToSecondMethod(t *testing.T) {
 
 	// First server (for DANE) - unreachable.
 	// Second server (for Direct) - works.
-	directServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	directServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -351,7 +326,7 @@ func TestAutoBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 		MethodOrder:      []Method{MethodDirect},
 		PerMethodTimeout: 10 * time.Second,
 		Direct: &DirectConfig{
-			ServerURL:      "http://192.0.2.1:1",
+			ServerURL:      "https://192.0.2.1:1",
 			ConnectTimeout: 10 * time.Second,
 		},
 	})
@@ -375,14 +350,14 @@ func TestAutoBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 func TestAutoBootstrapper_FetchCABundle_SkipsUnconfiguredMethods(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
 	defer server.Close()
 
-	// Use default order (DANE, Noise, SPKI, Direct) but only configure Direct.
-	// DANE, Noise, and SPKI should be silently skipped.
+	// Use default order (DANE, SPKI, Direct) but only configure Direct.
+	// DANE and SPKI should be silently skipped.
 	bs, err := NewAutoBootstrapper(&AutoConfig{
 		Direct: &DirectConfig{
 			ServerURL: server.URL,
@@ -452,7 +427,7 @@ func TestAutoBootstrapper_Close(t *testing.T) {
 func TestAutoFetch_Success(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -494,7 +469,7 @@ func TestAutoFetch_NoMethodsConfigured(t *testing.T) {
 }
 
 func TestAutoFetch_AllFail(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fail", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -519,7 +494,7 @@ func TestAutoBootstrapper_ImplementsBootstrapper(t *testing.T) {
 
 func TestAutoBootstrapper_FetchCABundle_MultipleMethodsFail_AggregateError(t *testing.T) {
 	// Both DANE (no resolver) and Direct (server 500) should fail.
-	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	failServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fail", http.StatusInternalServerError)
 	}))
 	defer failServer.Close()

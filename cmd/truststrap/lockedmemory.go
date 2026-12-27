@@ -17,9 +17,8 @@ import (
 // budget against it is the code that owns the process. A library holding its
 // own allocator stays inside its own budget while the process's allocators
 // together exceed the one ceiling they share, which is exactly the failure a
-// process allocator exists to prevent. So pkg/p256proto declares no setter and
-// never installs anything: it calls enclave.ProcessAllocator and allocates
-// through what it gets. Installing that allocator, and wiping what is left at
+// process allocator exists to prevent. The packages of this module hold no
+// private key and lock no memory. Installing that allocator, and wiping what is left at
 // exit, are this binary's jobs and nobody else's (owner ruling 2026-09-22 on
 // #19; go-libsignal ruling 2026-08-26).
 

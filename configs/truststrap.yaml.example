@@ -9,7 +9,7 @@
 # environment variables, command-line flags.
 
 serve:
-  # TCP listen address for the Noise_NK bootstrap server.
+  # TCP listen address for the TLS 1.3 bootstrap server.
   # Environment: TRUSTSTRAP_SERVE_LISTEN
   # Flag:        --listen
-  listen: ":8445"
+  listen: ":8443"

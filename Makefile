@@ -138,12 +138,11 @@ DOCKER_TAG        := $(BUILD_VERSION)
 INTEGRATION_IMAGE := $(PROJECT)-integration:latest
 
 # Packages
-PKG_DANE       := ./pkg/dane/...
-PKG_NOISEPROTO := ./pkg/noiseproto/...
-PKG_P256PROTO  := ./pkg/p256proto/...
-PKG_SPKIPIN    := ./pkg/spkipin/...
-PKG_TRUSTSTRAP := ./pkg/truststrap/...
-PKG_CLI        := ./cmd/truststrap/...
+PKG_BOOTSTRAPSERVER := ./pkg/bootstrapserver/...
+PKG_DANE           := ./pkg/dane/...
+PKG_SPKIPIN        := ./pkg/spkipin/...
+PKG_TRUSTSTRAP     := ./pkg/truststrap/...
+PKG_CLI            := ./cmd/truststrap/...
 
 # Coverage threshold
 COVERAGE_THRESHOLD := 90
@@ -152,9 +151,8 @@ COVERAGE_THRESHOLD := 90
 # Keep this list identical to -exclude in .github/workflows/ci.yml, where the
 # long-form justifications live. Checked against the code 2026-08-14; G104 was
 # dropped in the same pass because it no longer fires anywhere in the tree.
-# G115: narrowing conversions. framing.go bounds len(data) against
-#       MaxFrameSize before the uint16 cast; the rest are operator-supplied
-#       CLI flags (--port, --selector, --matching-type), never peer input.
+# G115: narrowing conversions. all are operator-supplied CLI
+#       flags (--port, --selector, --matching-type), never peer input.
 # G304: os.ReadFile on operator-supplied paths. No request-derived path exists.
 # G402: the custom-verifier pattern in pkg/dane, pkg/spkipin and pkg/truststrap
 #       — WebPKI chain building is disabled and VerifyConnection performs the
@@ -162,9 +160,9 @@ COVERAGE_THRESHOLD := 90
 GOSEC_EXCLUDE := G115,G304,G402
 
 .PHONY: all build clean deps tidy build-cli \
-	test test-dane test-noiseproto test-p256proto test-spkipin test-truststrap test-cli test-fips \
-	coverage coverage-report coverage-dane coverage-noiseproto coverage-p256proto coverage-spkipin coverage-truststrap \
-	bench-dane bench-noiseproto bench-p256proto bench-spkipin bench-truststrap \
+	test test-dane test-bootstrapserver test-spkipin test-truststrap test-cli test-fips \
+	coverage coverage-report coverage-dane coverage-bootstrapserver coverage-spkipin coverage-truststrap \
+	bench-dane bench-spkipin bench-truststrap \
 	integration-test integration-test-host integration-test-bootstrap \
 	fmt fmt-check vet lint gosec vuln mod-verify trivy trivy-image security \
 	check check-insecure-tls check-releasability \
@@ -222,15 +220,10 @@ test-dane: ## Run dane package tests
 	@$(GOTEST) $(PKG_DANE)
 	@printf "$(GREEN)dane tests passed$(NC)\n"
 
-test-noiseproto: ## Run noiseproto package tests
-	@printf "$(CYAN)Running noiseproto tests...$(NC)\n"
-	@$(GOTEST) $(PKG_NOISEPROTO)
-	@printf "$(GREEN)noiseproto tests passed$(NC)\n"
-
-test-p256proto: ## Run p256proto package tests
-	@printf "$(CYAN)Running p256proto tests...$(NC)\n"
-	@$(GOTEST) $(PKG_P256PROTO)
-	@printf "$(GREEN)p256proto tests passed$(NC)\n"
+test-bootstrapserver: ## Run bootstrapserver package tests
+	@printf "$(CYAN)Running bootstrapserver tests...$(NC)\n"
+	@$(GOTEST) $(PKG_BOOTSTRAPSERVER)
+	@printf "$(GREEN)bootstrapserver tests passed$(NC)\n"
 
 test-spkipin: ## Run spkipin package tests
 	@printf "$(CYAN)Running spkipin tests...$(NC)\n"
@@ -254,9 +247,7 @@ test-cli: ## Run CLI tests
 # certificate 5581, run in its approved mode.
 #
 # GODEBUG=fips140=only makes the Go Cryptographic Module reject non-approved
-# algorithms instead of merely permitting them, and -tags fips compiles out the
-# Noise_NK method, whose protocol-mandated X25519 the module refuses. See
-# docs/fips/architecture.md.
+# algorithms instead of merely permitting them. See docs/fips/architecture.md.
 #
 # -race is deliberately omitted: this target answers "does anything on a tested
 # path use non-approved cryptography".
@@ -283,7 +274,7 @@ coverage: ## Enforce per-package coverage thresholds (pkg/* >= 90%)
 	@FAIL=0; \
 	printf "%-40s %10s %8s\n" "Package" "Coverage" "Status"; \
 	printf "%-40s %10s %8s\n" "-------" "--------" "------"; \
-	for pkg in dane noiseproto p256proto spkipin truststrap; do \
+	for pkg in bootstrapserver dane spkipin truststrap; do \
 		$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... 2>/dev/null; \
 		COV=$$($(GO) tool cover -func=$(COVERAGE_DIR)/$$pkg.out 2>/dev/null | grep total | awk '{print $$3}' | tr -d '%'); \
 		if [ -z "$$COV" ]; then COV="0.0"; fi; \
@@ -322,19 +313,12 @@ coverage-dane: ## Run coverage for dane package
 	@$(GO) tool cover -func=$(COVERAGE_DIR)/dane.out
 	@printf "$(GREEN)dane coverage complete$(NC)\n"
 
-coverage-noiseproto: ## Run coverage for noiseproto package
-	@printf "$(CYAN)Running noiseproto coverage...$(NC)\n"
+coverage-bootstrapserver: ## Run coverage for bootstrapserver package
+	@printf "$(CYAN)Running bootstrapserver coverage...$(NC)\n"
 	@mkdir -p $(COVERAGE_DIR)
-	@$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/noiseproto.out -covermode=atomic $(PKG_NOISEPROTO)
-	@$(GO) tool cover -func=$(COVERAGE_DIR)/noiseproto.out
-	@printf "$(GREEN)noiseproto coverage complete$(NC)\n"
-
-coverage-p256proto: ## Run coverage for p256proto package
-	@printf "$(CYAN)Running p256proto coverage...$(NC)\n"
-	@mkdir -p $(COVERAGE_DIR)
-	@$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/p256proto.out -covermode=atomic $(PKG_P256PROTO)
-	@$(GO) tool cover -func=$(COVERAGE_DIR)/p256proto.out
-	@printf "$(GREEN)p256proto coverage complete$(NC)\n"
+	@$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/bootstrapserver.out -covermode=atomic $(PKG_BOOTSTRAPSERVER)
+	@$(GO) tool cover -func=$(COVERAGE_DIR)/bootstrapserver.out
+	@printf "$(GREEN)bootstrapserver coverage complete$(NC)\n"
 
 coverage-spkipin: ## Run coverage for spkipin package
 	@printf "$(CYAN)Running spkipin coverage...$(NC)\n"
@@ -358,16 +342,6 @@ bench-dane: ## Run dane benchmarks
 	@printf "$(CYAN)Running dane benchmarks...$(NC)\n"
 	@$(GOBENCH) $(PKG_DANE)
 	@printf "$(GREEN)dane benchmarks complete$(NC)\n"
-
-bench-noiseproto: ## Run noiseproto benchmarks
-	@printf "$(CYAN)Running noiseproto benchmarks...$(NC)\n"
-	@$(GOBENCH) $(PKG_NOISEPROTO)
-	@printf "$(GREEN)noiseproto benchmarks complete$(NC)\n"
-
-bench-p256proto: ## Run p256proto benchmarks
-	@printf "$(CYAN)Running p256proto benchmarks...$(NC)\n"
-	@$(GOBENCH) $(PKG_P256PROTO)
-	@printf "$(GREEN)p256proto benchmarks complete$(NC)\n"
 
 bench-spkipin: ## Run spkipin benchmarks
 	@printf "$(CYAN)Running spkipin benchmarks...$(NC)\n"
@@ -465,15 +439,20 @@ check-insecure-tls: ## Enforce InsecureSkipVerify allowlist (fails on unapproved
 # major so a stale distro package fails loudly instead of half-building.
 GRADLE ?= gradle
 GRADLE_MIN_MAJOR := 9
+# The tests run on Java 25, the first with a TLS exporter, and again on Java 17,
+# the oldest supported. Gradle finds both JDKs among the host's; add
+# GRADLE_FLAGS=-Porg.gradle.java.installations.paths=<jdk>,<jdk> for others.
+GRADLE_FLAGS ?=
 
-test-sdk-kotlin: ## Build and test the Kotlin SDK with the host's Gradle (>= 9)
+test-sdk-kotlin: build-cli ## Build the Kotlin SDK and test it against the Go library (Gradle >= 9, JDK 17 and 25)
 	@command -v $(GRADLE) >/dev/null 2>&1 || { \
-		printf "$(RED)$(GRADLE) not found: install Gradle $(GRADLE_MIN_MAJOR)+ and a JDK 17+$(NC)\n"; exit 1; }
+		printf "$(RED)$(GRADLE) not found: install Gradle $(GRADLE_MIN_MAJOR)+, JDK 17 and JDK 25$(NC)\n"; exit 1; }
 	@major=$$($(GRADLE) --version 2>/dev/null | awk '/^Gradle /{split($$2, v, "."); print v[1]; exit}'); \
 	if [ -z "$$major" ] || [ "$$major" -lt $(GRADLE_MIN_MAJOR) ]; then \
 		printf "$(RED)Gradle $(GRADLE_MIN_MAJOR)+ required, found '%s'$(NC)\n" "$$major"; exit 1; \
 	fi
-	@$(GRADLE) --project-dir sdk/kotlin --no-daemon test
+	@$(GO_ENV) $(GO) build -o $(BUILD_DIR)/exporter-peer ./internal/cmd/exporter-peer
+	@$(GRADLE) --project-dir sdk/kotlin --no-daemon $(GRADLE_FLAGS) test
 
 # The public-releasability gate (docs/public-releasability/engineering.md). `make
 # test` already runs it as part of ./...; this target runs it alone, which is

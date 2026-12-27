@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto/bootstrap"
+	"github.com/jeremyhahn/go-truststrap/pkg/bootstrapserver"
 )
 
 // envServeListen is the environment variable bound to the serve.listen key.
@@ -78,7 +78,7 @@ func TestResolveListenAddr_Default(t *testing.T) {
 	v, err := loadConfig("")
 	require.NoError(t, err)
 
-	assert.Equal(t, bootstrap.DefaultListenAddr, resolveListenAddr("", false, v))
+	assert.Equal(t, bootstrapserver.DefaultListenAddr, resolveListenAddr("", false, v))
 }
 
 // The file layer is above defaults.
@@ -133,7 +133,7 @@ func TestResolveListenAddr_UnchangedFlagDoesNotOverrideEnv(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "127.0.0.1:19008",
-		resolveListenAddr(bootstrap.DefaultListenAddr, false, v))
+		resolveListenAddr(bootstrapserver.DefaultListenAddr, false, v))
 }
 
 // The Changed() wiring on the real command, rather than the resolver in
@@ -164,7 +164,7 @@ func TestServeCmd_ListenFlagDefaultIsLibraryDefault(t *testing.T) {
 	flag := serveCmd.Flags().Lookup(flagListen)
 	require.NotNil(t, flag)
 
-	assert.Equal(t, bootstrap.DefaultListenAddr, flag.DefValue)
+	assert.Equal(t, bootstrapserver.DefaultListenAddr, flag.DefValue)
 }
 
 // A configuration file in the working directory is found without --config.

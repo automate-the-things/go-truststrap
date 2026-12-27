@@ -74,7 +74,7 @@ type TOFUBootstrapper struct {
 }
 
 // NewTOFUBootstrapper creates a new TOFU bootstrapper. Returns an error when
-// cfg is nil, ServerURL is empty, or PinStore is nil.
+// cfg is nil, ServerURL is empty or not https, or PinStore is nil.
 func NewTOFUBootstrapper(cfg *TOFUConfig) (*TOFUBootstrapper, error) {
 	if cfg == nil {
 		return nil, ErrInvalidConfig
@@ -215,7 +215,7 @@ func (b *TOFUBootstrapper) captureCert(ctx context.Context) ([]byte, error) {
 	// VerifyConnection captures the leaf certificate for TOFU pin recording.
 	// No application data is exchanged over this connection.
 	captureTLS := &tls.Config{
-		MinVersion:             tls.VersionTLS12,
+		MinVersion:             tls.VersionTLS13,
 		InsecureSkipVerify:     true,
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
@@ -299,8 +299,9 @@ func (b *TOFUBootstrapper) fetchWithPin(ctx context.Context, pin string, req *CA
 	}, nil
 }
 
-// hostPortFromURL extracts the hostname and port from a URL string.
-// Defaults to port 443 for https:// URLs when no port is explicit.
+// hostPortFromURL extracts the hostname and port from an https URL, with 443 as
+// the default port. Any other scheme is refused here, so that no pin is captured
+// for a server the bundle would not be fetched from.
 func hostPortFromURL(rawURL string) (string, int, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -310,16 +311,12 @@ func hostPortFromURL(rawURL string) (string, int, error) {
 	if host == "" {
 		return "", 0, fmt.Errorf("server URL has no host component")
 	}
+	if parsed.Scheme != "https" {
+		return "", 0, fmt.Errorf("%w: scheme %q", spkipin.ErrInsecureURL, parsed.Scheme)
+	}
 	portStr := parsed.Port()
 	if portStr == "" {
-		switch parsed.Scheme {
-		case "https":
-			return host, 443, nil
-		case "http":
-			return host, 80, nil
-		default:
-			return "", 0, fmt.Errorf("cannot infer port from scheme %q", parsed.Scheme)
-		}
+		return host, 443, nil
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil {

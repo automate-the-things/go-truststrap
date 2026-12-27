@@ -42,7 +42,10 @@ var spkiFetchCmd = &cobra.Command{
 instead of standard CA-based TLS verification.
 
 The SPKI pin is a hex-encoded SHA-256 hash of the server's SubjectPublicKeyInfo.
-Use 'truststrap spki show' to compute the pin from a certificate file.`,
+Use 'truststrap spki show' to compute the pin from a certificate file.
+
+With --client-cert and --client-key the session is two-sided: the client also
+proves its own key, which the server checks against its --client-pin.`,
 	RunE: runSPKIFetch,
 }
 
@@ -63,6 +66,7 @@ func init() {
 	// Flags for spki fetch.
 	spkiFetchCmd.Flags().String("server-url", "", "server URL (e.g., https://kms.example.com:8443) (required)")
 	spkiFetchCmd.Flags().String("pin", "", "hex-encoded SHA-256 SPKI pin (required)")
+	addClientIdentityFlags(spkiFetchCmd)
 
 	// Flags for spki show.
 	spkiShowCmd.Flags().String("cert-file", "", "path to PEM certificate file (required)")
@@ -72,6 +76,10 @@ func init() {
 func runSPKIFetch(cmd *cobra.Command, args []string) error {
 	serverURL, _ := cmd.Flags().GetString("server-url")
 	pinHex, _ := cmd.Flags().GetString("pin")
+	certFile, keyFile, err := clientIdentityFlags(cmd)
+	if err != nil {
+		return err
+	}
 
 	if serverURL == "" {
 		return fmt.Errorf("%w: --server-url is required", ErrInvalidInput)
@@ -82,25 +90,15 @@ func runSPKIFetch(cmd *cobra.Command, args []string) error {
 
 	slog.Debug("fetching CA bundle with SPKI pin verification", "url", serverURL)
 
-	client, err := spkipin.NewClient(&spkipin.ClientConfig{
-		ServerURL:     serverURL,
-		SPKIPinSHA256: pinHex,
-		Logger:        slog.Default(),
-	})
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-	defer client.Close()
-
 	sigCtx, sigStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer sigStop()
 
 	ctx, cancel := context.WithTimeout(sigCtx, defaultSPKIFetchTimeout)
 	defer cancel()
 
-	bundle, err := client.FetchCABundle(ctx, "", "")
+	bundle, err := fetchSPKI(ctx, serverURL, pinHex, certFile, keyFile)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return err
 	}
 
 	slog.Info("received CA bundle", "bytes", len(bundle))

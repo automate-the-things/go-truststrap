@@ -1,6 +1,6 @@
 # DANE/TLSA Bootstrap: Engineering
 
-> **Status: NORMATIVE** · Scope: `pkg/dane` and the DANE bootstrapper in `pkg/truststrap` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `pkg/dane` and the DANE bootstrapper in `pkg/truststrap` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [architecture.md](architecture.md) (design and DNSSEC), [cli.md](cli.md), [user.md](user.md).
@@ -35,7 +35,7 @@ type ResolverConfig struct {
 | `DNSOverTLS` | `false` | Sets `ResolverConfig.UseTLS` |
 | `DNSTLSServerName` | none | Sets `ResolverConfig.TLSServerName` |
 | `Resolver` | none | A `TLSAResolver` to use instead of the built-in one; the `DNS*` fields are then ignored |
-| `ConnectTimeout` | 10s (`DefaultDANETimeout`) | Timeout for the HTTP request |
+| `ConnectTimeout` | 10s (`DefaultDANETimeout`) | Timeout for the HTTP request, the connect and the handshake included. The TLSA lookup has the resolver's own timeout |
 | `BundlePath` | `/v1/ca/bootstrap` (`DefaultDANEBundlePath`) | Path of the bundle endpoint |
 | `Logger` | `slog.Default()` | Structured logger |
 
@@ -78,7 +78,8 @@ if err != nil {
 ```
 
 - `StoreType` and `Algorithm` in the request are sent as the `store_type` and `algorithm` query parameters when set.
-- At most 1 MB of the response is read; anything beyond that is dropped.
+- The server must support TLS 1.3.
+- A response over 1 MiB is an error.
 - Certificates that do not parse are logged and left out of `resp.Certificates`. `resp.BundlePEM` is the body as received and still contains them.
 
 ### TLSA lookup
@@ -180,7 +181,7 @@ records, err := dane.GenerateCommonTLSARecords(cert, "kms.example.com", 443)
 | `ErrInvalidConfig` | The config is nil, `ServerURL` is empty, `ServerURL` cannot be parsed when `Hostname` or `Port` is taken from it, or the built-in resolver cannot be created |
 | `ErrDNSLookupFailed` | The TLSA lookup failed, or no resolver is configured. The `pkg/dane` cause is wrapped, so `errors.Is(err, dane.ErrDNSSECRequired)` works |
 | `ErrDANEVerificationFailed` | There is no DANE-TA record, the serving chain was rejected, or no bundle certificate matches a DANE-TA record |
-| `ErrFetchFailed` | The HTTP request failed, the status was not 200, the body was empty, or it held no valid certificate |
+| `ErrFetchFailed` | `ServerURL` is not `https://` or names no host, which is checked before the TLSA lookup. The HTTP request failed, the status was not 200, the body was empty or over 1 MiB, or it held no valid certificate |
 
 ## Testing with Mock DNS
 

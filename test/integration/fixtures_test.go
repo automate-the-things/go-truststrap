@@ -6,6 +6,9 @@
 package integration
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -17,7 +20,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,14 +33,15 @@ const (
 	fixtureValidity  = 10 * 365 * 24 * time.Hour
 )
 
-// generateFixtures writes the suite's PKI, Noise key, CoreDNS zone and
+// generateFixtures writes the suite's PKI, CoreDNS zone and
 // metadata into dir. It replaced testdata/gen.sh in #75, when this repository
 // stopped carrying shell scripts, and produces the same set of files:
 //
 //	ca.pem, ca.key          self-signed root CA (RSA 4096)
 //	server.pem, server.key  server certificate signed by the CA (RSA 2048),
 //	                        SAN example.com, localhost, 127.0.0.1
-//	noise-static.key        Noise static key, written by the CLI under test
+//	client.pem, client.key  self-signed client certificate (ECDSA P-256) for the
+//	                        two-sided pinned form
 //	db.example.com          zone with the DANE-EE / DANE-TA TLSA records
 //	Corefile                CoreDNS configuration serving that zone
 //	metadata.env            the values the tests assert against
@@ -48,7 +51,7 @@ const (
 // computed here in Go rather than read back from the CLI, so the tests that
 // compare the CLI's output against metadata.env check it against an
 // independent computation. openssl is no longer needed.
-func generateFixtures(dir, cli string) error {
+func generateFixtures(dir string) error {
 	now := time.Now()
 
 	caKey, err := rsa.GenerateKey(rand.Reader, 4096)
@@ -98,7 +101,29 @@ func generateFixtures(dir, cli string) error {
 		return fmt.Errorf("parsing server certificate: %w", err)
 	}
 
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return fmt.Errorf("generating client key: %w", err)
+	}
+	clientTemplate := &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: "TrustStrap Test Client"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(fixtureValidity),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	clientDER, err := x509.CreateCertificate(rand.Reader, clientTemplate, clientTemplate, &clientKey.PublicKey, clientKey)
+	if err != nil {
+		return fmt.Errorf("signing client certificate: %w", err)
+	}
+	clientCert, err := x509.ParseCertificate(clientDER)
+	if err != nil {
+		return fmt.Errorf("parsing client certificate: %w", err)
+	}
+
 	for name, block := range map[string]*pem.Block{
+		"client.pem": {Type: "CERTIFICATE", Bytes: clientDER},
 		"ca.pem":     {Type: "CERTIFICATE", Bytes: caDER},
 		"server.pem": {Type: "CERTIFICATE", Bytes: serverDER},
 	} {
@@ -106,7 +131,7 @@ func generateFixtures(dir, cli string) error {
 			return fmt.Errorf("writing %s: %w", name, err)
 		}
 	}
-	for name, key := range map[string]*rsa.PrivateKey{"ca.key": caKey, "server.key": serverKey} {
+	for name, key := range map[string]crypto.Signer{"ca.key": caKey, "server.key": serverKey, "client.key": clientKey} {
 		der, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
 			return fmt.Errorf("encoding %s: %w", name, err)
@@ -114,21 +139,6 @@ func generateFixtures(dir, cli string) error {
 		if err := os.WriteFile(filepath.Join(dir, name), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 			return fmt.Errorf("writing %s: %w", name, err)
 		}
-	}
-
-	// The Noise static key is written by the CLI under test, in whatever
-	// format it reads back; the public half is what `noise show` reports.
-	noiseKey := filepath.Join(dir, "noise-static.key")
-	if out, err := exec.Command(cli, "noise", "generate", "--output", noiseKey).CombinedOutput(); err != nil {
-		return fmt.Errorf("truststrap noise generate: %w\n%s", err, out)
-	}
-	showOut, err := exec.Command(cli, "noise", "show", "--key-file", noiseKey).Output()
-	if err != nil {
-		return fmt.Errorf("truststrap noise show: %w", err)
-	}
-	noisePublic := fieldAfter(string(showOut), "Public key:")
-	if noisePublic == "" {
-		return fmt.Errorf("truststrap noise show printed no public key:\n%s", showOut)
 	}
 
 	// DANE-EE (usage 3) pins the server's SPKI, DANE-TA (usage 2) the CA's;
@@ -167,8 +177,8 @@ _8445._tcp  IN  TLSA  2 1 1 %[3]s
 	corefile := fmt.Sprintf("%s:%s {\n    file db.%s\n    log\n    errors\n}\n", fixtureHostname, fixtureDNSPort, fixtureHostname)
 
 	metadata := strings.Join([]string{
-		"NOISE_PUBLIC_KEY=" + noisePublic,
 		"SPKI_PIN=" + eeHash,
+		"CLIENT_PIN=" + spkiSHA256(clientCert),
 		"DANE_EE_HASH=" + eeHash,
 		"DANE_TA_HASH=" + taHash,
 		"DNS_PORT=" + fixtureDNSPort,
@@ -202,17 +212,4 @@ func serial() *big.Int {
 		panic(fmt.Sprintf("crypto/rand failed: %v", err))
 	}
 	return n.Add(n, big.NewInt(1))
-}
-
-// fieldAfter returns the first whitespace-delimited token after prefix on the
-// first line that contains it.
-func fieldAfter(output, prefix string) string {
-	for _, line := range strings.Split(output, "\n") {
-		if _, rest, ok := strings.Cut(line, prefix); ok {
-			if fields := strings.Fields(rest); len(fields) > 0 {
-				return fields[0]
-			}
-		}
-	}
-	return ""
 }

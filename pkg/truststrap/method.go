@@ -15,9 +15,6 @@ const (
 	// MethodDANE uses DANE/TLSA DNS verification for CA bundle retrieval.
 	MethodDANE Method = "dane"
 
-	// MethodNoise uses the Noise_NK protocol for CA bundle retrieval.
-	MethodNoise Method = "noise"
-
 	// MethodSPKI uses SPKI-pinned TLS for CA bundle retrieval.
 	MethodSPKI Method = "spki"
 
@@ -36,12 +33,12 @@ const (
 )
 
 // DefaultMethodOrder is the default priority order for AutoBootstrapper.
-// Methods are tried in this order: DANE (strongest verification), Noise
-// (pre-shared key), SPKI (pinned TLS), Direct (system trust store).
+// Methods are tried in this order: DANE (strongest verification), SPKI
+// (pinned TLS), Direct (system trust store).
 //
 // MethodTOFU is intentionally absent from DefaultMethodOrder. It must be
 // added explicitly by the caller when TOFU behaviour is desired.
-var DefaultMethodOrder = []Method{MethodDANE, MethodNoise, MethodSPKI, MethodDirect}
+var DefaultMethodOrder = []Method{MethodDANE, MethodSPKI, MethodDirect}
 
 // AttemptError records a single bootstrap method attempt failure.
 type AttemptError struct {
