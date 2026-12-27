@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -87,6 +88,38 @@ func TestServer_EveryClientForm(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, string(got))
 	})
+}
+
+func TestServer_ClientPinHash(t *testing.T) {
+	server, client, other := newPeer(t), newPeer(t), newPeer(t)
+	pinOf := func(p peer, hash spkipin.Hash) string {
+		leaf, err := x509.ParseCertificate(p.cert.Certificate[0])
+		require.NoError(t, err)
+		pin, err := spkipin.ComputePin(leaf, hash)
+		require.NoError(t, err)
+		return pin.String()
+	}
+	for _, hash := range spkipin.Hashes() {
+		t.Run(string(hash), func(t *testing.T) {
+			cfg := testConfig(server)
+			cfg.ClientPin = pinOf(client, hash)
+			cfg.AllowedHashes = []spkipin.Hash{hash}
+			srv := startServer(t, cfg)
+			_, err := fetchPinned(t, srv, server.pin, &client.cert, nil)
+			require.NoError(t, err)
+			_, err = fetchPinned(t, srv, server.pin, &other.cert, nil)
+			require.ErrorIs(t, err, truststrap.ErrFetchFailed)
+		})
+	}
+
+	cfg := testConfig(server)
+	cfg.ClientPin = client.pin
+	cfg.AllowedHashes = []spkipin.Hash{spkipin.SHA384}
+	_, err := New(cfg)
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	var refused *spkipin.HashNotAllowedError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, spkipin.SHA256, refused.Hash)
 }
 
 // countingProvider counts how often the server asks for the bundle.
