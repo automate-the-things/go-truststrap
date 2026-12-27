@@ -4,60 +4,74 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jeremyhahn/go-truststrap/pkg/noiseproto"
 )
 
-func TestReadStaticKeyFile_Missing(t *testing.T) {
-	_, err := readStaticKeyFile(filepath.Join(t.TempDir(), "absent.key"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+var errTempCreate = errors.New("injected temp file failure")
+
+func TestWriteKeyFileAtomically_ReplacesAndTightens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.key")
+	require.NoError(t, os.WriteFile(path, []byte("a longer old content"), 0o600))
+	require.NoError(t, os.Chmod(path, 0o644)) //#nosec G302 -- the loose mode is the subject
+
+	require.NoError(t, writeKeyFileAtomically(path, []byte("new")))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(got))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, keyFileMode, info.Mode().Perm())
+	assertOneFile(t, dir)
 }
 
-func TestReadStaticKeyFile_TooLarge(t *testing.T) {
-	keyPath := filepath.Join(t.TempDir(), "big.key")
-	require.NoError(t, os.WriteFile(keyPath,
-		[]byte(strings.Repeat("a", maxKeyFileSize+1)), keyFileMode))
+// A server's key cannot be recovered if a failed rewrite leaves its file empty
+// or half-written, so the write goes through a rename.
+func TestWriteKeyFileAtomically_FailurePreservesTheOldKey(t *testing.T) {
+	original := createTempFile
+	t.Cleanup(func() { createTempFile = original })
 
-	_, err := readStaticKeyFile(keyPath)
-	assert.ErrorIs(t, err, ErrKeyFileMalformed)
-}
-
-func TestReadStaticKeyFile_Invalid(t *testing.T) {
-	tests := []struct {
-		name     string
-		contents string
+	for name, tc := range map[string]struct {
+		create func(dir, pattern string) (*os.File, error)
+		want   error
 	}{
-		{"empty", ""},
-		{"whitespace only", "   \n"},
-		{"short hex", "abcd\n"},
-		{"non-hex", strings.Repeat("z", noiseproto.HexKeySize) + "\n"},
-	}
+		"temp file cannot be created": {
+			func(string, string) (*os.File, error) { return nil, errTempCreate }, errTempCreate},
+		"write to temp file fails": {
+			func(dir, pattern string) (*os.File, error) {
+				f, err := original(dir, pattern)
+				if err != nil {
+					return nil, err
+				}
+				return f, f.Close()
+			}, os.ErrClosed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "a.key")
+			require.NoError(t, os.WriteFile(path, []byte("old"), keyFileMode))
+			createTempFile = tc.create
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			keyPath := filepath.Join(t.TempDir(), "bad.key")
-			require.NoError(t, os.WriteFile(keyPath, []byte(tt.contents), keyFileMode))
+			require.ErrorIs(t, writeKeyFileAtomically(path, []byte("new")), tc.want)
 
-			_, err := readStaticKeyFile(keyPath)
-			assert.ErrorIs(t, err, noiseproto.ErrInvalidKeySize)
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(got))
+			assertOneFile(t, dir)
 		})
 	}
 }
 
-func TestReadStaticKeyFile_OpenError(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	notADir := filepath.Join(tmpDir, "regular-file")
-	require.NoError(t, os.WriteFile(notADir, []byte("data"), keyFileMode))
-
-	_, err := readStaticKeyFile(filepath.Join(notADir, "static.key"))
-	assert.Error(t, err)
-	assert.NotErrorIs(t, err, os.ErrNotExist)
+func assertOneFile(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary file may be left behind")
 }
