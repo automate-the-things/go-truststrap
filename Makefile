@@ -139,6 +139,7 @@ INTEGRATION_IMAGE := $(PROJECT)-integration:latest
 
 # Packages
 PKG_DANE       := ./pkg/dane/...
+PKG_DNSSEC     := ./pkg/dnssec/...
 PKG_NOISEPROTO := ./pkg/noiseproto/...
 PKG_P256PROTO  := ./pkg/p256proto/...
 PKG_SPKIPIN    := ./pkg/spkipin/...
@@ -162,8 +163,8 @@ COVERAGE_THRESHOLD := 90
 GOSEC_EXCLUDE := G115,G304,G402
 
 .PHONY: all build clean deps tidy build-cli \
-	test test-dane test-noiseproto test-p256proto test-spkipin test-truststrap test-cli test-fips \
-	coverage coverage-report coverage-dane coverage-noiseproto coverage-p256proto coverage-spkipin coverage-truststrap \
+	test test-dane test-dnssec test-noiseproto test-p256proto test-spkipin test-truststrap test-cli test-fips \
+	coverage coverage-report coverage-dane coverage-dnssec coverage-noiseproto coverage-p256proto coverage-spkipin coverage-truststrap \
 	bench-dane bench-noiseproto bench-p256proto bench-spkipin bench-truststrap \
 	integration-test integration-test-host integration-test-bootstrap \
 	fmt fmt-check vet lint gosec vuln mod-verify trivy trivy-image security \
@@ -222,6 +223,11 @@ test-dane: ## Run dane package tests
 	@$(GOTEST) $(PKG_DANE)
 	@printf "$(GREEN)dane tests passed$(NC)\n"
 
+test-dnssec: ## Run dnssec package tests
+	@printf "$(CYAN)Running dnssec tests...$(NC)\n"
+	@$(GOTEST) $(PKG_DNSSEC)
+	@printf "$(GREEN)dnssec tests passed$(NC)\n"
+
 test-noiseproto: ## Run noiseproto package tests
 	@printf "$(CYAN)Running noiseproto tests...$(NC)\n"
 	@$(GOTEST) $(PKG_NOISEPROTO)
@@ -270,7 +276,7 @@ coverage: ## Enforce per-package coverage thresholds (pkg/* >= 90%)
 	@FAIL=0; \
 	printf "%-40s %10s %8s\n" "Package" "Coverage" "Status"; \
 	printf "%-40s %10s %8s\n" "-------" "--------" "------"; \
-	for pkg in dane noiseproto p256proto spkipin truststrap; do \
+	for pkg in dane dnssec noiseproto p256proto spkipin truststrap; do \
 		$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... 2>/dev/null; \
 		COV=$$($(GO) tool cover -func=$(COVERAGE_DIR)/$$pkg.out 2>/dev/null | grep total | awk '{print $$3}' | tr -d '%'); \
 		if [ -z "$$COV" ]; then COV="0.0"; fi; \
@@ -308,6 +314,13 @@ coverage-dane: ## Run coverage for dane package
 	@$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/dane.out -covermode=atomic $(PKG_DANE)
 	@$(GO) tool cover -func=$(COVERAGE_DIR)/dane.out
 	@printf "$(GREEN)dane coverage complete$(NC)\n"
+
+coverage-dnssec: ## Run coverage for dnssec package
+	@printf "$(CYAN)Running dnssec coverage...$(NC)\n"
+	@mkdir -p $(COVERAGE_DIR)
+	@$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/dnssec.out -covermode=atomic $(PKG_DNSSEC)
+	@$(GO) tool cover -func=$(COVERAGE_DIR)/dnssec.out
+	@printf "$(GREEN)dnssec coverage complete$(NC)\n"
 
 coverage-noiseproto: ## Run coverage for noiseproto package
 	@printf "$(CYAN)Running noiseproto coverage...$(NC)\n"
