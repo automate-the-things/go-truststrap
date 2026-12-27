@@ -166,9 +166,12 @@ func anchorDNSKEY(k *dns.DNSKEY) (bool, error) {
 	if len(raw) == 0 {
 		return false, errors.New("the public key is empty")
 	}
+	if !keyChecked(k) {
+		return false, nil // well-formed as far as can be told, and never used
+	}
 	alg, pub, err := keyAlgorithm(k.Algorithm, raw)
 	if err != nil {
-		return false, nil // well-formed as far as can be told, and never used
+		return false, err
 	}
 	return true, alg.key(pub)
 }

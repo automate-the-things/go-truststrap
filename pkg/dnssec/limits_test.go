@@ -37,7 +37,7 @@ func TestWalkLimits(t *testing.T) {
 		return out
 	}
 	zone := func(origin string, records ...string) *testZone { return newTestZone(t, origin, records...) }
-	var nested multiZone
+	nested := make(multiZone, 0, maxDelegations+2)
 	for n := range maxDelegations + 2 {
 		origin := dns.Fqdn(strings.TrimSuffix(deep(n), "."))
 		nested = append(nested, zone(origin, origin+" 60 IN NS ns.test.", "ns.test. 60 IN A "+ip))
