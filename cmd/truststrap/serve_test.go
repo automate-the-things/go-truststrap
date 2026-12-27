@@ -208,6 +208,35 @@ func TestRunServe_StartErrors(t *testing.T) {
 	})
 }
 
+// Only a flag that is left out means the one-sided form. The command runs
+// through its parser, as from a shell.
+func TestServe_EmptyClientPinIsRefused(t *testing.T) {
+	for name, args := range map[string][]string{
+		"with an equals sign":  {"--client-pin="},
+		"as the next argument": {"--client-pin", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := serveFixture(t)
+			setListenFlag(t, "127.0.0.1:0")
+			t.Cleanup(func() { serveCmd.Flags().Lookup(flagClientPin).Changed = false })
+			original := serveStarted
+			t.Cleanup(func() { serveStarted = original })
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			serveCmd.SetContext(ctx)
+			listened := false
+			serveStarted = func(net.Addr) { listened = true; cancel() }
+
+			require.NoError(t, serveCmd.ParseFlags(args))
+			err := runServe(serveCmd, nil)
+			require.ErrorIs(t, err, ErrInvalidInput)
+			require.ErrorContains(t, err, "--client-pin")
+			assert.False(t, listened)
+			assertNoFiles(t, dir)
+		})
+	}
+}
+
 func TestRunServe_MissingConfigFileMakesNoKey(t *testing.T) {
 	dir := serveFixture(t)
 	serveConfigFile = filepath.Join(t.TempDir(), "absent.yaml")
