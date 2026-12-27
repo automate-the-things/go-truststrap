@@ -77,6 +77,9 @@ type walkResult struct {
 
 // lookupState is the work one lookup has spent.
 type lookupState struct {
+	// ctx ends with the lookup; the validation reads it between the checks
+	// that cost work, as a walk does in each query.
+	ctx context.Context
 	// anchors are the trusted keys and servers the lookup runs with.
 	anchors *AnchorSet
 	queries int
@@ -91,8 +94,26 @@ type lookupState struct {
 	nsec3 int
 }
 
-// spendSignature counts one signature check, or returns the limit reached.
+// lookupEnded returns nil while ctx, a lookup's context, runs, and then an
+// error that errLookupDone matches and that names the cause: the time limit,
+// or the caller's own.
+func lookupEnded(ctx context.Context) error {
+	// The deadline may pass a moment before the context says so.
+	if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+		<-ctx.Done()
+	}
+	if ctx.Err() == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errLookupDone, context.Cause(ctx))
+}
+
+// spendSignature counts one signature check, or returns why the lookup stops:
+// the limit reached, or its context done.
 func (st *lookupState) spendSignature() error {
+	if err := lookupEnded(st.ctx); err != nil {
+		return err
+	}
 	if st.signatures == maxSignatureChecks {
 		return &LimitError{Limit: limitSignatureChecks}
 	}
@@ -101,8 +122,11 @@ func (st *lookupState) spendSignature() error {
 }
 
 // spendNSEC3 counts the hash of one name with iterations, before it is made,
-// or returns the limit reached.
+// or returns why the lookup stops, as spendSignature does.
 func (st *lookupState) spendNSEC3(iterations uint16) error {
+	if err := lookupEnded(st.ctx); err != nil {
+		return err
+	}
 	runs := int(iterations) + 1
 	if st.nsec3+runs > maxNSEC3Work {
 		return &LimitError{Limit: limitNSEC3}
@@ -121,7 +145,7 @@ func (w *walker) lookup(ctx context.Context, qname string, qtype uint16) (*walkR
 	qname = dns.CanonicalName(qname)
 	ctx, cancel := context.WithTimeoutCause(ctx, w.lookupTime, &LimitError{Limit: limitTime})
 	defer cancel()
-	res, err := w.resolve(ctx, &lookupState{anchors: w.anchors.Load()}, qname, qtype, nil)
+	res, err := w.resolve(ctx, &lookupState{ctx: ctx, anchors: w.anchors.Load()}, qname, qtype, nil)
 	if err != nil {
 		return nil, &indeterminateError{
 			reason: fmt.Sprintf("lookup of %s %s", qname, dns.TypeToString[qtype]),
@@ -550,13 +574,9 @@ func (w *walker) send(ctx context.Context, st *lookupState, network string, m *d
 	c := &dns.Client{Net: network, UDPSize: udpSize, Timeout: w.queryTimeout}
 	r, _, err := c.ExchangeContext(qctx, m, server)
 	if err != nil {
-		// The socket's deadline is the lookup's when that is nearer, and may
-		// pass a moment before the context says so.
-		if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
-			<-ctx.Done()
-		}
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%w: %w", errLookupDone, context.Cause(ctx))
+		// The socket's deadline is the lookup's when that is nearer.
+		if ended := lookupEnded(ctx); ended != nil {
+			return nil, ended
 		}
 		return nil, err
 	}

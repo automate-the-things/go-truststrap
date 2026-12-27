@@ -55,7 +55,7 @@ Validation starts at a trusted key and checks the keys of each zone on the way, 
 - A server that does not answer, or that answers with a failure, never gives a denial.
 - The AD flag of an answer is not read.
 - An answer reached through CNAME records is insecure when any zone on the way is.
-- A denial that rests on an NSEC3 opt-out record is insecure.
+- A denial is insecure when any NSEC3 record that covers a name of its proof opts out: the next closer name's or the wildcard's. The flag of a record that stands at a name does not count, because it says nothing of that name.
 
 ## Algorithms
 
@@ -99,6 +99,8 @@ The limits of one lookup are constants in `pkg/dnssec/limits.go`. No setting rai
 | key tag collisions (keys with one algorithm and tag) | 4 |
 | signature checks | 128 |
 | NSEC3 work (SHA-1 runs) | 8192 |
+
+The time limit covers the validation too. It is checked before each signature check and each NSEC3 hash, and before the result is returned. A lookup past it is indeterminate, whatever the validation found.
 
 A zone may have more servers or addresses than the limit: the limit is reached when none of those tried answers.
 

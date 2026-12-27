@@ -4,8 +4,11 @@
 package dnssec
 
 import (
+	"context"
 	"crypto/fips140"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +139,7 @@ func TestNSEC3Proofs(t *testing.T) {
 			[]string{zone, "new.example."}, "does not opt out"},
 	} {
 		z.optOut = tc.optOut
-		d := &denial{zone: zone, c: checks{st: &lookupState{}}}
+		d := &denial{zone: zone, c: checks{st: &lookupState{ctx: t.Context()}}}
 		for _, n := range tc.from {
 			d.nsec3 = append(d.nsec3, z.denialAt(n)[0].(*dns.NSEC3))
 		}
@@ -153,6 +156,115 @@ func TestNSEC3Proofs(t *testing.T) {
 	}
 }
 
+// A proof is as open as any span it rests on: an opt-out flag on the record
+// that covers the next closer name, or on the one that covers the wildcard,
+// makes the denial insecure. The flag of a record that stands at a name says
+// nothing of that name. The records of each proof are distinct, and only the
+// ones listed opt out.
+func TestNSEC3OptOutOfOneRecord(t *testing.T) {
+	const zone = "example."
+	z := newSignedZone(t, zone, []*testKey{newTestKey(t, zone, algByName(t, "Ed25519"))},
+		"a.example. 3600 IN A 192.0.2.1",
+		"b.example. 3600 IN A 192.0.2.1",
+		"c.example. 3600 IN A 192.0.2.1",
+		"*.wild.example. 3600 IN A 192.0.2.1",
+		"plain.example. 3600 IN NS ns.plain.example.")
+	z.hashed = true
+	record := func(name string) *dns.NSEC3 { return z.denialAt(name)[0].(*dns.NSEC3) }
+	// missing returns a name directly under above, which does not exist, that
+	// a record other than those for names covers.
+	missing := func(above string, names ...string) string {
+		for i := range 100 {
+			name := fmt.Sprintf("n%d.%s", i, above)
+			if !slices.ContainsFunc(names, func(n string) bool { return record(n).Hdr.Name == record(name).Hdr.Name }) {
+				return name
+			}
+		}
+		t.Fatalf("no name under %s has a record of its own", above)
+		return ""
+	}
+	gone := missing(zone, zone, "*.example.")
+	wild := missing("wild.example.", "wild.example.", "*.wild.example.")
+	nameError := func(d *denial) (bool, error) { return d.nameError(gone) }
+	wildNoData := func(d *denial) (bool, error) { return d.noData(wild, dns.TypeTXT) }
+	noCloser := func(d *denial) (bool, error) { return d.noCloser(wild, "wild.example.") }
+	noDS := func(d *denial) (bool, error) { return d.noData(gone, dns.TypeDS) }
+	unsigned := func(d *denial) (bool, error) { return false, d.unsignedDelegation(gone) }
+	nameErrorFrom := []string{zone, gone, "*.example."}
+	wildFrom := []string{"wild.example.", wild, "*.wild.example."}
+	for _, tc := range []struct {
+		what   string
+		prove  func(*denial) (bool, error)
+		from   []string
+		flags  []string
+		optOut bool
+		bogus  bool
+	}{
+		{"name error, none", nameError, nameErrorFrom, nil, false, false},
+		{"name error, the next closer name", nameError, nameErrorFrom, []string{gone}, true, false},
+		{"name error, the wildcard", nameError, nameErrorFrom, []string{"*.example."}, true, false},
+		{"name error, both", nameError, nameErrorFrom, []string{gone, "*.example."}, true, false},
+		{"name error, the closest encloser", nameError, nameErrorFrom, []string{zone}, false, false},
+		{"no data at a wildcard, none", wildNoData, wildFrom, nil, false, false},
+		{"no data at a wildcard, the next closer name", wildNoData, wildFrom, []string{wild}, true, false},
+		{"no data at a wildcard, the wildcard", wildNoData, wildFrom, []string{"*.wild.example."}, false, false},
+		{"a wildcard's answer, none", noCloser, []string{wild}, nil, false, false},
+		{"a wildcard's answer, the next closer name", noCloser, []string{wild}, []string{wild}, true, false},
+		{"no DS, the next closer name", noDS, []string{zone, gone}, []string{gone}, true, false},
+		{"no DS, the closest encloser", noDS, []string{zone, gone}, []string{zone}, false, true},
+		{"an unsigned delegation, the next closer name", unsigned, []string{zone, gone}, []string{gone}, false, false},
+		{"an unsigned delegation, the closest encloser", unsigned, []string{zone, gone}, []string{zone}, false, true},
+	} {
+		d := &denial{zone: zone, c: checks{st: &lookupState{ctx: t.Context()}}}
+		owners := map[string]bool{}
+		for _, name := range tc.from {
+			r := record(name)
+			owners[r.Hdr.Name] = true
+			if slices.Contains(tc.flags, name) {
+				r.Flags = nsec3OptOut
+			}
+			d.nsec3 = append(d.nsec3, r)
+		}
+		if len(owners) != len(tc.from) {
+			t.Fatalf("%s: two names of %v share a record", tc.what, tc.from)
+		}
+		var optOut bool
+		var err error
+		fips140.WithoutEnforcement(func() { optOut, err = tc.prove(d) })
+		if optOut != tc.optOut || errors.Is(err, ErrBogus) != tc.bogus || (err != nil) != tc.bogus {
+			t.Errorf("%s: opt-out %t with error %v, want %t and bogus %t", tc.what, optOut, err, tc.optOut, tc.bogus)
+		}
+	}
+}
+
+// Past the lookup's time no name is hashed and no signature is checked, and
+// the proof fails for the time, not as bogus.
+func TestDenialStopsAtTheTimeLimit(t *testing.T) {
+	const zone = "example."
+	k := newTestKey(t, zone, algByName(t, "Ed25519"))
+	z := newSignedZone(t, zone, []*testKey{k})
+	z.hashed = true
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 0, &LimitError{Limit: limitTime})
+	defer cancel()
+	st := &lookupState{ctx: ctx}
+	c := checks{st: st, at: time.Now()}
+	rrs := z.denialAt("new.example.")
+	for what, d := range map[string]*denial{
+		"hashing":    {zone: zone, c: c, nsec3: []*dns.NSEC3{rrs[0].(*dns.NSEC3)}},
+		"signatures": newDenial(&dns.Msg{Ns: rrs}, zone, []*dns.DNSKEY{k.dnskey}, c),
+	} {
+		var err error
+		fips140.WithoutEnforcement(func() { _, err = d.nameError("new.example.") })
+		var le *LimitError
+		if errors.Is(err, ErrBogus) || !errors.As(err, &le) || le.Limit != limitTime {
+			t.Errorf("%s: error %v, want the time limit", what, err)
+		}
+	}
+	if st.nsec3 != 0 || st.signatures != 0 {
+		t.Errorf("%d hash runs and %d signature checks past the time limit, want none", st.nsec3, st.signatures)
+	}
+}
+
 // NSEC3 records with parameters the resolver does not read, and records
 // expanded from a wildcard, are not taken.
 func TestNewDenialSkips(t *testing.T) {
@@ -164,7 +276,7 @@ func TestNewDenialSkips(t *testing.T) {
 		rr := z.denialAt("example.")[0].(*dns.NSEC3)
 		change(rr)
 		msg := &dns.Msg{Ns: z.signed([]dns.RR{rr}, rr.Hdr.Name)}
-		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{}, at: now}).nsec3)
+		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{ctx: t.Context()}, at: now}).nsec3)
 	}
 	if take(func(*dns.NSEC3) {}) != 1 {
 		t.Fatal("a good record was not taken")
@@ -179,7 +291,7 @@ func TestNewDenialSkips(t *testing.T) {
 		}
 	}
 	msg := &dns.Msg{Ns: z.signed(testRRs(t, "*.example. 300 IN NSEC example. A"), "x.example.")}
-	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{}, at: now}); len(d.nsec) != 0 || d.skipped == nil {
+	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{ctx: t.Context()}, at: now}); len(d.nsec) != 0 || d.skipped == nil {
 		t.Error("a record expanded from a wildcard was taken")
 	}
 }

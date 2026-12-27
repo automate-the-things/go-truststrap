@@ -11,4 +11,5 @@
   the caller names for a zone, and the caller may replace the keys while it
   runs. A policy lists the algorithms the answers for a name must carry. Limits
   on keys, key tag collisions, signature checks and NSEC3 work join the others,
-  and a lookup that reaches a limit names it.
+  and a lookup that reaches a limit names it. The time limit covers the
+  validation too.
