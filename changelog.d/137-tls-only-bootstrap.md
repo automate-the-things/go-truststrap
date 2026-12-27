@@ -25,7 +25,8 @@
   or use `spkipin.NewMutualDialer` and `NewMutualServerTLSConfig`. On the command
   line, use `serve --client-pin`, and `--client-cert` with `--client-key` on `fetch`
   and `spki fetch`. An empty value, or only one of the two client flags, is an
-  error. A client refuses a server that
+  error, and so is a certificate or key file with a PEM block that is cut off, or
+  with a second private key. A client refuses a server that
   does not ask for its certificate, with `spkipin.ErrClientCertificateNotRequested`
   in Go and a `ClientCertificateNotRequestedException` in Kotlin.
 - **`spkipin.Exporter`**: the `tls-exporter` channel binding of a session

@@ -60,20 +60,23 @@ class ClientIdentity(val certificateChain: List<X509Certificate>, val privateKey
     companion object {
         /**
          * Reads an identity from PEM text: one or more certificates, and one
-         * unencrypted PKCS#8 private key (`BEGIN PRIVATE KEY`).
+         * unencrypted PKCS#8 private key (`BEGIN PRIVATE KEY`). Text around
+         * the PEM blocks is ignored.
          *
-         * @throws ConfigException If either text cannot be read.
+         * @throws ConfigException If either text cannot be read, holds a PEM
+         * block that is cut off or damaged, or has more than one private key.
          */
         fun fromPem(certificatePem: String, privateKeyPem: String): ClientIdentity {
             try {
-                val chain = CertificateFactory.getInstance("X.509")
-                    .generateCertificates(ByteArrayInputStream(certificatePem.toByteArray(Charsets.UTF_8)))
-                    .map { it as X509Certificate }
+                val chain = pemBlocks(certificatePem, CERTIFICATE_LABEL).map { certificate(it) }
                 if (chain.isEmpty()) {
                     throw ConfigException("the client certificate PEM holds no certificate")
                 }
-                val der = pemBlock(privateKeyPem, PKCS8_LABEL)
-                    ?: throw ConfigException("the client key PEM holds no PKCS#8 private key")
+                val keys = pemBlocks(privateKeyPem, PKCS8_LABEL)
+                if (keys.size != 1) {
+                    throw ConfigException("the client key PEM holds ${keys.size} PKCS#8 private keys, want one")
+                }
+                val der = Base64.getDecoder().decode(keys[0])
                 try {
                     val key = KeyFactory.getInstance(chain[0].publicKey.algorithm)
                         .generatePrivate(PKCS8EncodedKeySpec(der))
@@ -89,15 +92,60 @@ class ClientIdentity(val certificateChain: List<X509Certificate>, val privateKey
         }
 
         private const val PKCS8_LABEL = "PRIVATE KEY"
+        private const val CERTIFICATE_LABEL = "CERTIFICATE"
+        private const val PEM_BEGIN = "-----BEGIN "
+        private const val PEM_END = "-----END "
+        private const val PEM_DASHES = "-----"
 
-        /** Decodes the first PEM block of [text] with this [label], or returns null. */
-        private fun pemBlock(text: String, label: String): ByteArray? {
-            val header = "-----BEGIN $label-----"
-            val begin = text.indexOf(header)
-            val end = text.indexOf("-----END $label-----")
-            if (begin < 0 || end < begin) return null
-            return Base64.getMimeDecoder().decode(text.substring(begin + header.length, end))
+        /** Parses one certificate from Base64. Bytes after the certificate are an error. */
+        private fun certificate(base64: String): X509Certificate {
+            val der = Base64.getDecoder().decode(base64)
+            val parsed = CertificateFactory.getInstance("X.509")
+                .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+            if (!parsed.encoded.contentEquals(der)) {
+                throw ConfigException("a client certificate PEM block holds more than a certificate")
+            }
+            return parsed
         }
+
+        /**
+         * Returns the Base64 text of each PEM block of [text] with this [label].
+         * A block of any label that is not whole is an error.
+         */
+        private fun pemBlocks(text: String, label: String): List<String> {
+            val found = mutableListOf<String>()
+            val body = StringBuilder()
+            var open: String? = null
+            var last = ""
+            for (line in text.lineSequence().map { it.trimEnd() }) {
+                last = line
+                val current = open
+                if (current == null) {
+                    open = beginLabel(line)
+                } else if (line == PEM_END + current + PEM_DASHES) {
+                    if (current == label) found += body.toString()
+                    body.setLength(0)
+                    open = null
+                } else {
+                    // Blocks with another label are not decoded, so another
+                    // marker inside a block is looked for here.
+                    if (PEM_DASHES in line) throw brokenPem()
+                    body.append(line)
+                }
+            }
+            if (open != null || (last.isNotEmpty() && PEM_BEGIN.startsWith(last))) throw brokenPem()
+            return found
+        }
+
+        /** Returns the label if [line] begins a block, and null if it is text. */
+        private fun beginLabel(line: String): String? {
+            if (PEM_BEGIN !in line && PEM_END !in line) return null
+            val label = line.removePrefix(PEM_BEGIN).removeSuffix(PEM_DASHES)
+            if (label.isEmpty() || PEM_DASHES in label || line != PEM_BEGIN + label + PEM_DASHES) throw brokenPem()
+            return label
+        }
+
+        private fun brokenPem() = ConfigException("the client identity PEM has a block that is cut off or damaged")
     }
 }
 

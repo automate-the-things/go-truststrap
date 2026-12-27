@@ -289,8 +289,8 @@ priority, so `journalctl -p err` does not select its errors.
 | `serve: --bundle-file is required` | The flag is missing or empty. |
 | `serve: bundle file not found` | The path does not exist for the server process. In Docker, check the mount. |
 | `serve: bundle file cannot be served` | The file cannot be read, holds no certificate, holds a malformed one or a PEM block that is cut off, or is over 1 MiB. |
-| `certificate load failed` | The certificate file is missing while the key file exists, cannot be read, or does not belong to the key. |
-| `key load failed` | The key file is missing while the certificate file exists, cannot be read, or is not a PEM PKCS#8 private key. |
+| `certificate load failed` | The certificate file is missing while the key file exists, cannot be read, holds a PEM block that is cut off or damaged, or does not belong to the key. |
+| `key load failed` | The key file is missing while the certificate file exists, cannot be read, is not a PEM PKCS#8 private key, holds a PEM block that is cut off or damaged, or holds more than one private key. |
 | `serve: key generation failed` | Neither file exists and the service user cannot create them in that directory. |
 | `config: read failed` | The file named by `--config` is missing, or a configuration file cannot be read or does not parse. If `/etc/truststrap` holds `truststrap.env` but no `truststrap.yaml`, `serve` reads `truststrap.env` as YAML and fails; see [Installation](#installation). |
 | `serve: server start failed` | The address cannot be bound, or `--max-connections` is above 10000. |
