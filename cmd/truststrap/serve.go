@@ -41,6 +41,10 @@ var (
 	// is not the certificate of its key.
 	ErrCertificateLoad = errors.New("certificate load failed")
 
+	// ErrIdentityBusy is returned when another start on the same certificate and
+	// key files does not finish.
+	ErrIdentityBusy = errors.New("serve: another start is using the certificate and key files")
+
 	// ErrServerStart is returned when the bootstrap server fails to start.
 	ErrServerStart = errors.New("serve: server start failed")
 
@@ -163,10 +167,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	listenAddr := resolveListenAddr(serveListenAddr, cmd.Flags().Changed(flagListen), v)
 
-	id, err := prepareIdentity(serveCertFile, serveKeyFile)
+	id, err := prepareIdentity(sigCtx, serveCertFile, serveKeyFile)
 	if err != nil {
 		return err
 	}
+	defer id.unlock()
 	// Destroying the key unmaps its locked pages, so it must not happen while
 	// a connection could still be signing with it. Everything up to a graceful
 	// stop is safe; the shutdown path below decides the rest.

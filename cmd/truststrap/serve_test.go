@@ -57,7 +57,7 @@ func serveFixture(t *testing.T) string {
 // startIdentity loads or makes the identity and gives it its files, as serve
 // does. The caller must Destroy the key.
 func startIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
-	id, err := prepareIdentity(certFile, keyFile)
+	id, err := prepareIdentity(context.Background(), certFile, keyFile)
 	if err != nil {
 		return tls.Certificate{}, nil, err
 	}
