@@ -168,13 +168,18 @@ func NewDANEBootstrapper(cfg *DANEConfig) (*DANEBootstrapper, error) {
 	}, nil
 }
 
-// FetchCABundle retrieves the CA bundle via DANE-verified HTTPS. It performs
-// TLSA record lookup, fetches the CA bundle over an HTTPS connection whose
-// serving certificate chain is verified against the TLSA records (DANE
+// FetchCABundle retrieves the CA bundle via DANE-verified HTTPS. A server URL
+// that is not https fails before the DNS query. It performs TLSA record lookup,
+// fetches the CA bundle over an HTTPS connection whose serving certificate chain is verified against the TLSA records (DANE
 // replaces CA-based trust for the transport), and then verifies the bundle
 // itself against the DANE-TA records. At least one CA certificate in the
 // bundle must match a DANE-TA (Usage=2) TLSA record.
 func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleRequest) (*CABundleResponse, error) {
+	// The URL is checked before anything is sent, the DNS query included.
+	bundleURL := b.serverURL + b.bundlePath
+	if err := spkipin.CheckServerURL(bundleURL); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+	}
 	if b.resolver == nil {
 		return nil, fmt.Errorf("%w: no TLSA resolver configured", ErrDNSLookupFailed)
 	}
@@ -211,8 +216,6 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 		TLSClientConfig: tlsCfg,
 	}, b.connectTO)
 	defer httpClient.CloseIdleConnections()
-
-	bundleURL := b.serverURL + b.bundlePath
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, bundleURL, nil)
 	if err != nil {

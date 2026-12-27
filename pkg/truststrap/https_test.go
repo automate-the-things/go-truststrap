@@ -4,6 +4,7 @@
 package truststrap
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +15,20 @@ import (
 	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
+// countingResolver counts the TLSA lookups.
+type countingResolver struct {
+	TLSAResolver
+	calls atomic.Int32
+}
+
+func (r *countingResolver) LookupTLSA(ctx context.Context, hostname string, port uint16) ([]*dane.TLSARecord, error) {
+	r.calls.Add(1)
+	return r.TLSAResolver.LookupTLSA(ctx, hostname, port)
+}
+
 // Every method that fetches over the network refuses an http URL and any
 // redirect, and neither the plaintext server nor a destination sees a request.
+// An http URL is refused before the DNS lookup.
 func TestBootstrappers_RefusePlaintextAndRedirects(t *testing.T) {
 	bundle := newTestCertBundle(t)
 	var requests atomic.Int32
@@ -43,6 +56,7 @@ func TestBootstrappers_RefusePlaintextAndRedirects(t *testing.T) {
 	trustedTarget := httptest.NewTLSServer(count)
 	defer trustedTarget.Close()
 	pin := spkiPinForServerCert(t, secure.server)
+	resolver := &countingResolver{TLSAResolver: &mockTLSAResolver{records: []*dane.TLSARecord{secure.tlsaRecord()}}}
 
 	methods := map[string]struct {
 		secureURL string
@@ -56,10 +70,14 @@ func TestBootstrappers_RefusePlaintextAndRedirects(t *testing.T) {
 			return NewSPKIBootstrapper(&SPKIConfig{ServerURL: url, SPKIPinSHA256: pin})
 		}},
 		"dane": {secure.server.URL, secureTarget.URL, func(url string) (Bootstrapper, error) {
-			return NewDANEBootstrapper(&DANEConfig{
-				ServerURL: url,
-				Resolver:  &mockTLSAResolver{records: []*dane.TLSARecord{secure.tlsaRecord()}},
-			})
+			return NewDANEBootstrapper(&DANEConfig{ServerURL: url, Resolver: resolver})
+		}},
+		"dane without DNS": {secure.server.URL, secureTarget.URL, func(url string) (Bootstrapper, error) {
+			cfg := &DANEConfig{ServerURL: url, Resolver: resolver}
+			if url == plaintext.URL {
+				cfg.Resolver = nil
+			}
+			return NewDANEBootstrapper(cfg)
 		}},
 		"tofu": {secure.server.URL, secureTarget.URL, func(url string) (Bootstrapper, error) {
 			return NewTOFUBootstrapper(&TOFUConfig{ServerURL: url, PinStore: NewMemoryPinStore()})
@@ -87,7 +105,27 @@ func TestBootstrappers_RefusePlaintextAndRedirects(t *testing.T) {
 				if n := requests.Swap(0); n != 0 {
 					t.Errorf("the other server got %d requests, want 0", n)
 				}
+				if n := resolver.calls.Swap(0); n != 0 && errors.Is(tc.want, spkipin.ErrInsecureURL) {
+					t.Errorf("the resolver got %d calls, want 0", n)
+				}
 			})
+		}
+	}
+}
+
+// A server URL that no request can be sent to costs no DNS lookup.
+func TestDANEBootstrapper_ChecksTheURLBeforeTheLookup(t *testing.T) {
+	for _, url := range []string{"http://kms.example.com", "kms.example.com:8443", "//kms.example.com", "https://", "https:///x", "https://:8443", "https://kms.example.com:8443 "} {
+		resolver := &countingResolver{TLSAResolver: &mockTLSAResolver{err: errors.New("no DNS")}}
+		bs, err := NewDANEBootstrapper(&DANEConfig{ServerURL: url, Hostname: "kms.example.com", Port: 8443, Resolver: resolver})
+		if err != nil {
+			t.Fatalf("NewDANEBootstrapper(%q) error = %v", url, err)
+		}
+		if _, err = bs.FetchCABundle(t.Context(), nil); !errors.Is(err, ErrFetchFailed) {
+			t.Errorf("%q: error = %v, want %v", url, err, ErrFetchFailed)
+		}
+		if n := resolver.calls.Load(); n != 0 {
+			t.Errorf("%q: the resolver got %d calls, want 0", url, n)
 		}
 	}
 }

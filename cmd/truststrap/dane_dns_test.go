@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ type testInfra struct {
 	dnsServer  *dns.Server
 	httpServer *http.Server
 	listener   net.Listener
+	dnsQueries *atomic.Int32
 }
 
 // setupTestInfra creates a self-signed cert, starts a local DNS server that
@@ -127,7 +129,9 @@ func setupTestInfra(t *testing.T, options ...func(*tls.Config, *http.Server)) *t
 	require.NoError(t, err)
 
 	dnsAddr := dnsListener.LocalAddr().String()
+	dnsQueries := new(atomic.Int32)
 	dnsHandler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		dnsQueries.Add(1)
 		m := new(dns.Msg)
 		m.SetReply(r)
 		m.Authoritative = true
@@ -173,6 +177,7 @@ func setupTestInfra(t *testing.T, options ...func(*tls.Config, *http.Server)) *t
 		dnsServer:  dnsServer,
 		httpServer: httpServer,
 		listener:   tlsListener,
+		dnsQueries: dnsQueries,
 	}
 }
 

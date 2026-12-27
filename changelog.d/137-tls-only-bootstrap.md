@@ -47,8 +47,8 @@
 - **TLS 1.3 only** (#137). Every method of the Go library, the CLI and the Kotlin
   SDK refuses a server that offers an older version.
 - **HTTPS only** (#137). A fetch by any network method fails with
-  `spkipin.ErrInsecureURL`, before anything is sent, if the server URL is not
-  `https`. `spkipin.NewHTTPSClient` gives your own fetches the same rule.
+  `spkipin.ErrInsecureURL`, before anything is sent, a DNS query included, if
+  the server URL is not `https`. `spkipin.NewHTTPSClient` gives your own fetches the same rule.
 - **A fetch that ends closes the connection it was making** (#137), whether the
   server stalls in the handshake or a proxy does. The connect and the handshake
   have a limit in every network method.

@@ -179,10 +179,28 @@ func buildMethodMap(opts fetchOptions) map[string]fetchMethod {
 	return methods
 }
 
+// daneServerURL returns the URL a DANE fetch goes to: serverURL, or the one of
+// hostname and port if serverURL is empty. It refuses a URL that is not https,
+// so that the caller finds out before the DNS query.
+func daneServerURL(serverURL, hostname string, port int) (string, error) {
+	if serverURL == "" {
+		serverURL = fmt.Sprintf("https://%s:%d", hostname, port)
+	}
+	if err := spkipin.CheckServerURL(serverURL); err != nil {
+		return "", commandWrap("daneServerURL", ErrFetchFailed, err)
+	}
+	return serverURL, nil
+}
+
 // fetchDANE retrieves a CA bundle after DANE/TLSA verification. It resolves
 // TLSA records, connects to the server, verifies the TLS certificate against
 // the TLSA records, and returns the CA bundle from the bootstrap endpoint.
 func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dnsServer string) ([]byte, error) {
+	serverURL, err := daneServerURL(serverURL, hostname, int(port))
+	if err != nil {
+		return nil, err
+	}
+
 	resolverCfg := &dane.ResolverConfig{
 		Server: dnsServer,
 	}
@@ -200,10 +218,6 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 	}
 
 	slog.Debug("resolved TLSA records", "count", len(records))
-
-	if serverURL == "" {
-		serverURL = fmt.Sprintf("https://%s:%d", hostname, port)
-	}
 
 	// Connect with a TLS config whose sole verifier is DANE/TLSA validation
 	// of the presented chain (RFC 7671).

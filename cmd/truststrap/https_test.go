@@ -18,7 +18,8 @@ import (
 )
 
 // Every fetch command refuses an http URL and any redirect, and neither the
-// plaintext server nor a destination sees a request.
+// plaintext server nor a destination sees a request. An http URL is refused
+// before the DNS lookup.
 func TestFetch_RefusesPlaintextAndRedirects(t *testing.T) {
 	var requests atomic.Int32
 	count := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -77,8 +78,12 @@ func TestFetch_RefusesPlaintextAndRedirects(t *testing.T) {
 		} {
 			t.Run(name+"/"+from, func(t *testing.T) {
 				target.Store(tc.target)
+				infra.dnsQueries.Store(0)
 				err := method.fetch(t.Context(), tc.url)
 				require.Zero(t, requests.Swap(0), "the other server was asked")
+				if tc.want == spkipin.ErrInsecureURL {
+					require.Zero(t, infra.dnsQueries.Load(), "the DNS server was asked")
+				}
 				require.ErrorIs(t, err, ErrFetchFailed)
 				require.ErrorIs(t, err, tc.want)
 			})
