@@ -33,9 +33,10 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
-// TestTheTrackedTreeIsPubliclyReleasable is the gate itself. It runs on every
-// `make test` pass because that target runs `go test ./...`, so a lab value
-// cannot reach main without somebody reading this failure first.
+// TestTheTrackedTreeIsPubliclyReleasable is the check of the gate that reads the
+// tracked files line by line. `make test` runs it with every other test. It fails
+// with a report of the lines that match a pattern of the file PatternsEnv names;
+// with no such file there are no patterns, and it finds nothing.
 func TestTheTrackedTreeIsPubliclyReleasable(t *testing.T) {
 	root := repoRoot(t)
 	findings, err := ScanRepo(root)
@@ -52,8 +53,9 @@ func TestTheTrackedTreeIsPubliclyReleasable(t *testing.T) {
 	}
 }
 
-// TestTheTrackedTreeCarriesNoForbiddenFile is the other half of the gate: the
-// files that must not be tracked whatever they contain.
+// TestTheTrackedTreeCarriesNoForbiddenFile is the other half of the gate, which
+// checks file by file: names that must not be tracked, shell scripts whatever
+// their name, and binary or oversize files with no entry in ExemptFile.
 func TestTheTrackedTreeCarriesNoForbiddenFile(t *testing.T) {
 	root := repoRoot(t)
 	files, err := TrackedFiles(root)
@@ -90,8 +92,9 @@ func TestTheTrackedTreeCarriesNoForbiddenFile(t *testing.T) {
 
 // TestThePlantedViolationIsCaught proves the gate above can fail. A gate nobody
 // has seen fail is indistinguishable from a gate that does not run: this writes
-// one of each class into a copy of the tree's own layout and asserts all three
-// come back, then asserts the same values pass once waived.
+// a value of each class this package names into a temporary tree and asserts that
+// all three come back and that the report names each file. It then asserts that a
+// hostname with a waiver on its line is accepted.
 func TestThePlantedViolationIsCaught(t *testing.T) {
 	useTestPatterns(t)
 	planted := map[string]string{
@@ -130,8 +133,8 @@ func TestThePlantedViolationIsCaught(t *testing.T) {
 		}
 	}
 
-	// The same values, waived in place, are accepted -- which is what makes
-	// the gate usable for the cases where the value is the point.
+	// A value waived in place is accepted -- which is what makes the gate
+	// usable for the cases where the value is the point.
 	waived := map[string]string{
 		"docs/guide.md": "Deploy it on gpu-01 <!-- lab-string-ok: measurement provenance -->\n",
 	}
@@ -145,8 +148,9 @@ func TestThePlantedViolationIsCaught(t *testing.T) {
 	}
 }
 
-// TestThePlantedForbiddenFileIsCaught proves the forbidden-file half can fail,
-// with one file of each kind the #75 ruling removed.
+// TestThePlantedForbiddenFileIsCaught proves the check of file names can fail,
+// with at least one name for each rule in DefaultForbidden. Names that no rule
+// covers, some of them close to a forbidden one, must not be reported.
 func TestThePlantedForbiddenFileIsCaught(t *testing.T) {
 	planted := []string{
 		"CLAUDE.md",
@@ -210,11 +214,13 @@ func TestForbiddenFiles_RefusesAnUnusableRule(t *testing.T) {
 	}
 }
 
-// TestTheGateWouldHaveCaughtIssue75 pins the shapes the #75 audit found,
-// each in the kind of file it was found in. If a future change to the
-// patterns stops matching any of these, the gate has stopped doing the job it
-// was written for.
-func TestTheGateWouldHaveCaughtIssue75(t *testing.T) {
+// TestTheGateCatchesALabValueInEachKindOfFile plants an address, a hostname or a
+// home path in the kinds of file that tend to carry one: a CI workflow, a linter
+// configuration, a script's usage text and agent configuration. Each must be
+// reported with its class under DefaultAllowList. The patterns are the neutral
+// ones of testPatternsFile, so this checks the scan and the allow-list, not the
+// patterns file in use.
+func TestTheGateCatchesALabValueInEachKindOfFile(t *testing.T) {
 	useTestPatterns(t)
 	cases := []struct {
 		name    string
@@ -277,8 +283,10 @@ func TestTheGateWouldHaveCaughtIssue75(t *testing.T) {
 	}
 }
 
-// TestThePlantedShellScriptIsCaught proves the shebang half can fail, on the
-// two scripts the first #75 pass missed because neither ends in .sh.
+// TestThePlantedShellScriptIsCaught proves the check of the `#!` line can fail,
+// on scripts that the name rules miss because none has a shell extension. Files
+// whose first line names no shell, a symlink to a script and a listed file that
+// is absent must not be reported.
 func TestThePlantedShellScriptIsCaught(t *testing.T) {
 	planted := map[string]string{
 		"init/truststrap.rc": "#!/bin/sh\n# SysV init script\n",

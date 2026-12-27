@@ -266,9 +266,9 @@ func TestScan_AFileDeletedFromTheWorkingTreeIsSkipped(t *testing.T) {
 	}
 }
 
-// Regression for the round-3 review of #75: a tracked blob whose metadata names
-// the fleet passed the gate because anything with a NUL near its start was
-// skipped as binary.
+// A file with a NUL byte near its start is scanned like any other, because the
+// metadata of a tracked binary file can name a private machine. The excerpt
+// must not carry the raw NUL.
 func TestScan_ABinaryFileIsScanned(t *testing.T) {
 	useTestPatterns(t)
 	addr := "198.51.100.51"
@@ -314,9 +314,9 @@ func TestScan_ReadsASymlinkTarget(t *testing.T) {
 	}
 }
 
-// Regression for the round-3 review of #75: a file over the old 32 MiB read cap
-// was skipped unscanned. The value sits past that cap, on a single line far
-// longer than any window, so only a streaming scan reaches it.
+// A file is scanned to its end whatever its size. The value sits after 33 MiB of
+// padding, on a single line far longer than any window, and must be reported
+// once, on line 1, with an excerpt that is bounded and still shows it.
 func TestScan_AFileLargerThanAnyBufferIsScannedToItsEnd(t *testing.T) {
 	useTestPatterns(t)
 	root := t.TempDir()
@@ -610,14 +610,13 @@ func TestTrackedFiles_ListsTheIndexAndRefusesADirectoryWithNoIndex(t *testing.T)
 	}
 }
 
-// TestPatterns_EveryNeedleIsImpliedByItsExpr pins the sieve's invariant: a
-// pattern whose Needle its own matches do not contain would be skipped for every
-// file in the tree, and the gate would pass while seeing nothing.
+// TestPatterns_EveryNeedleIsImpliedByItsExpr pins the sieve's invariant on the
+// test patterns: every match of a pattern contains its Needle. Text that holds no
+// needle is never searched, so a match without its needle could be missed.
 func TestPatterns_EveryNeedleIsImpliedByItsExpr(t *testing.T) {
 	useTestPatterns(t)
 	// Strings each test pattern is known to match, keyed by the pattern's
-	// index in testPatternsFile. Subtests are named by index and class, never
-	// by expression, so a real patterns file never reaches a test log.
+	// index in testPatternsFile. Subtests are named by index and class.
 	samples := map[int][]string{
 		0: {"198.51.100.91", "at 198.51.100.51:8443"},
 		1: {"runner node-2", "NODE-01"},
@@ -683,8 +682,9 @@ func TestScan_AFileWhoseEveryClassIsAllowedIsNeverRead(t *testing.T) {
 		Reason:  "a tree this repository does not author and does not publish edits to",
 	}}
 
-	// The file does not exist: reaching the filesystem at all would be a
-	// ReadError, so a clean result proves the shortcut skipped it.
+	// The file does not exist, and Scan skips an absent file without an
+	// error, so this checks only that the call gives no finding and no error.
+	// TestLoadPatterns_TakesTheFilesClassSet shows that such a file is not read.
 	findings, err := Scan(t.TempDir(), []string{"vendored/thing.js"}, rules)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)

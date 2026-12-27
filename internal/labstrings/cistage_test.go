@@ -66,12 +66,15 @@ func stagingScript(t *testing.T) string {
 	return script + "\n"
 }
 
-// TestCIStagingStep_GuardsTheEmptySecret answers Codex round 4 on #109: the
-// ci.yml step that stages the labstrings patterns file had no test of its
-// empty-secret guard. The script is read out of the workflow, not copied, so
-// a change to the step is tested as it ships, and it runs the way GitHub
-// Actions runs a `run:` step, with nothing of this process's environment but
-// PATH.
+// TestCIStagingStep_GuardsTheEmptySecret runs the ci.yml step that stages the
+// labstrings patterns file. With an empty secret the step must fail on a push to
+// main, and pass without staging a file on any other event or branch. With the
+// secret set it must write the file with mode 0600, name it in GITHUB_ENV and
+// never print the secret.
+//
+// The script is read out of the workflow, not copied, so a change to the step is
+// tested as it ships. It runs with the options GitHub Actions gives bash for
+// `shell: bash`, and with nothing of this process's environment but PATH.
 func TestCIStagingStep_GuardsTheEmptySecret(t *testing.T) {
 	script := stagingScript(t)
 	bash, err := exec.LookPath("bash")
