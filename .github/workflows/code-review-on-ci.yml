@@ -70,6 +70,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       API: ${{ github.api_url }}/repos/${{ github.repository }}
       GUARD_STEP: Check the container, the request, the head and any standing verdict
+      # LOCAL: the final gate also waits for CI Gate, on a change exempt from review.
+      GATE_STEP: Require a Codex approval of the head, or a no-review change
       RERUN_WAIT: 1800
       RERUN_MAX_ATTEMPT: 5
       POLL: 30
@@ -91,6 +93,33 @@ jobs:
                    | max_by(.id) | if . == null then "none" elif .status != "completed" then "pending"
                      elif .conclusion == "success" then "success" else "failure" end'
           }
+          # LOCAL: decide_gate, as decide, for the final gate step. The guard
+          # exempts a change that needs no review, so only this step waits for
+          # CI Gate then: it fails with `[ci-gate]`, or under REVIEW_GATE=status
+          # ends green with the notice `review-round outcome=gate-pending`.
+          decide_gate() {
+            local js ts tc rs ra again
+            js=$(jq -r '.status // "none"' "$1")
+            ts=$(jq -r --arg g "$GATE_STEP" '[.steps[]? | select(.name == $g)][0].status // "none"' "$1")
+            tc=$(jq -r --arg g "$GATE_STEP" '[.steps[]? | select(.name == $g)][0].conclusion // "none"' "$1")
+            rs=$(jq -r '.status // "none"' "$3")
+            ra=$(jq -r '.run_attempt // 1' "$3")
+            case "$ts:$tc" in
+              in_progress:*) echo wait; return 0 ;;
+              completed:failure) again=rerun ;;
+              completed:success) again=rerun-all ;;
+              # Skipped, or not reached yet: it reads the (green) gate itself.
+              *) echo 'done'; return 0 ;;
+            esac
+            # The annotations are complete once the job is.
+            [ "$js" = completed ] || { echo wait; return 0; }
+            if ! grep -qF '[ci-gate]' "$2" ||
+               { [ "$again" = rerun-all ] && ! grep -qF 'review-round outcome=gate-pending' "$2"; }; then
+              echo 'done'; return 0
+            fi
+            [ "$rs" = completed ] || { echo wait; return 0; }
+            if [ "$ra" -ge "$RERUN_MAX_ATTEMPT" ]; then echo capped; else echo "$again"; fi
+          }
           # decide job.json annotations.txt run.json -> done, wait, rerun or capped
           decide() {
             local js gs gc rs ra
@@ -110,6 +139,8 @@ jobs:
               if [ "$ra" -ge "$RERUN_MAX_ATTEMPT" ]; then echo capped; else echo rerun-all; fi
               return 0
             fi
+            # LOCAL: a guard that succeeded leaves CI Gate to the final gate.
+            if [ "$gc" = success ]; then decide_gate "$@"; return 0; fi
             if [ "$gc" != failure ] || ! grep -qF '[ci-gate]' "$2"; then echo 'done'; return 0; fi
             [ "$rs" = completed ] || { echo wait; return 0; }
             if [ "$ra" -ge "$RERUN_MAX_ATTEMPT" ]; then echo capped; else echo rerun; fi
@@ -146,6 +177,22 @@ jobs:
                 d=$(decide "$W/job.json" "$W/ann.txt" "$W/run.json")
                 [ "$d" = 'done' ] || break
               done
+              # LOCAL: no guard waits. Then the runs whose final gate has a job
+              # of its own (no codex job ran), newest first in the same way.
+              if [ "$d" = 'done' ]; then
+                for (( i = 0; i < n; i++ )); do
+                  jq --argjson i "$i" '.[$i]' "$W/runs.json" > "$W/run.json"
+                  id=$(jq -r '.id' "$W/run.json")
+                  gha "/actions/runs/$id/jobs?filter=latest&per_page=100" |
+                    jq --arg g "$GUARD_STEP" --arg t "$GATE_STEP" '[.jobs[]? | select(any(.steps[]?; .name == $t)
+                      and (any(.steps[]?; .name == $g) | not))][0] // {}' > "$W/job.json"
+                  job=$(jq -r '.id // empty' "$W/job.json")
+                  [ -n "$job" ] || continue
+                  gha "/check-runs/$job/annotations?per_page=100" | jq -r '.[]?.message // empty' > "$W/ann.txt"
+                  d=$(decide_gate "$W/job.json" "$W/ann.txt" "$W/run.json")
+                  [ "$d" = 'done' ] || break
+                done
+              fi
               case "$d" in
                 rerun)
                   curl -fsS -X POST -H @"$HDR" -H 'Accept: application/vnd.github+json' \
