@@ -5,9 +5,9 @@
 
 package main
 
-// syncDir does nothing on Windows. Flushing an entry to disk goes through
-// FlushFileBuffers, which requires a handle opened with write access, and
-// Windows does not grant write access to a directory handle -- there is no
-// supported way to sync a directory. Durability of the rename is left to
-// MoveFileEx and the filesystem's own metadata journaling.
+// syncDir does nothing on Windows. Flushing to disk goes through
+// FlushFileBuffers, which requires a handle with write access, and os.Open
+// opens a directory for reading only. os.Rename calls MoveFileEx without
+// MOVEFILE_WRITE_THROUGH, so a nil error here does not mean that the rename is
+// on disk: a crash soon after it can still undo it.
 func syncDir(string) error { return nil }

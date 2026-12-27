@@ -20,10 +20,11 @@ func run() int {
 	// allocate against it. Installation is one-shot, so this is the first thing
 	// this binary does (see lockedmemory.go).
 	//
-	// A failure is not fatal and is not silent: go-enclave's lazy default is
-	// the discovered RLIMIT_MEMLOCK itself, so the process stays bounded by the
-	// kernel's figure -- it simply loses the headroom this binary would have
-	// left for locked memory taken outside the allocator.
+	// A failure is logged and is not fatal, because some commands need no
+	// locked memory. go-enclave then installs its own default on first use. Its
+	// budget is the discovered RLIMIT_MEMLOCK, without the headroom this binary
+	// leaves for locked memory taken outside the allocator. If the limit is zero
+	// or cannot be read, the commands that need locked memory fail.
 	if err := installLockedMemoryBudget(); err != nil {
 		slog.Warn("could not install a locked-memory budget; falling back to the discovered RLIMIT_MEMLOCK",
 			"error", err)
