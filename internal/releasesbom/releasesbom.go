@@ -1,11 +1,11 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package releasesbom is the release gate on SBOMs (#126): it refuses a release
 // directory in which an artifact has no CycloneDX SBOM, or has one that does not
-// describe it. `make sbom` and `make sbom-image` write the SBOMs; release.yml
-// runs this check, through internal/cmd/release-sbom-check, before it computes
-// the checksums and publishes.
+// describe it. `make sbom` and `make sbom-image` write the SBOMs.
+// internal/cmd/release-sbom-check runs this check from the command line. It
+// belongs before the checksums are computed, so that they cover the SBOMs.
 package releasesbom
 
 import (

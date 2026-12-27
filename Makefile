@@ -829,9 +829,9 @@ release-binaries: ## Build release binaries for all platforms
 
 # ---- release SBOMs (#126) ----
 #
-# release.yml calls these two targets, and `make test-sbom` and
-# `make test-sbom-image` run them on real artifacts and check the result with
-# the release gate (internal/releasesbom). docs/sbom/user.md names the files.
+# `make sbom` and `make sbom-image` are the recipes a release uses. `make
+# test-sbom` and `make test-sbom-image` run them on real artifacts and check the
+# result with the release gate (internal/releasesbom). docs/sbom/user.md names the files.
 #
 # The binary's version is given with its "v": the generator looks the module up
 # under it, and a Go module version has one. The module's own version comes from
