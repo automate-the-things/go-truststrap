@@ -225,6 +225,12 @@ Most schemes are randomized, so a new signature gives other bytes. To compare by
 
 ## Tests
 
-`exportedauth_test.go` covers each refusal on `crypto/tls` connections. `vectors_test.go` reads the vectors and computes them a second time without the package's code. `fuzz_test.go` covers the two parsers of messages from the peer.
+In `pkg/exportedauth`:
+
+- `exportedauth_test.go` covers a proof with every scheme that the build supports, in both roles, and each error of the package. Most of its tests use `crypto/tls` connections.
+- `errors_test.go` covers the order of the checks, the limits that this page states as numbers, and the errors that need a special state, such as a connection at `MaxContexts`.
+- `example_test.go` has the examples of the Go documentation, which `go test` runs: a server proves a second name, a client proves its certificate after the handshake, and a server declines.
+- `vectors_test.go` checks that the package makes and accepts the messages of the vectors, and computes these messages a second time without the package's code, with the recorded signatures.
+- `fuzz_test.go` covers the two parsers of messages from the peer.
 
 In `sdk/kotlin`, `ExportedAuthTest.kt` covers the refusals, `ExportedAuthConnectionTest.kt` the exporter of the platform, and `VectorsTest.kt` reads the shared vectors. `make test-sdk-kotlin` runs them. The JDK has no Android exporter, so a stand-in with the same methods takes its place: **the SDK has not been run on an Android device.**
