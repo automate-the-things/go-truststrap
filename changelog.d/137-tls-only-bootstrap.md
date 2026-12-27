@@ -18,7 +18,8 @@
 
 - **`pkg/bootstrapserver`**: a server for the CA bundle over TLS 1.3, and its HTTP
   handler for a program that has its own TLS server (#137). It serves clients that
-  verify it by a pin, by a DANE record or by their trust store.
+  verify it by a pin, by a DANE record or by their trust store. It does not serve
+  a bundle file in part: a PEM block that is cut off or damaged is an error.
 - **Two-sided SPKI pinning** (#137): each side presents a certificate and checks
   the other side's key inside the handshake. In Go, set `SPKIConfig.Certificate`,
   or use `spkipin.NewMutualDialer` and `NewMutualServerTLSConfig`. On the command

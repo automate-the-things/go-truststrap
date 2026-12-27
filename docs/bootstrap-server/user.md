@@ -288,7 +288,7 @@ priority, so `journalctl -p err` does not select its errors.
 |--------------------|-------|
 | `serve: --bundle-file is required` | The flag is missing or empty. |
 | `serve: bundle file not found` | The path does not exist for the server process. In Docker, check the mount. |
-| `serve: bundle file cannot be served` | The file cannot be read, holds no certificate, holds a malformed one, or is over 1 MiB. |
+| `serve: bundle file cannot be served` | The file cannot be read, holds no certificate, holds a malformed one or a PEM block that is cut off, or is over 1 MiB. |
 | `certificate load failed` | The certificate file is missing while the key file exists, cannot be read, or does not belong to the key. |
 | `key load failed` | The key file is missing while the certificate file exists, cannot be read, or is not a PEM PKCS#8 private key. |
 | `serve: key generation failed` | Neither file exists and the service user cannot create them in that directory. |
