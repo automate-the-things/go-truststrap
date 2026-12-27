@@ -26,12 +26,16 @@ const contextSize = 32
 type RequestOptions struct {
 	// ServerName is the DNS host name whose certificate the client asks for. It
 	// guides the server's choice and is not checked against the certificate:
-	// that is part of the ValidateFunc. Only a client may set it.
+	// that is part of the ValidateFunc. Only a client may set it. An IP address
+	// or a name with a trailing dot is refused, and an internationalized name
+	// must be in its ASCII form. If it is empty, the request has no server name.
 	ServerName string
 }
 
-// Request is an authenticator request that the local endpoint made. It takes one
-// answer, which copies of the struct share. It is safe for concurrent use.
+// Request is an authenticator request that the local endpoint made. It comes from
+// Connection.NewRequest: the zero value cannot be used. It takes one answer, which
+// copies of the struct share, and it does not expire. It is safe for concurrent
+// use.
 type Request struct {
 	conn     *Connection
 	context  []byte
@@ -41,11 +45,16 @@ type Request struct {
 
 // ValidateFunc validates the certificate chain of an authenticator, the
 // end-entity certificate first, in the order the peer sent it. It is called when
-// the binding, the signature and the Finished value are right. An error refuses
-// the authenticator.
+// the binding, the signature and the Finished value are right, and at most once
+// for a Request. The chain has at least one certificate. An error refuses the
+// authenticator.
+//
+// Nothing else checks the issuers, the validity periods, the names, the extended
+// key usage, the revocation or the algorithms that sign the certificates.
 type ValidateFunc func(chain []*x509.Certificate) error
 
-// Identity is what a valid authenticator proves.
+// Identity is what a valid authenticator proves. The certificates are as
+// trustworthy as the ValidateFunc that accepted them.
 type Identity struct {
 	// Chain is the certificate chain, the end-entity certificate first. The
 	// peer holds the private key of the first certificate.
@@ -56,7 +65,12 @@ type Identity struct {
 }
 
 // NewRequest makes an authenticator request with a fresh random context. It asks
-// for the signature schemes of the Config.
+// for the signature schemes of the Config. The context counts towards MaxContexts,
+// also if the peer never answers.
+//
+// It returns ErrInvalidServerName if the server name is not a DNS host name or the
+// local endpoint is a server, and ErrTooManyRequests if the Connection has used
+// MaxContexts contexts.
 func (c *Connection) NewRequest(opts RequestOptions) (*Request, error) {
 	// RFC 9261 section 4: the context is unique on the connection and
 	// unpredictable to the peer.
@@ -93,10 +107,16 @@ func (r *Request) Context() []byte { return slices.Clone(r.context) }
 // Verify checks that authenticator is the peer's answer to r, made on the same
 // connection, and returns the identity it proves (RFC 9261 section 7.4).
 //
-// The first authentic answer is the only one: when it returns an Identity,
-// ErrPeerDeclined or ErrCertificateRejected, every other call for this request
-// returns ErrAlreadyAnswered. An authenticator refused for another reason is not
-// an answer, and the request stays open.
+// The first authentic answer is the only one. It gives an Identity,
+// ErrPeerDeclined or ErrCertificateRejected, and every later call for this request
+// returns ErrAlreadyAnswered. So does a concurrent call with another authentic
+// answer. An authenticator refused for another reason is not an answer, and the
+// request stays open. The reasons are ErrMessageTooLarge, ErrMalformedMessage,
+// ErrContextMismatch, ErrSchemeNotAllowed, ErrFinishedMismatch,
+// ErrInvalidCertificate and ErrInvalidSignature.
+//
+// The caller must pass validate: without it, Verify checks nothing and returns
+// ErrNoValidator.
 //
 // The Identity does not refer to authenticator, which the caller may reuse.
 func (r *Request) Verify(authenticator []byte, validate ValidateFunc) (*Identity, error) {
@@ -205,8 +225,12 @@ func parseChain(der [][]byte) ([]*x509.Certificate, error) {
 
 // AuthenticatorContext returns the request context that an authenticator carries,
 // so that an application with several open requests can find the right one (RFC
-// 9261 section 7.2). Nothing is checked. An empty authenticator carries none, and
-// the result is then nil.
+// 9261 section 7.2). An empty authenticator carries none, and the result is then
+// nil, without an error.
+//
+// Only the encoding and the size are checked, with ErrMalformedMessage and
+// ErrMessageTooLarge. Use the context to choose the Request, and trust nothing
+// before Request.Verify.
 func AuthenticatorContext(authenticator []byte) ([]byte, error) {
 	m, err := parseAuthenticator(authenticator)
 	if err != nil {

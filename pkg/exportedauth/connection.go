@@ -9,10 +9,14 @@
 // One side makes a request with Connection.NewRequest and sends its bytes to
 // the peer. The peer reads them with Connection.ParseRequest and answers with
 // PeerRequest.Authenticate or PeerRequest.Decline. The first side checks the
-// answer with Request.Verify. Carrying the messages is the application's task.
+// answer with Request.Verify. The application carries the messages, on the TLS
+// connection itself or on a channel that is as secure.
 //
 // The package checks the binding, the signature and the Finished value. It holds
 // no trust store: validating the certificate is the caller's callback.
+//
+// Every authenticator answers a request. The spontaneous server authenticators
+// of RFC 9261 section 3 are neither made nor accepted.
 package exportedauth
 
 import (
@@ -42,7 +46,9 @@ const (
 )
 
 // MaxContexts is the number of request contexts, of both directions together,
-// that one Connection accepts. It bounds the memory a peer can make it use.
+// that one Connection accepts. A context counts from the time NewRequest makes it
+// or the peer's request is answered, and as long as the Connection exists.
+// ParseRequest alone does not count. The limit bounds the memory for contexts.
 const MaxContexts = 1 << 14
 
 // Role is the TLS role of an endpoint.
@@ -55,7 +61,7 @@ const (
 	RoleServer
 )
 
-// String returns "client" or "server".
+// String returns "client" or "server", or "Role(n)" for any other value n.
 func (r Role) String() string {
 	switch r {
 	case RoleClient:
@@ -82,13 +88,16 @@ type Config struct {
 
 	// Schemes are the signature schemes the caller's policy allows, in order of
 	// preference. A request asks for them, an answer is signed with one of
-	// them, and an authenticator signed with another is refused. Required.
+	// them, and an authenticator signed with another is refused. Required: there
+	// is no default. The list holds at most 256 schemes, all of them from
+	// SupportedSchemes. The Connection keeps a copy.
 	Schemes []tls.SignatureScheme
 }
 
 // Exporter is the exporter of a TLS 1.3 connection (RFC 8446 section 7.5),
 // computed from its exporter_master_secret and never from the
-// early_exporter_master_secret.
+// early_exporter_master_secret. It returns length bytes. The context it gets is
+// empty and not nil.
 type Exporter func(label string, context []byte, length int) ([]byte, error)
 
 // ExporterParams describes a TLS 1.3 connection of a TLS library other than
@@ -98,16 +107,24 @@ type ExporterParams struct {
 	// Version is the negotiated protocol version. It must be tls.VersionTLS13.
 	Version uint16
 
-	// CipherSuite is the negotiated cipher suite. It selects the hash function.
+	// CipherSuite is the negotiated cipher suite. It selects the hash function
+	// and must be one of the five suites of RFC 8446 appendix B.4.
 	CipherSuite uint16
 
-	// Export is the exporter of the connection.
+	// Export is the exporter of the connection. Required.
 	Export Exporter
 }
 
 // Connection is the local endpoint of one TLS 1.3 connection. It remembers the
 // request contexts used on it, so make one Connection for a TLS connection and
-// keep it as long as that connection. It is safe for concurrent use.
+// keep it as long as that connection. Two of them for one TLS connection do not
+// know each other's contexts.
+//
+// A Connection holds secrets that are derived from the TLS connection, and has no
+// method that clears them. Drop it when the TLS connection closes.
+//
+// Make one with NewConnection or NewConnectionFromExporter: the zero value cannot
+// be used. A Connection is safe for concurrent use.
 type Connection struct {
 	role    Role
 	schemes []tls.SignatureScheme
@@ -127,6 +144,13 @@ type authenticatorKeys struct {
 }
 
 // NewConnection returns the Connection for an established crypto/tls connection.
+// Take state from the ConnectionState method of the tls.Conn after the handshake.
+// It is not kept.
+//
+// It returns ErrHandshakeIncomplete before the end of the handshake, and
+// ErrNoExporter if state is nil or gives no exporter. A tls.Config that allows
+// renegotiation has that effect, also on a TLS 1.3 connection. The other errors
+// are those of NewConnectionFromExporter.
 func NewConnection(state *tls.ConnectionState, cfg Config) (*Connection, error) {
 	if state == nil {
 		return nil, ErrNoExporter
@@ -157,7 +181,12 @@ func stateExporter(state *tls.ConnectionState) Exporter {
 
 // NewConnectionFromExporter returns the Connection for an established TLS 1.3
 // connection that is known by its exporter. It calls the exporter before it
-// returns and does not keep it.
+// returns and does not keep it. The caller vouches that the handshake is complete.
+//
+// For a wrong Config it returns ErrInvalidRole, ErrNoSchemes, ErrUnsupportedScheme,
+// or ErrMessageTooLarge if the list of schemes is too long. For a connection that
+// cannot be used it returns ErrNotTLS13, ErrUnsupportedCipherSuite, or
+// ErrNoExporter if the exporter is nil, fails or returns a wrong number of bytes.
 func NewConnectionFromExporter(params ExporterParams, cfg Config) (*Connection, error) {
 	if cfg.Role != RoleClient && cfg.Role != RoleServer {
 		return nil, ErrInvalidRole

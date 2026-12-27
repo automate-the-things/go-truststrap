@@ -5,6 +5,8 @@ package exportedauth
 
 import "errors"
 
+// The errors of this package. Compare them with errors.Is: many are returned
+// wrapped, with details or with the error that caused them.
 var (
 	// ErrInvalidRole is returned when the role is neither RoleClient nor RoleServer.
 	ErrInvalidRole = errors.New("exportedauth: role is neither client nor server")
@@ -27,8 +29,9 @@ var (
 	// 1.3 suite with a known hash function.
 	ErrUnsupportedCipherSuite = errors.New("exportedauth: unsupported cipher suite")
 
-	// ErrNoExporter is returned when the connection gives no exporter, or its
-	// exporter fails.
+	// ErrNoExporter is returned when the connection state is nil, or the
+	// connection gives no exporter, or its exporter fails or returns a wrong
+	// number of bytes.
 	ErrNoExporter = errors.New("exportedauth: connection gives no exporter")
 
 	// ErrInvalidServerName is returned when a request is made with a server
@@ -36,7 +39,8 @@ var (
 	ErrInvalidServerName = errors.New("exportedauth: invalid server name")
 
 	// ErrContextReused is returned when a request context was already used on
-	// this connection.
+	// this connection: the peer's request has its answer, or its context is
+	// that of a request of the local endpoint.
 	ErrContextReused = errors.New("exportedauth: request context already used on this connection")
 
 	// ErrTooManyRequests is returned when a connection has used MaxContexts
@@ -44,11 +48,14 @@ var (
 	ErrTooManyRequests = errors.New("exportedauth: too many requests on this connection")
 
 	// ErrMalformedMessage is returned when a message from the peer does not
-	// have the encoding that RFC 9261 and RFC 8446 define.
+	// have the encoding that RFC 9261 and RFC 8446 define, lacks the
+	// signature_algorithms extension, or holds an extension or a server name
+	// that is not allowed there.
 	ErrMalformedMessage = errors.New("exportedauth: malformed message")
 
 	// ErrMessageTooLarge is returned when a message is larger than this
-	// package accepts or makes.
+	// package accepts or makes, or when the caller's list of signature schemes
+	// is too long for a request.
 	ErrMessageTooLarge = errors.New("exportedauth: message too large")
 
 	// ErrWrongRole is returned when a request was made by an endpoint of the
@@ -56,7 +63,7 @@ var (
 	ErrWrongRole = errors.New("exportedauth: request comes from an endpoint of the same role")
 
 	// ErrInvalidCertificate is returned when a certificate cannot be parsed, or
-	// its key must not be used for signatures.
+	// the key usage of the end-entity certificate does not allow signatures.
 	ErrInvalidCertificate = errors.New("exportedauth: invalid certificate")
 
 	// ErrNoCertificates is returned when an answer is made without a certificate.
@@ -70,17 +77,20 @@ var (
 	ErrKeyMismatch = errors.New("exportedauth: signer does not match the certificate")
 
 	// ErrNoCommonScheme is returned when no signature scheme is in the caller's
-	// list and in the request and fits the key.
+	// list and in the request and also fits the key.
 	ErrNoCommonScheme = errors.New("exportedauth: no common signature scheme for this key")
 
-	// ErrSigningFailed is returned when the private key fails to sign.
+	// ErrSigningFailed is returned when the private key fails to sign. The
+	// error of the signer is wrapped.
 	ErrSigningFailed = errors.New("exportedauth: signing failed")
 
 	// ErrNoValidator is returned when an authenticator is checked without a
 	// callback that validates its certificate.
 	ErrNoValidator = errors.New("exportedauth: no certificate validation callback")
 
-	// ErrContextMismatch is returned when an authenticator answers another request.
+	// ErrContextMismatch is returned when an authenticator carries the context of
+	// another request. An empty authenticator carries none, so one that answers
+	// another request gives ErrFinishedMismatch.
 	ErrContextMismatch = errors.New("exportedauth: authenticator answers another request")
 
 	// ErrSchemeNotAllowed is returned when an authenticator is signed with a
@@ -88,8 +98,8 @@ var (
 	ErrSchemeNotAllowed = errors.New("exportedauth: signature scheme not allowed")
 
 	// ErrFinishedMismatch is returned when the Finished value is wrong: the
-	// authenticator was made on another connection or in the other role, or it
-	// was changed.
+	// authenticator was made on another connection or in the other role, it or
+	// the request was changed, or it is an empty one for another request.
 	ErrFinishedMismatch = errors.New("exportedauth: Finished value does not match")
 
 	// ErrInvalidSignature is returned when the signature of the
