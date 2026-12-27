@@ -3,14 +3,41 @@
 > **Status: NORMATIVE** · Scope: `pkg/dnssec` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-`pkg/dnssec` is a DNSSEC-validating resolver. It has no exported name yet, and nothing in go-truststrap uses it: [DANE](../dane/architecture.md#dnssec-requirement) still relies on the resolver it is given. The contract is the row `validating-resolver` of [SPEC.md](../SPEC.md).
+`pkg/dnssec` is a DNSSEC-validating resolver. Nothing in go-truststrap uses it yet: [DANE](../dane/architecture.md#dnssec-requirement) still relies on the resolver it is given. The contract is the row `validating-resolver` of [SPEC.md](../SPEC.md).
 
 ## Lookup
 
-- A lookup starts at the servers it is given for the root and follows each delegation to the zone that answers. It asks no upstream resolver and keeps no cache.
+- A lookup starts at the root's servers, or at those of a named key, and follows each delegation to the zone that answers. It asks no upstream resolver and keeps no cache.
 - Each query goes over UDP, and again over TCP when the answer is truncated.
-- An address in a referral is used only for a server whose name is at or under the delegating zone. Any other server's name is resolved from the root.
-- A CNAME target is resolved from the root again.
+- An address in a referral is used only for a server whose name is at or under the delegating zone. Any other server's name is resolved by a lookup of its own.
+- A CNAME target is resolved by a walk of its own, from the root or its named key.
+- The system resolver is never used.
+
+## Trusted keys
+
+`New` takes an `AnchorSet`. `RootAnchors` is the set with only the root's compiled-in keys and servers, and `NewAnchorSet` adds named keys to it.
+
+| Compiled in (`pkg/dnssec/root.go`) | Source | Date |
+|------|--------|------|
+| Root keys, tags 20326 and 38696 | [IANA root trust anchors](https://data.iana.org/root-anchors/root-anchors.xml) | read 2026-12-27; keys valid from 2017-02-02 and 2024-07-18 |
+| Root server addresses | [named.root](https://www.internic.net/domain/named.root) | 2026-12-22 |
+
+- A named key is a DNSKEY record, or a DS record with a SHA-256 or SHA-384 digest. The chain for its name and every name under it starts there, and the longest name wins.
+- A named key with servers starts the lookup at those servers and never falls back to the root. One without servers is found from the nearest name above it that has servers.
+- The DS records of a zone are its parent's, so a question for them starts at the parent's key.
+- A key named for a name that is not a zone makes the answers at and under it bogus.
+- A key named `.` replaces the root's keys, and its servers too when it has any.
+- An empty set, a malformed key or a set entry with no key that can be checked is an `AnchorError`.
+- `SetAnchors` replaces the set while the resolver runs. A running lookup keeps the set it started with.
+
+## Policy
+
+A `Policy` lists the algorithms, by their names in the table `Algorithms` returns, that the answers for a name and every name under it must carry. The longest name applies, alone.
+
+- An answer or a denial is secure only with a valid signature of each listed algorithm, and bogus otherwise. An insecure answer is bogus too.
+- The policy of the name asked also holds for the target of a CNAME record.
+- The policy is on the signatures of the answer. The DNSKEY and DS records above it need one valid signature, as without a policy.
+- A name with no policy needs one valid signature.
 
 ## Results
 
@@ -57,7 +84,23 @@ Under `GODEBUG=fips140=only`:
 
 ## Limits
 
-The limits of one lookup are constants in `pkg/dnssec/limits.go`. A lookup that reaches the limit on time, queries, delegations, CNAME records or nested server names is indeterminate, and the error names the limit.
+The limits of one lookup are constants in `pkg/dnssec/limits.go`. No setting raises one. A lookup that reaches one is indeterminate, and its `LimitError` names it:
+
+| Limit | Value |
+|-------|-------|
+| time | 10 seconds |
+| queries | 64 |
+| delegations | 16 |
+| redirections (CNAME records) | 8 |
+| servers of one zone | 6 |
+| server addresses, of one server | 4 |
+| server name depth (nested lookups of server names) | 2 |
+| keys of one zone, and its DS records | 16 |
+| key tag collisions (keys with one algorithm and tag) | 4 |
+| signature checks | 128 |
+| NSEC3 work (SHA-1 runs) | 8192 |
+
+A zone may have more servers or addresses than the limit: the limit is reached when none of those tried answers.
 
 ## Tests
 

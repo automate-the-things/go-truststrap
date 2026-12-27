@@ -91,10 +91,16 @@ func (n *testNet) serve(ip string, h dns.Handler) {
 	}
 }
 
+// testRoot returns a set that holds only a root served at ip, with keys.
+func testRoot(ip string, keys ...dns.RR) *AnchorSet {
+	servers := []nameServer{{name: "a.root.test.", addrs: []netip.Addr{netip.MustParseAddr(ip)}}}
+	return &AnchorSet{byName: map[string]*anchor{".": {zone: ".", keys: keys, servers: servers}}}
+}
+
 // walker returns a walker that starts at the root server at rootIP, with
 // short timeouts.
 func (n *testNet) walker(rootIP string) *walker {
-	w := newWalker([]nameServer{{name: "a.root.test.", addrs: []netip.Addr{netip.MustParseAddr(rootIP)}}})
+	w := newWalker(testRoot(rootIP))
 	w.port = uint16(n.port)
 	w.queryTimeout = 300 * time.Millisecond
 	w.lookupTime = 5 * time.Second

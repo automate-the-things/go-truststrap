@@ -18,7 +18,8 @@
 // lookup returns one of five results: secure, secure denial, insecure, bogus
 // or indeterminate.
 //
-// The resolver is not exported yet: nothing outside this package may decide
-// trust from it until the limits on its work, its keys and its policy are in
-// place.
+// A Resolver starts at an AnchorSet: the root's compiled-in keys and servers, and
+// a named key for any name its caller gives. A Policy lists the algorithms the
+// answers for a name must carry. The work of one lookup is bounded by
+// compiled-in limits; a lookup that reaches one is indeterminate and names it.
 package dnssec

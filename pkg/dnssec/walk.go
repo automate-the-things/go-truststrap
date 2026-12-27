@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -32,8 +33,9 @@ type zoneCut struct {
 // the zone that answers, following each delegation. It validates nothing;
 // the validating resolver is built on it.
 type walker struct {
-	// roots are the servers of the zone the walk starts at, the root zone.
-	roots []nameServer
+	// anchors give the servers a walk starts at. A lookup reads them once,
+	// so a set replaced while it runs does not change it.
+	anchors atomic.Pointer[AnchorSet]
 	// port is the port every server is asked on: 53, or a test's port.
 	port uint16
 	// queryTimeout bounds one query to one address.
@@ -42,14 +44,11 @@ type walker struct {
 	lookupTime time.Duration
 }
 
-// newWalker returns a walker that starts at roots, the root zone's servers.
-func newWalker(roots []nameServer) *walker {
-	return &walker{
-		roots:        roots,
-		port:         53,
-		queryTimeout: queryTimeout,
-		lookupTime:   maxLookupTime,
-	}
+// newWalker returns a walker that starts at the servers of anchors.
+func newWalker(anchors *AnchorSet) *walker {
+	w := &walker{port: 53, queryTimeout: queryTimeout, lookupTime: maxLookupTime}
+	w.anchors.Store(anchors)
+	return w
 }
 
 // walkResult is what one unvalidated lookup found.
@@ -69,13 +68,17 @@ type walkResult struct {
 	redirections []*dns.CNAME
 	// msg is the response that ended the walk.
 	msg *dns.Msg
-	// cuts are the zones the last walk passed through, the root first and
-	// the zone that answered last.
+	// cuts are the zones the last walk passed through, the zone it started
+	// at first and the zone that answered last.
 	cuts []zoneCut
+	// trust is the anchor the chain for name starts at.
+	trust *anchor
 }
 
 // lookupState is the work one lookup has spent.
 type lookupState struct {
+	// anchors are the trusted keys and servers the lookup runs with.
+	anchors *AnchorSet
 	queries int
 	depth   int
 	// redirections are the CNAME records followed in the whole lookup, the
@@ -118,7 +121,7 @@ func (w *walker) lookup(ctx context.Context, qname string, qtype uint16) (*walkR
 	qname = dns.CanonicalName(qname)
 	ctx, cancel := context.WithTimeoutCause(ctx, w.lookupTime, &LimitError{Limit: limitTime})
 	defer cancel()
-	res, err := w.resolve(ctx, &lookupState{}, qname, qtype, nil)
+	res, err := w.resolve(ctx, &lookupState{anchors: w.anchors.Load()}, qname, qtype, nil)
 	if err != nil {
 		return nil, &indeterminateError{
 			reason: fmt.Sprintf("lookup of %s %s", qname, dns.TypeToString[qtype]),
@@ -175,7 +178,8 @@ func cnameAt(res *walkResult, name string) *dns.CNAME {
 	return nil
 }
 
-// walk asks the root's servers for qname and qtype and follows each
+// walk asks the servers of the nearest anchor that has any, the root's when no
+// other does, for qname and qtype and follows each
 // referral to the zone whose server answers. A server that serves a zone and
 // a zone below it answers, or refers, across the cut between them, so before
 // a response is taken the walk looks for such a cut (hiddenCut) and, when it
@@ -184,7 +188,14 @@ func cnameAt(res *walkResult, name string) *dns.CNAME {
 // child zone, and the names down to the name asked for an answer; for DS,
 // which the parent side of a cut answers, the names above the name asked.
 func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype uint16) (*walkResult, error) {
-	cut := zoneCut{zone: ".", servers: w.roots}
+	// The DS records of a zone are its parent's, so the parent's anchor
+	// speaks for them.
+	under := qname
+	if qtype == dns.TypeDS {
+		under = parentName(qname)
+	}
+	start := st.anchors.start(under)
+	cut := zoneCut{zone: start.zone, servers: start.servers}
 	var cuts []zoneCut
 	for delegations := 0; ; delegations++ {
 		msg, child, from, err := w.queryZone(ctx, st, cut, qname, qtype)
@@ -215,6 +226,7 @@ func (w *walker) walk(ctx context.Context, st *lookupState, qname string, qtype 
 				answer: recordsAt(msg, qname, qtype),
 				msg:    msg,
 				cuts:   cuts,
+				trust:  st.anchors.trust(under),
 			}, nil
 		}
 		if delegations == maxDelegations {
@@ -538,6 +550,11 @@ func (w *walker) send(ctx context.Context, st *lookupState, network string, m *d
 	c := &dns.Client{Net: network, UDPSize: udpSize, Timeout: w.queryTimeout}
 	r, _, err := c.ExchangeContext(qctx, m, server)
 	if err != nil {
+		// The socket's deadline is the lookup's when that is nearer, and may
+		// pass a moment before the context says so.
+		if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+			<-ctx.Done()
+		}
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%w: %w", errLookupDone, context.Cause(ctx))
 		}

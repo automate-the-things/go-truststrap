@@ -19,7 +19,7 @@ import (
 // the zone has one, and an error exactly for bogus and indeterminate.
 func wantStatus(t *testing.T, v *Resolver, name string, qtype uint16, want Status) *Result {
 	t.Helper()
-	res, err := v.lookup(context.Background(), name, qtype)
+	res, err := v.Lookup(context.Background(), name, qtype)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -388,13 +388,13 @@ func TestValidatorTrustedKey(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	tr := newSignedTree(t, ed)
 	v := tr.validator()
-	v.anchors = []*dns.DNSKEY{newTestKey(t, ".", ed).dnskey}
+	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", ed).dnskey))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Bogus)
 	forbidden := *ed
 	forbidden.number = dns.RSASHA1
-	v.anchors = []*dns.DNSKEY{newTestKey(t, ".", &forbidden).dnskey}
+	v.walker.anchors.Store(testRoot("127.0.0.2", newTestKey(t, ".", &forbidden).dnskey))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Insecure)
-	v.anchors = nil
+	v.walker.anchors.Store(testRoot("127.0.0.2"))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Indeterminate)
 }
 
@@ -472,12 +472,15 @@ func TestValidatorIgnoresADFlag(t *testing.T) {
 
 // A question with no record set to validate is refused.
 func TestValidatorRefusesQuestion(t *testing.T) {
-	v := newValidator(nil, nil)
+	v, err := New(RootAnchors())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, q := range []struct {
 		name  string
 		qtype uint16
 	}{{"", dns.TypeA}, {"a..b.", dns.TypeA}, {"a.", dns.TypeANY}, {"a.", dns.TypeRRSIG}, {"a.", dns.TypeOPT}, {"a.", dns.TypeAXFR}} {
-		if res, err := v.lookup(context.Background(), q.name, q.qtype); err == nil || res != nil {
+		if res, err := v.Lookup(context.Background(), q.name, q.qtype); err == nil || res != nil {
 			t.Fatalf("%q type %d: got %v, want an error", q.name, q.qtype, res)
 		}
 	}
