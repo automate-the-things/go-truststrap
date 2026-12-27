@@ -22,14 +22,19 @@ A pin is a SHA-256 hash, which is approved.
 
 ## The gate
 
-The gate builds and tests the module with the `fips` build tag, under the Go Cryptographic Module in **FIPS 140-3 only** mode:
+The gate builds and tests the module with the `fips` build tag, under the Go Cryptographic Module in **FIPS 140-3 only** mode. It does so twice, once for each value of `GOFIPS140`:
 
 ```
-GOFIPS140=latest GODEBUG=fips140=only go build -tags fips ./...
-GOFIPS140=latest GODEBUG=fips140=only go test  -tags fips -count=1 -timeout=900s ./...
+GOFIPS140=v1.26.0 GODEBUG=fips140=only go build -tags fips ./...
+GOFIPS140=v1.26.0 GODEBUG=fips140=only go test  -tags fips -count=1 -timeout=900s ./...
+GOFIPS140=latest  GODEBUG=fips140=only go build -tags fips ./...
+GOFIPS140=latest  GODEBUG=fips140=only go test  -tags fips -count=1 -timeout=900s ./...
 ```
 
-`make test-fips` runs these two commands. The `fips` job in `.github/workflows/nightly.yml` runs them too, with `go vet -tags fips ./...` between them. The job runs nightly and on demand. It does not run on a push or a pull request.
+- `v1.26.0`: Built on the Go Cryptographic Module v1.26.0, NIST certificate 5581, run in its approved mode.
+- `latest`: the toolchain's own crypto code, which has no certificate. This run shows a change in the coming module early.
+
+`make test-fips` runs these four commands and fails if any of them fails. The `fips` job in `.github/workflows/nightly.yml` runs them too, as one matrix leg for each value, with `go vet -tags fips ./...` between the build and the tests. The job runs nightly and on demand. It does not run on a push or a pull request.
 
 The gate does not use `GODEBUG=fips140=on`. That mode loads the module but still permits non-approved algorithms, so a gate that used it could pass while a tested path used one.
 

@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package releasealpha holds the tests for the VENDORED release-alpha recipe,
 // as this repository's Makefile includes and wires it. It has no code of its
