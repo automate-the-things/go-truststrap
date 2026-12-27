@@ -61,7 +61,8 @@
   certificate's key.
 - **The default method order is DANE, SPKI, direct** (#137).
 - **A bundle over 1 MiB is an error** (#137). It was cut at the limit without
-  notice.
+  notice. In the Kotlin SDK, a response that ends before the length the server
+  announced is an error on Java 17 too.
 - **Kotlin SDK** (#137): the Noise method is gone, only `https` URLs are accepted,
   and the DANE method refuses with a `DANEException` until the SDK has a resolver.
 
