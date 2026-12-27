@@ -77,7 +77,7 @@ func TestParseDERCerts_RealCert(t *testing.T) {
 
 func TestFetchHTTPBundle_Success(t *testing.T) {
 	bundleData := "-----BEGIN CERTIFICATE-----\ntest bundle\n-----END CERTIFICATE-----\n"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, spkipin.CABundlePath, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
@@ -91,7 +91,7 @@ func TestFetchHTTPBundle_Success(t *testing.T) {
 }
 
 func TestFetchHTTPBundle_ServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -103,7 +103,7 @@ func TestFetchHTTPBundle_ServerError(t *testing.T) {
 }
 
 func TestFetchHTTPBundle_EmptyResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		// Write nothing.
 	}))
@@ -118,7 +118,7 @@ func TestFetchHTTPBundle_EmptyResponse(t *testing.T) {
 // A bundle over the limit is an error. A bundle cut at the limit would lose
 // certificates without a word.
 func TestFetchHTTPBundle_TooLarge(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(make([]byte, spkipin.MaxResponseSize+1))
 	}))
 	defer server.Close()
@@ -139,7 +139,7 @@ func TestFetchDirect_RefusesTLS12(t *testing.T) {
 }
 
 func TestFetchHTTPBundle_NotFound(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
@@ -151,7 +151,7 @@ func TestFetchHTTPBundle_NotFound(t *testing.T) {
 }
 
 func TestFetchHTTPBundle_CancelledContext(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("data"))
 	}))
@@ -174,7 +174,7 @@ func TestFetchHTTPBundle_InvalidURL(t *testing.T) {
 
 func TestFetchDirect_Success(t *testing.T) {
 	bundleData := "test direct bundle"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, spkipin.CABundlePath, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
@@ -188,7 +188,7 @@ func TestFetchDirect_Success(t *testing.T) {
 }
 
 func TestFetchDirect_ServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
@@ -201,14 +201,14 @@ func TestFetchDirect_ServerError(t *testing.T) {
 
 func TestFetchDirect_ConnectionRefused(t *testing.T) {
 	ctx := context.Background()
-	_, err := fetchDirect(ctx, "http://127.0.0.1:1") // Port 1 is unlikely to be listening
+	_, err := fetchDirect(ctx, "https://127.0.0.1:1") // Port 1 is unlikely to be listening
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
 
 func TestRunFetch_DirectSuccess(t *testing.T) {
 	bundleData := "test direct fetch bundle"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
 	}))
@@ -231,7 +231,7 @@ func TestRunFetch_DirectSuccess(t *testing.T) {
 
 func TestRunFetch_AllMethodsFail(t *testing.T) {
 	// Use a server that always returns an error.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -249,7 +249,7 @@ func TestRunFetch_AllMethodsFail(t *testing.T) {
 
 func TestRunFetch_SkipsUnconfiguredMethods(t *testing.T) {
 	bundleData := "test fallback bundle"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
 	}))
@@ -279,7 +279,7 @@ func TestFetchDANE_NoTLSARecords(t *testing.T) {
 }
 
 func TestFetchSPKI_InvalidPinHex(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("bundle"))
 	}))
@@ -295,7 +295,7 @@ func TestBuildMethodMap_ClosuresExecute(t *testing.T) {
 	// Build a method map with all methods configured and execute each closure
 	// to ensure the closure bodies themselves are covered.
 	methods := buildMethodMap(fetchOptions{
-		serverURL:    "http://127.0.0.1:1", // unreachable
+		serverURL:    "https://127.0.0.1:1", // unreachable
 		daneHostname: "nonexistent.example.invalid",
 		danePort:     443,
 		spkiPin:      "not-hex",
@@ -350,7 +350,7 @@ func TestFetchSPKI_ValidPinConnectionFailed(t *testing.T) {
 func TestRunFetch_MultipleMethodsWithFallthrough(t *testing.T) {
 	// Configure both dane (will fail on DNS) and direct (will succeed).
 	bundleData := "test multi-method bundle"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
 	}))
@@ -374,7 +374,7 @@ func TestRunFetch_MultipleMethodsWithFallthrough(t *testing.T) {
 
 func TestRunFetch_OutputToFile(t *testing.T) {
 	bundleData := "test file output bundle"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(bundleData))
 	}))

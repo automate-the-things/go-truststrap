@@ -27,7 +27,7 @@ truststrap spki fetch \
 - The bundle is written as the server sent it. One over 1 MiB is an error. The command does not check that it contains certificates.
 - The command has a 15-second timeout, and the HTTP request within it has a 10-second timeout. Neither is configurable.
 - The endpoint path is always `/v1/ca/bootstrap`, and no filters are sent.
-- The server must support TLS 1.3.
+- The server must support TLS 1.3. The URL, and any redirect the server answers with, must be `https://`.
 
 ### Two-sided pinning
 

@@ -7,7 +7,7 @@ Related: [engineering.md](engineering.md) (Go API), [cli.md](cli.md) (commands),
 
 ## Overview
 
-DANE (DNS-Based Authentication of Named Entities) uses TLSA DNS records to associate TLS server certificates with domain names, as defined in [RFC 6698](https://www.rfc-editor.org/rfc/rfc6698). go-truststrap looks up the TLSA records for a server and then fetches the CA bundle. Use an `https://` URL: go-truststrap accepts the TLS connection only if the server's certificate chain matches those records per [RFC 7671](https://www.rfc-editor.org/rfc/rfc7671). No existing trust store entry for the server is needed.
+DANE (DNS-Based Authentication of Named Entities) uses TLSA DNS records to associate TLS server certificates with domain names, as defined in [RFC 6698](https://www.rfc-editor.org/rfc/rfc6698). go-truststrap looks up the TLSA records for a server and then fetches the CA bundle. The URL must be `https://`: go-truststrap refuses any other, and accepts the TLS connection only if the server's certificate chain matches those records per [RFC 7671](https://www.rfc-editor.org/rfc/rfc7671). No existing trust store entry for the server is needed.
 
 The result is only as trustworthy as the TLSA answer. go-truststrap does not require a DNSSEC-validated answer by default; see [DNSSEC Requirement](#dnssec-requirement).
 

@@ -49,7 +49,8 @@ type testInfra struct {
 
 // setupTestInfra creates a self-signed cert, starts a local DNS server that
 // serves TLSA records for that cert, and starts an HTTPS server using the cert.
-func setupTestInfra(t *testing.T) *testInfra {
+// The options change the HTTPS server before it starts.
+func setupTestInfra(t *testing.T, options ...func(*tls.Config, *http.Server)) *testInfra {
 	t.Helper()
 
 	hostname := "test.example.com"
@@ -99,6 +100,15 @@ func setupTestInfra(t *testing.T) *testInfra {
 		Certificates: []tls.Certificate{tlsCert},
 		MinVersion:   tls.VersionTLS13,
 	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(spkipin.CABundlePath, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write(certPEM)
+	})
+	httpServer := &http.Server{Handler: mux}
+	for _, option := range options {
+		option(tlsCfg, httpServer)
+	}
 
 	// Listen on a random port.
 	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -110,13 +120,6 @@ func setupTestInfra(t *testing.T) *testInfra {
 	port, err := strconv.Atoi(portStr)
 	require.NoError(t, err)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc(spkipin.CABundlePath, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write(certPEM)
-	})
-
-	httpServer := &http.Server{Handler: mux}
 	go httpServer.Serve(tlsListener)
 
 	// Start DNS server that returns TLSA records.

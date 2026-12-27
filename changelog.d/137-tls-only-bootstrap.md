@@ -42,6 +42,10 @@
   unit and the file together.
 - **TLS 1.3 only** (#137). Every method of the Go library, the CLI and the Kotlin
   SDK refuses a server that offers an older version.
+- **HTTPS only** (#137). A fetch by any network method fails with
+  `spkipin.ErrInsecureURL`, before anything is sent, if the server URL is not
+  `https` or a redirect leads to one that is not. `spkipin.NewHTTPSClient` gives
+  your own fetches the same rule.
 - **A pin matches the server's own certificate only** (#137). A pin of another
   certificate in the server's chain no longer verifies: pin the end-entity
   certificate's key.
