@@ -144,6 +144,33 @@ class GoServerTest {
     }
 
     @Test
+    fun `each hash works in both forms and never matches a key that was not proved`() {
+        val pinned = identityOf(client)
+        for (hash in PinHash.entries) {
+            fun fetch(url: String, pin: String, identity: ClientIdentity?) = TrustStrapClient(
+                TrustStrapConfig(spkiConfig = SPKIConfig(url, "", identity, pin, setOf(hash)))
+            ).fetchWithMethod(BootstrapMethod.SPKI)
+
+            val good = PinnedTls.spkiPin(server.certificate, hash)
+            val bad = PinnedTls.spkiPin(other.certificate, hash)
+            val clientPin = PinnedTls.spkiPin(client.certificate, hash)
+            val open = serveIdentity(server, chain = other.certificatePem)
+            val paired = serveIdentity(
+                server, "--client-pin", clientPin, "--pin-hashes", hash.canonicalName, chain = other.certificatePem)
+
+            assertEquals(1, fetch(open.url, good, null).certificateCount)
+            assertEquals(1, fetch(paired.url, good, pinned).certificateCount)
+            assertThrows<DirectException> { fetch(paired.url, good, identityOf(other)) }
+            for (running in listOf(open, paired)) {
+                val e = assertThrows<SPKIException> { fetch(running.url, bad, pinned) }
+                assertEquals(bad, e.expectedPin)
+                assertEquals(good, e.actualPin)
+            }
+            assertEquals(bad, assertThrows<SPKIException> { fetch(open.url, bad, null) }.expectedPin)
+        }
+    }
+
+    @Test
     fun `direct fetches from a server the trust store vouches for and from no other`() {
         val running = serveIdentity(server)
         val direct = TrustStrapClient(TrustStrapConfig(directConfig = DirectConfig(running.url)))

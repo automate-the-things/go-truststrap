@@ -25,7 +25,7 @@ data class TrustStrapConfig(
     fun hasConfiguredMethod(): Boolean = getEnabledMethods().any { method ->
         when (method) {
             BootstrapMethod.DANE -> daneConfig.serverUrl.isNotBlank()
-            BootstrapMethod.SPKI -> spkiConfig.serverUrl.isNotBlank() && spkiConfig.spkiPinSha256.isNotBlank()
+            BootstrapMethod.SPKI -> spkiConfig.serverUrl.isNotBlank() && spkiConfig.hasPin()
             BootstrapMethod.DIRECT -> directConfig.serverUrl.isNotBlank()
         }
     }

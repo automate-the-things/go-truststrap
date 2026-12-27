@@ -24,8 +24,13 @@ kotlin {
 // `make test-sdk-kotlin` builds it first.
 val truststrapBin = rootDir.resolve("../../bin/truststrap").normalize()
 
+// The pins that the Go tests compute too.
+val spkiPinVectors = rootDir.resolve("../../testdata/spki-pins.txt").normalize()
+
 tasks.test {
     useJUnitPlatform()
+    inputs.file(spkiPinVectors)
+    systemProperty("truststrap.spkiPinVectors", spkiPinVectors.path)
     inputs.file(truststrapBin)
     systemProperty("truststrap.bin", truststrapBin.path)
 
