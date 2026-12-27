@@ -76,7 +76,7 @@ func (v *vector) role() Role {
 }
 
 func (v *vector) chain() [][]byte {
-	var chain [][]byte
+	chain := make([][]byte, 0, len(v.CertificateChain))
 	for _, certificate := range v.CertificateChain {
 		chain = append(chain, certificate)
 	}
