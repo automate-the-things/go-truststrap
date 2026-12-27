@@ -28,7 +28,11 @@ internal const val MAX_AUTHENTICATOR_SIZE = 1 shl 18
 /** Encodes [value] in [size] bytes, the most significant first. */
 internal fun uint(size: Int, value: Int): ByteArray = ByteArray(size) { (value ushr (8 * (size - 1 - it))).toByte() }
 
-/** Encodes [body] with its length in [size] bytes before it. */
+/**
+ * Encodes [body] with its length in [size] bytes before it.
+ *
+ * @throws MessageTooLargeException if the length does not fit in [size] bytes
+ */
 internal fun prefixed(size: Int, body: ByteArray): ByteArray {
     if (body.size >= 1 shl (8 * size)) throw MessageTooLargeException()
     return uint(size, body.size) + body
@@ -104,7 +108,12 @@ internal class RequestMessage(val context: ByteArray, val schemes: List<Int>, va
     companion object {
         /**
          * Decodes a request made by an endpoint of the role [sender]. Extensions it does not know
-         * are ignored (RFC 9261 section 5.2.1).
+         * are ignored (RFC 9261 section 5.2.1). The exceptions are in the order of the checks.
+         *
+         * @throws MessageTooLargeException if [data] has more than [MAX_REQUEST_SIZE] bytes
+         * @throws WrongRoleException if the first byte is the type of a request of the other role
+         * @throws MalformedMessageException if the encoding is wrong, two extensions have one type, there
+         *   is no signature scheme, or the server name is not one DNS host name or comes from a server
          */
         fun decode(data: ByteArray, sender: Role): RequestMessage {
             if (data.size > MAX_REQUEST_SIZE) throw MessageTooLargeException()
@@ -198,7 +207,11 @@ internal class AuthenticatorMessage(val proof: Proof?, val finished: ByteArray) 
     companion object {
         /**
          * Decodes an authenticator: Certificate, CertificateVerify and Finished (RFC 9261 section
-         * 5.2.4), or Finished alone (section 6).
+         * 5.2.4), or Finished alone (section 6). The length of the Finished value is not checked here.
+         *
+         * @throws MessageTooLargeException if [data] has more than [MAX_AUTHENTICATOR_SIZE] bytes
+         * @throws MalformedMessageException if the encoding is wrong, or the Certificate message has no
+         *   certificate or an extension in an entry
          */
         fun decode(data: ByteArray): AuthenticatorMessage {
             if (data.size > MAX_AUTHENTICATOR_SIZE) throw MessageTooLargeException()

@@ -25,7 +25,8 @@ private const val ML_DSA_KEY = "06096086480165030403"
 /**
  * A TLS signature scheme that the SDK can use in a TLS 1.3 CertificateVerify message (RFC 8446 section
  * 4.4.3). RSASSA-PKCS1-v1_5 and SHA-1 are not among them (RFC 9261 section 5.2.2), and neither are
- * Ed448 and the schemes for RSASSA-PSS keys (rsa_pss_pss).
+ * Ed448 and the schemes for RSASSA-PSS keys (rsa_pss_pss). An RSA key must also be long enough for the
+ * hash of the scheme and a salt of the same length.
  *
  * The installed security providers do the work, so a scheme can be missing: see [isSupported].
  *
@@ -91,7 +92,11 @@ enum class SignatureScheme(
         return bits <= MAX_RSA_BITS && (bits + 7) / 8 >= 2 * pssHashSize + 2
     }
 
-    /** Signs [content] (RFC 8446 section 4.4.3). */
+    /**
+     * Signs [content] (RFC 8446 section 4.4.3).
+     *
+     * @throws SigningFailedException if the security provider throws an exception, which is the cause
+     */
     internal fun sign(key: PrivateKey, content: ByteArray): ByteArray = try {
         val signature = newSignature()
         signature.initSign(key)
@@ -102,7 +107,12 @@ enum class SignatureScheme(
         throw SigningFailedException(e)
     }
 
-    /** Checks [signature] over [content] (RFC 8446 section 4.4.3). */
+    /**
+     * Checks [signature] over [content] (RFC 8446 section 4.4.3).
+     *
+     * @throws InvalidSignatureException if the scheme does not fit [key], the security provider throws an
+     *   exception, which is then the cause, or the signature is wrong
+     */
     internal fun verify(key: PublicKey, content: ByteArray, signature: ByteArray) {
         if (!fits(key)) throw InvalidSignatureException()
         val valid = try {
@@ -154,7 +164,8 @@ enum class SignatureScheme(
 
 /**
  * Returns the content of the AlgorithmIdentifier of a SubjectPublicKeyInfo in hexadecimal: SEQUENCE {
- * SEQUENCE { algorithm, parameters }, BIT STRING }. It is empty for one longer than any known here.
+ * SEQUENCE { algorithm, parameters }, BIT STRING }. It is empty if the
+ * content has more than 127 bytes, which is longer than any known here, or if the input ends too early.
  */
 private fun algorithmIdentifier(publicKeyInfo: ByteArray): String {
     val outerLength = publicKeyInfo.getOrElse(1) { return "" }.toInt()

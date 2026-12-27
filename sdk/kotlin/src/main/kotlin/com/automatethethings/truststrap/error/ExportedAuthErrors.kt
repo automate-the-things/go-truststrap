@@ -4,7 +4,7 @@ package com.automatethethings.truststrap.error
 sealed class ExportedAuthException(message: String, cause: Throwable? = null) :
     TrustStrapException("Exported authenticator: $message", cause)
 
-/** The list of allowed signature schemes is empty. */
+/** The list of allowed signature schemes given to `fromSocket`, `fromEngine` or `fromExporter` is empty. */
 class NoSchemesException : ExportedAuthException("no signature scheme allowed")
 
 /**
@@ -19,8 +19,8 @@ class UnsupportedSchemeException(val scheme: String) :
 /**
  * The connection is not a TLS 1.3 connection.
  *
- * @property version the negotiated version: the protocol name of the session, or the number that was
- * given to `fromExporter`.
+ * @property version the negotiated version: the protocol name of the session, or the word "version" and
+ * the number that was given to `fromExporter`, in hexadecimal.
  */
 class NotTls13Exception(val version: String) : ExportedAuthException("connection is $version, not TLS 1.3")
 
@@ -58,24 +58,25 @@ class InvalidServerNameException : ExportedAuthException("invalid server name")
 
 /**
  * The request context was already used on this connection. `authenticate` and `decline` throw it when
- * the request has its answer, when another call is making one, or when another request of either side
- * had the same context.
+ * the request has its answer, when another call is making one, or when the context is that of a request
+ * the local endpoint made or of another request it answered.
  */
 class ContextReusedException : ExportedAuthException("request context already used on this connection")
 
 /**
  * The connection has used the largest number of request contexts, `ExportedAuthConnection.MAX_CONTEXTS`
- * for both directions together. It makes and answers no further request.
+ * for both directions together. `newRequest`, `authenticate` and `decline` throw it. The answers to the
+ * requests already made can still be checked.
  */
 class TooManyRequestsException : ExportedAuthException("too many requests on this connection")
 
 /**
  * A message of the peer does not have the encoding of RFC 9261 and RFC 8446, or holds something that is
- * not allowed there: a certificate with an extension, which the requests of this SDK do not ask for, or
- * a request with no signature scheme, with a server name that is not a DNS host name, or with a server
- * name from a server.
+ * not allowed there: a Certificate message with no certificate, a certificate with an extension, which
+ * the requests of this SDK do not ask for, or a request with two extensions of one type, with no signature
+ * scheme, with a server name that is not one DNS host name, or with a server name from a server.
  *
- * @property part the message or the extension with the fault.
+ * @property part the message, the list of extensions or the extension with the fault.
  */
 class MalformedMessageException(val part: String) : ExportedAuthException("malformed message: $part")
 
@@ -85,7 +86,10 @@ class MalformedMessageException(val part: String) : ExportedAuthException("malfo
  */
 class MessageTooLargeException : ExportedAuthException("message too large")
 
-/** The request was made by an endpoint of the same role as the one that reads it. */
+/**
+ * The request was made by an endpoint of the same role as the one that reads it. `parseRequest` throws it
+ * for the message type alone, also when the rest of the request is malformed.
+ */
 class WrongRoleException : ExportedAuthException("request comes from an endpoint of the same role")
 
 /**
@@ -98,7 +102,10 @@ class WrongRoleException : ExportedAuthException("request comes from an endpoint
 class InvalidCertificateException(val reason: String, cause: Throwable? = null) :
     ExportedAuthException("invalid certificate: $reason", cause)
 
-/** An answer was to be made without a certificate. */
+/**
+ * `authenticate` was called with an empty chain. An authenticator of the peer with no certificate in its
+ * Certificate message gives [MalformedMessageException].
+ */
 class NoCertificatesException : ExportedAuthException("no certificates")
 
 /**
@@ -125,9 +132,10 @@ class SigningFailedException(cause: Throwable) : ExportedAuthException("signing 
 class ContextMismatchException : ExportedAuthException("authenticator answers another request")
 
 /**
- * The authenticator is signed with a scheme outside the caller's list. The signature was not checked.
+ * The authenticator names a signature scheme outside the caller's list. Neither its signature nor its
+ * Finished value was checked, so it may not come from the peer.
  *
- * @property scheme the number of the scheme in the IANA registry.
+ * @property scheme the number that the authenticator has for the scheme.
  */
 class SchemeNotAllowedException(val scheme: Int) :
     ExportedAuthException("signature scheme 0x${scheme.toString(16).padStart(4, '0')} not allowed")
@@ -136,21 +144,25 @@ class SchemeNotAllowedException(val scheme: Int) :
  * The Finished value of the authenticator is not the one for this request on this connection. The
  * authenticator is of another connection or of the other role, it is an empty one for another request, or
  * the request or the authenticator was changed on the way. A TLS proxy between the peers has this effect
- * too: each side then has a connection of its own.
+ * too: each side then has a connection of its own. The context and the scheme are checked before: an
+ * authenticator with another context gives [ContextMismatchException], and one with a scheme outside the
+ * caller's list gives [SchemeNotAllowedException].
  */
 class FinishedMismatchException : ExportedAuthException("Finished value does not match")
 
 /**
  * The peer did not prove that it holds the private key of the end-entity certificate: the signature does
  * not verify with the key of the certificate, or the scheme does not fit that key. An ECDSA scheme fits
- * the keys of its own curve only, and an RSA key has at most 8192 bits. The cause is the exception of the
+ * the keys of its own curve only, and an RSA key has at most 8192 bits and is long enough for the hash of
+ * the scheme. The cause is the exception of the
  * security provider, if there was one.
  */
 class InvalidSignatureException(cause: Throwable? = null) : ExportedAuthException("invalid signature", cause)
 
 /**
- * The request already had its answer. The first authentic one closes it, also when it is a refusal of the
- * peer or when the caller's validator refuses the chain. To ask again, make a new request.
+ * The request already had its answer, or a concurrent call of `verify` closed it first. The first
+ * authentic answer closes it, also when it is a refusal of the peer or when the caller's validator refuses
+ * the chain. To ask again, make a new request.
  */
 class AlreadyAnsweredException : ExportedAuthException("request already answered")
 
@@ -161,7 +173,7 @@ class AlreadyAnsweredException : ExportedAuthException("request already answered
 class PeerDeclinedException : ExportedAuthException("peer declined to authenticate")
 
 /**
- * The caller's validator refused the certificate chain. The cause is the exception it threw. The request
+ * The caller's validator refused the certificate chain. The cause is the [Exception] it threw. The request
  * is closed.
  */
 class CertificateRejectedException(cause: Throwable) : ExportedAuthException("certificate rejected", cause)
