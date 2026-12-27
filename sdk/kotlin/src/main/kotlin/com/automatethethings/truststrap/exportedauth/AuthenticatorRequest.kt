@@ -34,7 +34,8 @@ fun interface CertificateValidator {
     /**
      * Returns to accept [chain], which has at least one certificate, and throws an exception to refuse
      * it. [AuthenticatorRequest.verify] then throws [CertificateRejectedException] with that exception
-     * as the cause.
+     * as the cause. A [Throwable] that is not an [Exception] passes through [AuthenticatorRequest.verify]
+     * unchanged. In both cases the request is closed.
      */
     fun validate(chain: List<X509Certificate>)
 }
@@ -76,23 +77,31 @@ class AuthenticatorRequest internal constructor(
      * certificates are trusted.
      *
      * The first authentic answer is the only one. It gives an identity, [PeerDeclinedException] or
-     * [CertificateRejectedException], and every later call throws [AlreadyAnsweredException]. So does a
-     * concurrent call with another authentic answer. The request is closed before [validator] is called.
+     * [CertificateRejectedException], and every later call throws [AlreadyAnsweredException], whatever
+     * [authenticator] is. So does a concurrent call with an authentic answer, the same one or another,
+     * when the other call closed the request first. The request is closed before [validator] is called.
      *
      * An authenticator refused for another reason is not an answer, and the request stays open.
      *
-     * @throws AlreadyAnsweredException if the request already had its answer
+     * The exceptions are in the order of the checks, and the first fault found decides. An empty
+     * authenticator has no context, scheme, certificate or signature to check, so it gives none of
+     * [ContextMismatchException], [SchemeNotAllowedException], [InvalidCertificateException] and
+     * [InvalidSignatureException].
+     *
+     * @throws AlreadyAnsweredException if the request already had its answer. This is checked first, and
+     *   again when [authenticator] has proved authentic
      * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
      * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does
-     *   not have the encoding of RFC 9261, or it has an extension in a certificate entry
-     * @throws ContextMismatchException if it carries the context of another request. An empty
+     *   not have the encoding of RFC 9261, or it has a Certificate message with no certificate or with
+     *   an extension in a certificate entry
+     * @throws ContextMismatchException if it carries another context than this request. An empty
      *   authenticator carries none, so one that answers another request gives [FinishedMismatchException]
      * @throws SchemeNotAllowedException if its signature scheme is not one of the connection's. Neither
      *   its signature nor its Finished value has been checked, so it may not come from the peer
      * @throws FinishedMismatchException if it was made on another connection or in the other role, it or
      *   the request was changed, or it is an empty one for another request
-     * @throws InvalidCertificateException if a certificate does not parse, or the key usage of the first
-     *   one does not allow signatures
+     * @throws InvalidCertificateException if a certificate is not exactly one DER certificate, or the key
+     *   usage of the first one does not allow signatures
      * @throws InvalidSignatureException if the signature does not verify with the key of the first
      *   certificate, or the scheme does not fit that key
      * @throws PeerDeclinedException if the peer sent an authentic empty authenticator
@@ -174,22 +183,30 @@ class PeerAuthenticatorRequest internal constructor(
      *
      * A context is answered once on a connection, by [authenticate] or [decline]. A second answer
      * throws [com.automatethethings.truststrap.error.ContextReusedException], and so does a call while
-     * another one makes the answer. When [authenticate] fails to make an answer, the request stays open.
+     * another one makes the answer. A call that fails does not use the context, so a request that was
+     * open stays open.
      *
+     * The exceptions are in the order of the checks, and the first fault found decides. So a wrong
+     * [chain] is reported also when the request already has its answer, and a wrong [key] only when the
+     * context is free.
+     *
+     * @throws java.security.cert.CertificateEncodingException if a certificate of [chain] cannot give its
+     *   encoding
      * @throws NoCertificatesException if [chain] is empty
-     * @throws InvalidCertificateException if a certificate does not parse, or the key usage of the first
-     *   one does not allow signatures
+     * @throws InvalidCertificateException if the encoding of a certificate is not exactly one DER
+     *   certificate, or the key usage of the first one does not allow signatures
      * @throws NoCommonSchemeException if no scheme is in the connection's list and in the request and
      *   fits the key of the first certificate
-     * @throws com.automatethethings.truststrap.error.SigningFailedException if [key] cannot sign with
-     *   the scheme, for example because it is of another type than the key of the first certificate
-     * @throws KeyMismatchException if [key] can sign with the scheme, but is not the key of the first
-     *   certificate
-     * @throws MessageTooLargeException if the authenticator would have more than 262144 bytes
      * @throws com.automatethethings.truststrap.error.ContextReusedException if the context was already
      *   used on the connection
      * @throws com.automatethethings.truststrap.error.TooManyRequestsException if the connection has used
      *   [ExportedAuthConnection.MAX_CONTEXTS] contexts
+     * @throws com.automatethethings.truststrap.error.SigningFailedException if [key] cannot sign with
+     *   the scheme, for example because it is a key of another algorithm
+     * @throws KeyMismatchException if [key] can sign with the scheme, but is not the key of the first
+     *   certificate
+     * @throws MessageTooLargeException if the authenticator would have more than 262144 bytes. A chain
+     *   that does not fit the 24-bit length fields of a Certificate message is refused before [key] signs
      */
     fun authenticate(chain: List<X509Certificate>, key: PrivateKey): ByteArray =
         authenticate(chain.map { it.encoded }) { scheme, content -> scheme.sign(key, content) }
@@ -223,6 +240,8 @@ class PeerAuthenticatorRequest internal constructor(
      * Answers with an empty authenticator: an authenticated refusal (RFC 9261 section 6). It does not
      * tell the peer the reason, and it is the one answer to the request.
      *
+     * The exceptions are in the order of the checks.
+     *
      * @throws com.automatethethings.truststrap.error.ContextReusedException if the context was already
      *   used on the connection
      * @throws com.automatethethings.truststrap.error.TooManyRequestsException if the connection has used
@@ -249,12 +268,13 @@ class PeerAuthenticatorRequest internal constructor(
  * requests can find the right one (RFC 9261 section 7.2). An empty authenticator carries none, and the
  * result is then null.
  *
- * Only the encoding and the size are checked. Use the context to choose the [AuthenticatorRequest], and
+ * Only the size and then the encoding are checked. Use the context to choose the [AuthenticatorRequest], and
  * trust nothing before [AuthenticatorRequest.verify].
  *
  * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
  * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does not
- *   have the encoding of RFC 9261, or it has an extension in a certificate entry
+ *   have the encoding of RFC 9261, or it has a Certificate message with no certificate or with an
+ *   extension in a certificate entry
  */
 fun authenticatorContext(authenticator: ByteArray): ByteArray? =
     AuthenticatorMessage.decode(authenticator).proof?.context
@@ -266,7 +286,13 @@ fun authenticatorContext(authenticator: ByteArray): ByteArray? =
 internal fun signedContent(transcript: ByteArray): ByteArray =
     (" ".repeat(64) + "Exported Authenticator\u0000").toByteArray(Charsets.US_ASCII) + transcript
 
-/** Parses the certificates and checks that the key of the first one may sign. */
+/**
+ * Parses the certificates and then checks that the key of the first one may sign. [encoded] has at least
+ * one certificate.
+ *
+ * @throws InvalidCertificateException if a certificate is not exactly one DER certificate, or the first
+ *   one has a Key Usage extension without the digitalSignature bit
+ */
 internal fun parseChain(encoded: List<ByteArray>): List<X509Certificate> {
     val factory = CertificateFactory.getInstance("X.509")
     val chain = encoded.map { der ->

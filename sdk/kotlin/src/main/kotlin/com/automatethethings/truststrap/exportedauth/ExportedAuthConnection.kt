@@ -37,7 +37,8 @@ fun interface TlsExporter {
     /**
      * Returns [length] bytes for [label] and [context]. The SDK always gives an empty [context]. An
      * exception, or a result of another length, makes [ExportedAuthConnection.fromExporter] throw
-     * [NoExporterException]. The SDK copies the result and does not clear the returned array.
+     * [NoExporterException]. That function makes four calls, two for each role. The SDK copies the
+     * result and does not clear the returned array.
      */
     fun export(label: String, context: ByteArray, length: Int): ByteArray
 }
@@ -99,6 +100,11 @@ class ExportedAuthConnection private constructor(
      * trailing dot is refused, and an internationalized name must be in its ASCII form. With null, the
      * default, the request has no server name.
      *
+     * A DNS host name has at most 253 characters. Its labels have 1 to 63 letters, digits and hyphens,
+     * with no hyphen at either end, and the last label is not all digits.
+     *
+     * The exceptions are in the order of the checks. A refused [serverName] uses no context.
+     *
      * @throws InvalidServerNameException if [serverName] is not a DNS host name, or a server sets one
      * @throws TooManyRequestsException if the connection has used [MAX_CONTEXTS] contexts
      */
@@ -118,16 +124,20 @@ class ExportedAuthConnection private constructor(
     }
 
     /**
-     * Reads a request of the peer. It ignores extensions that it does not know, and it copies [data].
-     * Whether the context was already used is checked when the request is answered, not here.
+     * Reads a request of the peer, and copies [data]. It reads the extensions signature_algorithms and
+     * server_name, and ignores the content of all others. Whether the context was already used is checked
+     * when the request is answered, not here.
+     *
+     * The exceptions are in the order of the checks, and the first fault found decides.
      *
      * @throws com.automatethethings.truststrap.error.MessageTooLargeException if [data] has more than
      *   65536 bytes
      * @throws com.automatethethings.truststrap.error.WrongRoleException if an endpoint of the local role
-     *   made the request, for example if a request of the local endpoint comes back
+     *   made the request, for example if a request of the local endpoint comes back. The first byte, the
+     *   message type, decides this, also when the rest is malformed
      * @throws com.automatethethings.truststrap.error.MalformedMessageException if [data] does not have
-     *   the encoding of RFC 9261, has no signature scheme, or has a server name that is not a DNS host
-     *   name or comes from a server
+     *   the encoding of RFC 9261, has two extensions of one type, has no signature scheme, or has a
+     *   server name that is not one DNS host name as [newRequest] describes it, or comes from a server
      */
     fun parseRequest(data: ByteArray): PeerAuthenticatorRequest {
         val message = data.copyOf()
@@ -159,6 +169,9 @@ class ExportedAuthConnection private constructor(
     /**
      * Records that a context is used. RFC 9261 section 4 makes it unique across the requests of both
      * directions, and section 5.2 forbids a second authenticator for it.
+     *
+     * @throws ContextReusedException if the context is recorded, also when the limit is reached
+     * @throws TooManyRequestsException if [MAX_CONTEXTS] other contexts are recorded
      */
     internal fun useContext(context: ByteArray): Unit = synchronized(contexts) {
         val key = contextKey(context)
@@ -177,8 +190,9 @@ class ExportedAuthConnection private constructor(
         /**
          * The number of request contexts, of both directions together, that one connection accepts.
          * A context counts from the time [newRequest] makes it or the peer's request is answered, and
-         * as long as the [ExportedAuthConnection] exists. [parseRequest] alone does not count. The limit
-         * bounds the memory for contexts.
+         * as long as the [ExportedAuthConnection] exists. While an answer is made its context counts, and
+         * if that fails it no longer does. [parseRequest] alone does not count. The limit bounds the
+         * memory for contexts.
          */
         const val MAX_CONTEXTS = 1 shl 14
 
@@ -201,13 +215,19 @@ class ExportedAuthConnection private constructor(
          * platform without it, the JDK included. There, use [fromExporter] with the exporter of the
          * TLS library.
          *
-         * @throws NoExporterException if the platform has no exporter, or it gives no value, for example
-         *   because the connection is closed
+         * The exceptions are in the order of the checks, and the first fault found decides.
+         * [NoExporterException] is there twice: the platform is checked first, and the exporter is used
+         * last.
+         *
+         * @throws NoExporterException if the platform has no exporter
          * @throws HandshakeIncompleteException if the TLS session is not established
          * @throws NotTls13Exception if the connection is not a TLS 1.3 connection
          * @throws UnsupportedCipherSuiteException if the cipher suite is not one of RFC 8446 appendix B.4
          * @throws NoSchemesException if [schemes] is empty
-         * @throws UnsupportedSchemeException if no installed security provider implements one of [schemes]
+         * @throws UnsupportedSchemeException if [schemes] has a scheme that no installed security provider
+         *   implements
+         * @throws NoExporterException if the exporter fails or gives no value, for example because the
+         *   connection is closed, or gives a wrong number of bytes
          */
         @JvmStatic
         fun fromSocket(socket: SSLSocket, schemes: List<SignatureScheme>): ExportedAuthConnection =
@@ -221,7 +241,18 @@ class ExportedAuthConnection private constructor(
 
         /**
          * Returns the endpoint of an established TLS connection of an [SSLEngine]. The rules, the
-         * meaning of [schemes] and the exceptions are those of [fromSocket].
+         * meaning of [schemes], and the exceptions and their order are those of [fromSocket]. The role is
+         * that of [engine], which is not kept.
+         *
+         * @throws NoExporterException if the platform has no exporter
+         * @throws HandshakeIncompleteException if the TLS session is not established
+         * @throws NotTls13Exception if the connection is not a TLS 1.3 connection
+         * @throws UnsupportedCipherSuiteException if the cipher suite is not one of RFC 8446 appendix B.4
+         * @throws NoSchemesException if [schemes] is empty
+         * @throws UnsupportedSchemeException if [schemes] has a scheme that no installed security provider
+         *   implements
+         * @throws NoExporterException if the exporter fails or gives no value, for example because the
+         *   connection is closed, or gives a wrong number of bytes
          */
         @JvmStatic
         fun fromEngine(engine: SSLEngine, schemes: List<SignatureScheme>): ExportedAuthConnection =
@@ -261,8 +292,12 @@ class ExportedAuthConnection private constructor(
          * be 0x0304, and [cipherSuite] the negotiated suite, both as numbers of the TLS registries. The
          * [exporter] is called before the function returns and is not kept.
          *
+         * The exceptions are in the order of the checks, and the first fault found decides. The
+         * [exporter] is called only when the other parameters are right.
+         *
          * @throws NoSchemesException if [schemes] is empty
-         * @throws UnsupportedSchemeException if no installed security provider implements one of [schemes]
+         * @throws UnsupportedSchemeException if [schemes] has a scheme that no installed security provider
+         *   implements
          * @throws NotTls13Exception if [version] is not 0x0304
          * @throws UnsupportedCipherSuiteException if [cipherSuite] is not one of RFC 8446 appendix B.4
          * @throws NoExporterException if [exporter] throws an exception or returns a wrong number of bytes
