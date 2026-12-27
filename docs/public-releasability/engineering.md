@@ -78,7 +78,7 @@ path/to/file.go:12: [lab-host]
 
 The report adds guidance for the class. It never prints the matched text or the pattern, because a CI log can be public. Open the file at that line to see the value.
 
-A forbidden-file finding gives the path, the rule and the reason. The rule is the pattern that the path matches, `#!` and the shell's name, `unscannable` for a binary or oversize file, or `releasability-exempt.txt` for an exemption that no longer applies.
+A forbidden-file finding gives the path, the rule, the reason and the fix. The rule is the pattern that the path matches, `#!` and the shell's name, `unscannable` for a binary or oversize file, or `releasability-exempt.txt` for an exemption that no longer applies.
 
 ### What the gate reads
 

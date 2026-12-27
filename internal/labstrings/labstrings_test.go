@@ -682,10 +682,16 @@ func TestScan_AFileWhoseEveryClassIsAllowedIsNeverRead(t *testing.T) {
 		Reason:  "a tree this repository does not author and does not publish edits to",
 	}}
 
-	// The file does not exist, and Scan skips an absent file without an
-	// error, so this checks only that the call gives no finding and no error.
-	// TestLoadPatterns_TakesTheFilesClassSet shows that such a file is not read.
-	findings, err := Scan(t.TempDir(), []string{"vendored/thing.js"}, rules)
+	// vendored is a regular file, so any attempt to read a path under it fails
+	// with a ReadError. The first call shows that; the second shows that the rule
+	// keeps Scan from trying.
+	root, _ := writeTree(t, map[string]string{"vendored": "not a directory\n"})
+	files := []string{"vendored/thing.js"}
+	var readErr *ReadError
+	if _, err := Scan(root, files, nil); !errors.As(err, &readErr) {
+		t.Fatalf("Scan with no rule: err = %v, want *ReadError", err)
+	}
+	findings, err := Scan(root, files, rules)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}

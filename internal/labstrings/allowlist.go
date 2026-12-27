@@ -42,6 +42,9 @@ type AllowRule struct {
 // whole tree or a file that cannot carry a comment, and it has to say why.
 var DefaultAllowList = []AllowRule{}
 
+// allowListName is AllowRuleError.List for an AllowRule.
+const allowListName = "allow-list"
+
 // ValidateAllowList returns an *AllowRuleError for the first unusable entry, or
 // nil. An entry is unusable when it has no path, no reason or no class, names an
 // unknown class, or has a malformed path pattern. Scan calls it, so such a rule
@@ -53,19 +56,19 @@ func ValidateAllowList(rules []AllowRule) error {
 	for i, r := range rules {
 		switch {
 		case r.Path == "":
-			return &AllowRuleError{Index: i, Problem: "no path pattern"}
+			return &AllowRuleError{List: allowListName, Index: i, Problem: "no path pattern"}
 		case strings.TrimSpace(r.Reason) == "":
-			return &AllowRuleError{Index: i, Path: r.Path, Problem: "no reason given"}
+			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "no reason given"}
 		case len(r.Classes) == 0:
-			return &AllowRuleError{Index: i, Path: r.Path, Problem: "no classes listed"}
+			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "no classes listed"}
 		}
 		for _, c := range r.Classes {
 			if !known[c] {
-				return &AllowRuleError{Index: i, Path: r.Path, Problem: "unknown class " + string(c)}
+				return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "unknown class " + string(c)}
 			}
 		}
 		if err := validatePattern(r.Path); err != nil {
-			return &AllowRuleError{Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
+			return &AllowRuleError{List: allowListName, Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
 		}
 	}
 	return nil

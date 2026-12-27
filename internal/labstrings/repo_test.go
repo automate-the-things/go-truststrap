@@ -86,7 +86,7 @@ func TestTheTrackedTreeCarriesNoForbiddenFile(t *testing.T) {
 			b.WriteString(f.String())
 			b.WriteString("\n")
 		}
-		t.Fatalf("%d tracked file(s) must not be published -- `git rm --cached` them:\n\n%s", len(findings), b.String())
+		t.Fatalf("%d forbidden-file finding(s) -- fix each one as its line says:\n\n%s", len(findings), b.String())
 	}
 }
 
@@ -196,19 +196,89 @@ func TestThePlantedForbiddenFileIsCaught(t *testing.T) {
 }
 
 // TestForbiddenFiles_RefusesAnUnusableRule keeps the forbidden list honest the
-// same way ValidateAllowList keeps the allow-list honest.
-func TestForbiddenFiles_RefusesAnUnusableRule(t *testing.T) {
-	cases := map[string]ForbiddenRule{
-		"no path":           {Reason: "because"},
-		"no reason":         {Path: "**/*.sh"},
-		"malformed pattern": {Path: "sdk/[a-/build/**", Reason: "because"},
+// same way ValidateAllowList keeps the allow-list honest. The error names the
+// forbidden-file list, so the reader does not look for the entry in the allow-list.
+// TestForbiddenFinding_NamesTheFixForItsKind pins the text of each kind of finding
+// of the check by file. Only a file that must not be tracked at all is told to
+// untrack it and nothing else: a binary or oversize file can also be exempted, and
+// a stale exemption is a line to remove, not a file.
+func TestForbiddenFinding_NamesTheFixForItsKind(t *testing.T) {
+	root, files := writeTree(t, map[string]string{
+		"notes/draft.tmp":   "text\n",
+		"tools/run":         "#!/bin/sh\n",
+		"assets/blob.bin":   "\x00",
+		"captures/huge.log": strings.Repeat("x", MaxTextSize+1),
+	})
+	named, err := ForbiddenFiles(files, []ForbiddenRule{{Path: "**/*.tmp", Reason: "drafts stay local"}})
+	if err != nil {
+		t.Fatalf("ForbiddenFiles: %v", err)
 	}
-	for name, rule := range cases {
+	scripts, err := ShellScripts(root, files)
+	if err != nil {
+		t.Fatalf("ShellScripts: %v", err)
+	}
+	unscannable, err := Unscannable(root, files, []Exemption{{Path: "gone.bin", Reason: "removed"}})
+	if err != nil {
+		t.Fatalf("Unscannable: %v", err)
+	}
+	got := map[string]string{}
+	for _, f := range append(append(named, scripts...), unscannable...) {
+		got[f.Path] = f.String()
+	}
+
+	const (
+		untrack = "remove it from the index with `git rm --cached`, and add it to .gitignore if you still need it locally"
+		exempt  = "remove it from the index with `git rm --cached`, or, to publish it, list it with a one-line reason in releasability-exempt.txt"
+	)
+	want := map[string]string{
+		"notes/draft.tmp": `notes/draft.tmp: [forbidden-file] rule "**/*.tmp" -- drafts stay local. Fix: ` + untrack,
+		"tools/run": `tools/run: [forbidden-file] rule "#!sh" -- this repository carries no shell scripts, ` +
+			`whatever their name: write the tool in Go, or as a Makefile recipe. Fix: ` + untrack,
+		"assets/blob.bin": `assets/blob.bin: [forbidden-file] rule "unscannable" -- binary (NUL byte in the first 8 KiB), ` +
+			`so the gate cannot vouch for it as text. Fix: ` + exempt,
+		"captures/huge.log": `captures/huge.log: [forbidden-file] rule "unscannable" -- larger than 1048576 bytes, ` +
+			`so the gate cannot vouch for it as text. Fix: ` + exempt,
+		"gone.bin": `gone.bin: [forbidden-file] rule "releasability-exempt.txt" -- the exemption names no binary or ` +
+			`oversize file that is tracked and in the work tree. Fix: remove its line from releasability-exempt.txt`,
+	}
+	if len(got) != len(want) {
+		t.Errorf("got findings for %d paths, want %d: %v", len(got), len(want), got)
+	}
+	for name, text := range want {
+		if got[name] != text {
+			t.Errorf("finding for %s:\n got %s\nwant %s", name, got[name], text)
+		}
+	}
+}
+
+func TestForbiddenFiles_RefusesAnUnusableRule(t *testing.T) {
+	cases := map[string]struct {
+		rule ForbiddenRule
+		want string
+	}{
+		"no path": {
+			rule: ForbiddenRule{Reason: "because"},
+			want: "labstrings: forbidden-file list entry 1 (): no path pattern",
+		},
+		"no reason": {
+			rule: ForbiddenRule{Path: "**/*.sh"},
+			want: "labstrings: forbidden-file list entry 1 (**/*.sh): no reason given",
+		},
+		"malformed pattern": {
+			rule: ForbiddenRule{Path: "sdk/[a-/build/**", Reason: "because"},
+			want: "labstrings: forbidden-file list entry 1 (sdk/[a-/build/**): malformed path pattern: syntax error in pattern",
+		},
+	}
+	usable := ForbiddenRule{Path: "*.log", Reason: "because"}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := ForbiddenFiles([]string{"x"}, []ForbiddenRule{rule})
+			_, err := ForbiddenFiles([]string{"x"}, []ForbiddenRule{usable, tc.rule})
 			var ruleErr *AllowRuleError
 			if !errors.As(err, &ruleErr) {
 				t.Fatalf("err = %v, want *AllowRuleError", err)
+			}
+			if err.Error() != tc.want {
+				t.Errorf("error = %q, want %q", err, tc.want)
 			}
 		})
 	}

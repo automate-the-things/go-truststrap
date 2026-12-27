@@ -120,7 +120,9 @@ func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFi
 		findings = append(findings, ForbiddenFinding{
 			Path:   name,
 			Rule:   "unscannable",
-			Reason: why + "; remove it, or list it with a one-line reason in " + ExemptFile,
+			Reason: why + ", so the gate cannot vouch for it as text",
+			Fix: "remove it from the index with `git rm --cached`, or, to publish it, " +
+				"list it with a one-line reason in " + ExemptFile,
 		})
 	}
 	for _, e := range exempt {
@@ -128,7 +130,8 @@ func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFi
 			findings = append(findings, ForbiddenFinding{
 				Path:   e.Path,
 				Rule:   ExemptFile,
-				Reason: "exempted, but it is not a tracked binary or oversize file; drop the stale entry",
+				Reason: "the exemption names no binary or oversize file that is tracked and in the work tree",
+				Fix:    "remove its line from " + ExemptFile,
 			})
 		}
 	}

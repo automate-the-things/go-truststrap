@@ -144,8 +144,8 @@ func TestLoadExemptions_AMissingListFailsClosed(t *testing.T) {
 	}
 }
 
-// TestScan_OwnerPathsMatchInAnyCase: the rule set is case-insensitive
-// throughout, as the scope rule requires.
+// TestScan_OwnerPathsMatchInAnyCase: the owner-path patterns of testPatternsFile
+// ignore case, so a path in capitals must be reported too.
 func TestScan_OwnerPathsMatchInAnyCase(t *testing.T) {
 	useTestPatterns(t)
 	root, files := writeTree(t, map[string]string{

@@ -23,8 +23,8 @@ type ForbiddenRule struct {
 	// Path is a slash-separated pattern with the syntax of AllowRule.Path.
 	Path string
 
-	// Reason says why no file matching Path may be tracked, and what to do
-	// instead. It is printed with every finding.
+	// Reason says why no file matching Path may be tracked and, where there is
+	// one, what to use instead. It is printed with every finding.
 	Reason string
 }
 
@@ -89,12 +89,25 @@ type ForbiddenFinding struct {
 
 	// Reason explains the finding.
 	Reason string
+
+	// Fix says how to resolve the finding. It differs by kind: a forbidden file
+	// or a shell script has to be untracked, a binary or oversize file can be
+	// exempted instead, and a stale exemption is removed from ExemptFile.
+	Fix string
 }
 
-// String renders the finding on one line: the path, the rule and the reason.
+// String renders the finding on one line: the path, the rule, the reason and the
+// fix.
 func (f ForbiddenFinding) String() string {
-	return fmt.Sprintf("%s: [forbidden-file] matches %q -- %s", f.Path, f.Rule, f.Reason)
+	return fmt.Sprintf("%s: [forbidden-file] rule %q -- %s. Fix: %s", f.Path, f.Rule, f.Reason, f.Fix)
 }
+
+// untrackFix is the Fix for a file that must not be tracked at all.
+const untrackFix = "remove it from the index with `git rm --cached`, and add it " +
+	"to .gitignore if you still need it locally"
+
+// forbiddenListName is AllowRuleError.List for a ForbiddenRule.
+const forbiddenListName = "forbidden-file list"
 
 // ForbiddenFiles reports every name in files that matches a rule, once each, with
 // the first rule it matches. It looks at the names only and opens no file.
@@ -106,24 +119,24 @@ func (f ForbiddenFinding) String() string {
 func ForbiddenFiles(files []string, rules []ForbiddenRule) ([]ForbiddenFinding, error) {
 	for i, r := range rules {
 		if r.Path == "" {
-			return nil, &AllowRuleError{Index: i, Problem: "forbidden rule has no path pattern"}
+			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Problem: "no path pattern"}
 		}
 		if r.Reason == "" {
-			return nil, &AllowRuleError{Index: i, Path: r.Path, Problem: "forbidden rule has no reason"}
+			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: "no reason given"}
 		}
 		if err := validatePattern(r.Path); err != nil {
-			return nil, &AllowRuleError{Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
+			return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
 		}
 	}
 	var findings []ForbiddenFinding
 	for _, name := range files {
-		for _, r := range rules {
+		for i, r := range rules {
 			ok, err := MatchPath(r.Path, name)
 			if err != nil {
-				return nil, &AllowRuleError{Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
+				return nil, &AllowRuleError{List: forbiddenListName, Index: i, Path: r.Path, Problem: "malformed path pattern: " + err.Error()}
 			}
 			if ok {
-				findings = append(findings, ForbiddenFinding{Path: name, Rule: r.Path, Reason: r.Reason})
+				findings = append(findings, ForbiddenFinding{Path: name, Rule: r.Path, Reason: r.Reason, Fix: untrackFix})
 				break
 			}
 		}
@@ -169,6 +182,7 @@ func ShellScripts(root string, files []string) ([]ForbiddenFinding, error) {
 				Path:   name,
 				Rule:   "#!" + interpreter,
 				Reason: shellScriptReason,
+				Fix:    untrackFix,
 			})
 		}
 	}
