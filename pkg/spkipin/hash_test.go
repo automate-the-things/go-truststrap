@@ -31,7 +31,7 @@ func readVectors(t *testing.T) []pinVector {
 	t.Helper()
 	data, err := os.ReadFile(vectorFile)
 	require.NoError(t, err)
-	var vectors []pinVector
+	vectors := make([]pinVector, 0, 4*len(Hashes()))
 	for line := range strings.Lines(string(data)) {
 		if strings.HasPrefix(line, "#") {
 			continue
