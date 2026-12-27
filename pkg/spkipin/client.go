@@ -26,6 +26,7 @@ const (
 // ClientConfig configures the SPKI-pinned TLS bootstrap client.
 type ClientConfig struct {
 	// ServerURL is the base URL of the xKMS server (e.g., "https://kms.example.com:8443").
+	// A fetch from any other scheme fails with ErrInsecureURL.
 	ServerURL string
 
 	// SPKIPinSHA256 is the hex-encoded SHA-256 hash of the server's SPKI.
@@ -97,12 +98,9 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 
 	return &Client{
 		config: cfg,
-		httpClient: &http.Client{
-			Timeout: cfg.ConnectTimeout,
-			Transport: &http.Transport{
-				TLSClientConfig: tlsConfig,
-			},
-		},
+		httpClient: NewHTTPSClient(&http.Transport{
+			TLSClientConfig: tlsConfig,
+		}, cfg.ConnectTimeout),
 		logger: cfg.Logger.With("component", "spkipin_client"),
 	}, nil
 }

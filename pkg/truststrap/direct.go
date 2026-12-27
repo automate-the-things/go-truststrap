@@ -82,13 +82,10 @@ func NewDirectBootstrapper(cfg *DirectConfig) (*DirectBootstrapper, error) {
 	return &DirectBootstrapper{
 		serverURL:  cfg.ServerURL,
 		bundlePath: bundlePath,
-		client: &http.Client{
-			Timeout: connectTO,
-			Transport: &http.Transport{
-				Proxy:           http.ProxyFromEnvironment,
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13},
-			},
-		},
+		client: spkipin.NewHTTPSClient(&http.Transport{
+			Proxy:           http.ProxyFromEnvironment,
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13},
+		}, connectTO),
 		logger: logger.With("component", "direct_bootstrapper"),
 	}, nil
 }

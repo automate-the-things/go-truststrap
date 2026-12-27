@@ -26,7 +26,7 @@ Bootstrap is a **one-time step** when a node is enrolled:
 2. **[SPKI pinning](../spki-pinning/architecture.md)**: TLS with a pin distributed out-of-band
 3. **[Direct HTTPS](../direct-https/architecture.md)**: an HTTPS request checked against the system trust store
 
-Every method uses TLS 1.3.
+Every method that fetches over the network uses TLS 1.3. It refuses a server URL that is not `https://`, and a redirect to one, before it sends anything.
 
 The caller can replace this order. A method without configuration is skipped.
 

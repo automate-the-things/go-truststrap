@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 // spkiPinForServerCert computes the SPKI pin of the test server's leaf
@@ -496,26 +498,16 @@ func TestHostPortFromURL_HTTPSDefaultPort(t *testing.T) {
 	}
 }
 
-func TestHostPortFromURL_HTTPDefaultPort(t *testing.T) {
-	host, port, err := hostPortFromURL("http://bootstrap.example.com")
-	if err != nil {
-		t.Fatalf("hostPortFromURL() error = %v", err)
-	}
-	if host != "bootstrap.example.com" {
-		t.Errorf("host = %q, want bootstrap.example.com", host)
-	}
-	if port != 80 {
-		t.Errorf("port = %d, want 80", port)
-	}
-}
-
-func TestHostPortFromURL_UnknownSchemeNoPort(t *testing.T) {
-	_, _, err := hostPortFromURL("ftp://kms.example.com")
-	if err == nil {
-		t.Fatal("hostPortFromURL(unknown scheme, no port) should return error")
-	}
-	if !strings.Contains(err.Error(), "infer port") {
-		t.Errorf("error = %q, want message mentioning port inference", err.Error())
+func TestHostPortFromURL_RefusesOtherSchemes(t *testing.T) {
+	for _, url := range []string{
+		"http://kms.example.com",
+		"http://kms.example.com:8443",
+		"ftp://kms.example.com",
+		"//kms.example.com:8443",
+	} {
+		if _, _, err := hostPortFromURL(url); !errors.Is(err, spkipin.ErrInsecureURL) {
+			t.Errorf("hostPortFromURL(%q) error = %v, want %v", url, err, spkipin.ErrInsecureURL)
+		}
 	}
 }
 

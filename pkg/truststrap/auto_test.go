@@ -182,7 +182,7 @@ func TestNewAutoBootstrapper_AllFactories(t *testing.T) {
 func TestAutoBootstrapper_FetchCABundle_DirectSuccess(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -249,7 +249,7 @@ func TestAutoBootstrapper_FetchCABundle_SPKISuccess(t *testing.T) {
 
 func TestAutoBootstrapper_FetchCABundle_AllFail(t *testing.T) {
 	// Direct server returns 500.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server error", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -290,7 +290,7 @@ func TestAutoBootstrapper_FetchCABundle_FallbackToSecondMethod(t *testing.T) {
 
 	// First server (for DANE) - unreachable.
 	// Second server (for Direct) - works.
-	directServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	directServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -326,7 +326,7 @@ func TestAutoBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 		MethodOrder:      []Method{MethodDirect},
 		PerMethodTimeout: 10 * time.Second,
 		Direct: &DirectConfig{
-			ServerURL:      "http://192.0.2.1:1",
+			ServerURL:      "https://192.0.2.1:1",
 			ConnectTimeout: 10 * time.Second,
 		},
 	})
@@ -350,7 +350,7 @@ func TestAutoBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 func TestAutoBootstrapper_FetchCABundle_SkipsUnconfiguredMethods(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -427,7 +427,7 @@ func TestAutoBootstrapper_Close(t *testing.T) {
 func TestAutoFetch_Success(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(bundle.combinedPEM)
 	}))
@@ -469,7 +469,7 @@ func TestAutoFetch_NoMethodsConfigured(t *testing.T) {
 }
 
 func TestAutoFetch_AllFail(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fail", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -494,7 +494,7 @@ func TestAutoBootstrapper_ImplementsBootstrapper(t *testing.T) {
 
 func TestAutoBootstrapper_FetchCABundle_MultipleMethodsFail_AggregateError(t *testing.T) {
 	// Both DANE (no resolver) and Direct (server 500) should fail.
-	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	failServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fail", http.StatusInternalServerError)
 	}))
 	defer failServer.Close()

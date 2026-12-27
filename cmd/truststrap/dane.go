@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeremyhahn/go-truststrap/pkg/dane"
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 const (
@@ -161,12 +162,9 @@ func runDANEFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%w: %w", ErrVerificationFailed, err)
 	}
 
-	httpClient := &http.Client{
-		Timeout: defaultDANEResolveTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: tlsCfg,
-		},
-	}
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: tlsCfg,
+	}, defaultDANEResolveTimeout)
 	defer httpClient.CloseIdleConnections()
 
 	slog.Debug("fetching CA bundle with DANE verification", "url", serverURL)

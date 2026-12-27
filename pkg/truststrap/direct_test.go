@@ -86,7 +86,7 @@ func TestNewDirectBootstrapper_CustomConfig(t *testing.T) {
 func TestDirectBootstrapper_FetchCABundle_Success(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != DefaultDirectBundlePath {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 			http.Error(w, "not found", http.StatusNotFound)
@@ -128,7 +128,7 @@ func TestDirectBootstrapper_FetchCABundle_WithQueryParams(t *testing.T) {
 	bundle := newTestCertBundle(t)
 
 	var receivedStoreType, receivedAlgorithm string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedStoreType = r.URL.Query().Get("store_type")
 		receivedAlgorithm = r.URL.Query().Get("algorithm")
 		w.WriteHeader(http.StatusOK)
@@ -161,7 +161,7 @@ func TestDirectBootstrapper_FetchCABundle_WithQueryParams(t *testing.T) {
 }
 
 func TestDirectBootstrapper_FetchCABundle_ServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -184,7 +184,7 @@ func TestDirectBootstrapper_FetchCABundle_ServerError(t *testing.T) {
 }
 
 func TestDirectBootstrapper_FetchCABundle_EmptyResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		// Write nothing.
 	}))
@@ -208,7 +208,7 @@ func TestDirectBootstrapper_FetchCABundle_EmptyResponse(t *testing.T) {
 }
 
 func TestDirectBootstrapper_FetchCABundle_InvalidPEMResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("this is not PEM data at all"))
 	}))
@@ -244,7 +244,7 @@ func TestDirectBootstrapper_FetchCABundle_UnparseableCertSkipped(t *testing.T) {
 	combined = append(combined, badCertPEM...)
 	combined = append(combined, bundle.rsaRootPEM...)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(combined)
 	}))
@@ -276,7 +276,7 @@ func TestDirectBootstrapper_FetchCABundle_AllCertsUnparseable(t *testing.T) {
 		Bytes: []byte("invalid DER"),
 	})
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(badPEM)
 	}))
@@ -305,7 +305,7 @@ func TestDirectBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-done:
 		case <-r.Context().Done():
@@ -336,7 +336,7 @@ func TestDirectBootstrapper_FetchCABundle_ContextCancelled(t *testing.T) {
 
 func TestDirectBootstrapper_FetchCABundle_UnreachableServer(t *testing.T) {
 	bs, err := NewDirectBootstrapper(&DirectConfig{
-		ServerURL:      "http://192.0.2.1:1", // RFC 5737 TEST-NET, guaranteed unreachable
+		ServerURL:      "https://192.0.2.1:1", // RFC 5737 TEST-NET, guaranteed unreachable
 		ConnectTimeout: 100 * time.Millisecond,
 	})
 	if err != nil {
@@ -357,7 +357,7 @@ func TestDirectBootstrapper_FetchCABundle_UnreachableServer(t *testing.T) {
 }
 
 func TestDirectBootstrapper_FetchCABundle_NotFoundPath(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 	}))
 	defer server.Close()

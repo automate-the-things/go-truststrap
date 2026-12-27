@@ -209,12 +209,9 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 		return nil, fmt.Errorf("%w: %w", ErrDANEVerificationFailed, err)
 	}
 	tlsCfg.MinVersion = tls.VersionTLS13
-	httpClient := &http.Client{
-		Timeout: b.connectTO,
-		Transport: &http.Transport{
-			TLSClientConfig: tlsCfg,
-		},
-	}
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: tlsCfg,
+	}, b.connectTO)
 	defer httpClient.CloseIdleConnections()
 
 	bundleURL := b.serverURL + b.bundlePath

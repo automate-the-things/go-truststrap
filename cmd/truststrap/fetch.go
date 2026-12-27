@@ -204,11 +204,9 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 
 	tlsCfg.MinVersion = tls.VersionTLS13
 
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: tlsCfg,
-		},
-	}
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: tlsCfg,
+	}, 0) // the context carries the timeout
 	defer httpClient.CloseIdleConnections()
 
 	return fetchHTTPBundle(ctx, httpClient, serverURL)
@@ -255,20 +253,18 @@ func fetchSPKI(ctx context.Context, serverURL, pinHex, certFile, keyFile string)
 func fetchDirect(ctx context.Context, serverURL string) ([]byte, error) {
 	slog.Debug("direct HTTPS fetch (system trust store)", "url", serverURL)
 
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS13,
-			},
+	httpClient := spkipin.NewHTTPSClient(&http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
 		},
-	}
+	}, 0) // the context carries the timeout
 	defer httpClient.CloseIdleConnections()
 
 	return fetchHTTPBundle(ctx, httpClient, serverURL)
 }
 
 // fetchHTTPBundle performs an HTTP GET to the bootstrap CA bundle endpoint
-// and returns the response body.
+// and returns the response body. client comes from spkipin.NewHTTPSClient.
 func fetchHTTPBundle(ctx context.Context, client *http.Client, serverURL string) ([]byte, error) {
 	url := serverURL + spkipin.CABundlePath
 

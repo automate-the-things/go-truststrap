@@ -135,6 +135,8 @@ serverConfig, err := spkipin.NewMutualServerTLSConfig(&spkipin.MutualConfig{
 })
 ```
 
+`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL.
+
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 
 All four require TLS 1.3 and disable session tickets. Those that check a pin do it in `VerifyConnection`, and the client ones also set `InsecureSkipVerify`. If you modify a configuration, keep those settings.
@@ -161,6 +163,7 @@ Errors in `pkg/spkipin`:
 | `ErrSPKIPinMismatch` | The peer's key is not the pin. The error is a `*PinMismatchError`, which holds both pins. |
 | `ErrInvalidCertificate` | This side's own certificate cannot be used, or its private key does not belong to it. |
 | `ErrFetchFailed` | `ServerURL` is empty, or the fetch fails. The cause is wrapped. |
+| `ErrInsecureURL` | The URL, or the target of a redirect, is not `https://`. Nothing was sent. |
 | `*ServerError` | The status is not 200. It holds the status code and the start of the server's message. |
 | `ErrEmptyResponse` | The response body is empty. |
 | `ErrResponseTooLarge` | The response body is over `MaxResponseSize`. |

@@ -18,7 +18,7 @@ type DirectConfig struct {
 
 `BundlePath` is appended to `ServerURL` as is, so `ServerURL` has no trailing slash.
 
-The bootstrapper requires TLS 1.3 and honours the proxy environment variables (`HTTPS_PROXY`, `NO_PROXY`).
+The bootstrapper requires an `https://` URL and TLS 1.3, follows a redirect only to another `https://` URL, and honours the proxy environment variables (`HTTPS_PROXY`, `NO_PROXY`).
 
 ## Go API
 
