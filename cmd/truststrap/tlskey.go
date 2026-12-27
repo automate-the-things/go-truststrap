@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -116,14 +117,28 @@ func (k *tlsKey) Destroy() {
 }
 
 // serverIdentity is the certificate of the server and its key, which may not be
-// on disk under their names yet. The holder must Destroy the key.
+// on disk under their names yet. The holder must Destroy the key, and call
+// publish or unlock.
 type serverIdentity struct {
 	cert tls.Certificate // its PrivateKey is key
 	key  *tlsKey
 
-	// publish gives the files their names. It does nothing when they had them.
-	// A failure leaves no file that was not there before.
-	publish func() error
+	// complete gives the files their names. It is nil when they have them. A
+	// failure leaves no file that was not there before.
+	complete func() error
+
+	// unlock lets other starts on the same files go on. It is held until the
+	// files have their names, and may be called more than once.
+	unlock func()
+}
+
+// publish gives the files their names, if they do not have them, and unlocks.
+func (id *serverIdentity) publish() error {
+	defer id.unlock()
+	if id.complete == nil {
+		return nil
+	}
+	return id.complete()
 }
 
 // prepareIdentity loads the server's certificate and key. If neither file
@@ -134,13 +149,46 @@ type serverIdentity struct {
 //
 // It writes nothing. The caller calls publish once nothing else can keep the
 // server from starting.
-func prepareIdentity(certFile, keyFile string) (*serverIdentity, error) {
+//
+// An identity that needs publish holds the lock of the key's directory. Without
+// it, another start could take the files of this one for an interrupted start
+// and complete them, while this one still removes them if it fails.
+func prepareIdentity(ctx context.Context, certFile, keyFile string) (*serverIdentity, error) {
+	unlock, lockErr := lockDir(ctx, filepath.Dir(keyFile))
+	if errors.Is(lockErr, ErrIdentityBusy) {
+		return nil, lockErr
+	}
+	if lockErr != nil {
+		unlock = func() {}
+	}
+	id, err := findIdentity(certFile, keyFile, lockErr)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	id.unlock = unlock
+	if id.complete == nil {
+		unlock()
+	}
+	return id, nil
+}
+
+// findIdentity is prepareIdentity without the lock. With lockErr the lock could
+// not be taken: a certificate and key that are there are still used, for example
+// from a directory this process may not read, but nothing is made or completed.
+func findIdentity(certFile, keyFile string, lockErr error) (*serverIdentity, error) {
 	const op = "prepareIdentity"
 	_, certErr := os.Stat(certFile)
 	_, keyErr := os.Stat(keyFile)
 	if errors.Is(certErr, os.ErrNotExist) {
 		if errors.Is(keyErr, os.ErrNotExist) {
+			if lockErr != nil {
+				return nil, commandWrapDetail("generateIdentity", ErrKeyGeneration, keyFile, lockErr)
+			}
 			return generateIdentity(certFile, keyFile)
+		}
+		if lockErr != nil {
+			return nil, commandWrapDetail(op, ErrCertificateLoad, certFile, errors.Join(certErr, lockErr))
 		}
 		id, err := interruptedIdentity(certFile, keyFile)
 		if err != nil {
@@ -154,7 +202,7 @@ func prepareIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &serverIdentity{cert: cert, key: key, publish: func() error { return nil }}, nil
+	return &serverIdentity{cert: cert, key: key}, nil
 }
 
 // stagedCertPrefix is the start of the name a new certificate is staged under,
@@ -165,7 +213,8 @@ func stagedCertPrefix(certFile string) string {
 
 // interruptedIdentity returns the key in keyFile with its staged certificate, or
 // nil if there is none. A first start that was killed between its two files
-// leaves one. Its publish completes that start.
+// leaves one. Publishing it completes that start. The caller holds the lock, so no
+// other start is between its two files.
 func interruptedIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	dir := filepath.Dir(certFile)
 	entries, err := os.ReadDir(dir)
@@ -185,7 +234,7 @@ func interruptedIdentity(certFile, keyFile string) (*serverIdentity, error) {
 			slog.Debug("staged certificate is not used", "path", staged, "error", err)
 			continue
 		}
-		return &serverIdentity{cert: cert, key: key, publish: func() error {
+		return &serverIdentity{cert: cert, key: key, complete: func() error {
 			if err := publishStagedCert(staged, certFile); err != nil {
 				return commandWrapDetail("interruptedIdentity", ErrCertificateLoad, certFile, err)
 			}
@@ -247,7 +296,7 @@ func identity(chain []*x509.Certificate, key *tlsKey) tls.Certificate {
 	return cert
 }
 
-// generateIdentity makes a key and its self-signed certificate. Its publish
+// generateIdentity makes a key and its self-signed certificate. Publishing
 // writes them.
 func generateIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	const op = "generateIdentity"
@@ -268,7 +317,7 @@ func generateIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	if err != nil {
 		return nil, commandWrap(op, ErrKeyGeneration, err)
 	}
-	return &serverIdentity{cert: identity([]*x509.Certificate{cert}, key), key: key, publish: func() error {
+	return &serverIdentity{cert: identity([]*x509.Certificate{cert}, key), key: key, complete: func() error {
 		if err := writeIdentity(certFile, keyFile, cert, key); err != nil {
 			return commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile+" and "+certFile, err)
 		}
@@ -283,7 +332,8 @@ func generateIdentity(certFile, keyFile string) (*serverIdentity, error) {
 // before is neither replaced nor removed.
 //
 // A process that is killed between the two names leaves the key and the staged
-// certificate, which interruptedIdentity puts together.
+// certificate, which interruptedIdentity puts together. The caller holds the
+// lock, so nobody has loaded a file that this call takes back.
 func writeIdentity(certFile, keyFile string, cert *x509.Certificate, key *tlsKey) (err error) {
 	certDir, keyDir := filepath.Dir(certFile), filepath.Dir(keyFile)
 

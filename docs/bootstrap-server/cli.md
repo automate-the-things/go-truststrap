@@ -43,11 +43,17 @@ certificate that is valid for 10 years, and writes both. The key file gets mode
 bound. A first start that fails leaves neither file, so you can repeat it. The
 next start completes one that was killed between the two files.
 
+Starts on the same key directory of one host take turns: a second start waits
+until the first has written its files or failed, and then uses what is there. A
+start that waits for 30 seconds fails. The operating system ends the turn of a
+process that is killed.
+
 In every other case where only one of the two exists, the command fails: a new
 key would change the pin that clients hold. Any other failure to read a file is
 an error. The server never replaces or removes a file that was there before. On
 a filesystem where it cannot create a file in one step without that risk, the
-first start fails and writes nothing. A relative path, including the defaults, is resolved against the working directory.
+first start fails and writes nothing. A relative path, including the defaults, is
+resolved against the working directory.
 
 The server holds the private key in locked memory.
 
