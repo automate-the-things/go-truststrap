@@ -4,8 +4,8 @@
 package main
 
 import (
+	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/jeremyhahn/go-enclave"
 )
@@ -13,13 +13,16 @@ import (
 // keyFileMode is the permission mask for a private key file.
 const keyFileMode os.FileMode = 0600
 
-// tempKeyPattern names the temporary file a key is written to before it is
-// renamed over the destination.
-const tempKeyPattern = ".truststrap-key-*"
+// stagedKeyPattern names the file a key is written to before it is published
+// under its own name.
+const stagedKeyPattern = ".truststrap-key-*"
 
-// createTempFile is indirected so tests can inject write-path failures and
-// prove an existing key file survives them.
-var createTempFile = os.CreateTemp
+// These are indirected so tests can inject failures.
+var (
+	createTempFile = os.CreateTemp
+	linkFile       = os.Link
+	publishFile    = publishNew
+)
 
 // lockedBuffer allocates n bytes of locked, zeroed memory from the process's
 // locked-memory budget -- the one this binary installs at startup (see
@@ -47,54 +50,54 @@ func lockedBuffer(op string, n int) (enclave.ByteAccess, error) {
 	return buf, nil
 }
 
-// writeKeyFileAtomically writes encoded to path through a temporary file in the
-// destination directory, renamed into place.
-//
-// Truncating the destination up front would destroy the server's existing
-// identity the moment anything downstream failed -- a short write, a full disk,
-// or a crash -- with no way to recover it. Any failure before the rename leaves
-// the old key file untouched, and the rename itself is atomic within a
-// filesystem.
-//
-// The caller runs it inside the borrow that keeps the encoded key in locked
-// memory.
-func writeKeyFileAtomically(path string, encoded []byte) error {
-	dir := filepath.Dir(path)
-
-	tmp, err := createTempFile(dir, tempKeyPattern)
+// stageFile writes data to a new file in dir and returns its path. The data is
+// on disk when it returns, so publishing the file cannot make an empty or a
+// half-written one visible. A failure leaves no file behind.
+func stageFile(dir, pattern string, data []byte, mode os.FileMode) (path string, err error) {
+	f, err := createTempFile(dir, pattern)
 	if err != nil {
-		return err
+		return "", err
 	}
-	tmpName := tmp.Name()
 	defer func() {
-		// Both are no-ops once the write path has succeeded.
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		if err != nil {
+			// The first error is the reason. The file may be closed already.
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
 	}()
 
-	// os.CreateTemp already creates the file 0600; set it explicitly so the
-	// guarantee does not rest on that detail.
-	if err := tmp.Chmod(keyFileMode); err != nil {
+	if err := f.Chmod(mode); err != nil {
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// publishNew gives the staged file the name path. It fails with an error that
+// wraps os.ErrExist if path exists: it never replaces a file. The staged name
+// may or may not remain.
+func publishNew(staged, path string) error {
+	err := linkFile(staged, path)
+	if err == nil || errors.Is(err, os.ErrExist) {
 		return err
 	}
 
-	if _, err := tmp.Write(encoded); err != nil {
-		return err
+	// Not every filesystem has hard links. Creating the name exclusively proves
+	// that nothing was there, and the rename then replaces that empty file.
+	claim, claimErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, keyFileMode) //#nosec G304 -- the operator names the file
+	if claimErr != nil {
+		return errors.Join(err, claimErr)
 	}
-
-	// Get the key material on disk before it is visible under the real name,
-	// so a crash cannot leave an empty file where the identity used to be.
-	if err := tmp.Sync(); err != nil {
-		return err
+	if err := errors.Join(claim.Close(), os.Rename(staged, path)); err != nil {
+		return errors.Join(err, os.Remove(path))
 	}
-
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-
-	return syncDir(dir)
+	return nil
 }
