@@ -98,7 +98,7 @@ On the server, set `ClientPin` in [`bootstrapserver.Config`](../bootstrap-server
 
 **Store type**: `"root"`, `"intermediate"`, `"leaf"`, `"end-entity"`, or `""` (all)
 
-**Algorithm**: `"RSA"`, `"ECDSA"`, `"Ed25519"`, `"DSA"`, `"ML-DSA"`, or `""` (all)
+**Algorithm**: `"RSA"`, `"ECDSA"`, `"Ed25519"`, `"DSA"`, or `""` (all)
 
 Non-empty values are sent as the query parameters `store_type` and `algorithm`. The server applies them; the client neither validates the values nor filters the response. This project's server ignores case, and answers an unknown value or a filter that matches nothing with an error status, which the client returns as a `*ServerError`.
 

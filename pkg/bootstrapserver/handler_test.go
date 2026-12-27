@@ -48,6 +48,9 @@ func TestHandler_Filters(t *testing.T) {
 		"no match":                {"algorithm=rsa", "no certificate matches the filter", http.StatusNotFound},
 		"unknown algorithm":       {"algorithm=ecdsa256", `unknown algorithm "ecdsa256"`, http.StatusBadRequest},
 		"unknown store type":      {"store_type=roots", `unknown store type "roots"`, http.StatusBadRequest},
+		"empty value":             {"algorithm=", `unknown algorithm ""`, http.StatusBadRequest},
+		"given twice":             {"algorithm=ECDSA&algorithm=RSA", "more than one algorithm", http.StatusBadRequest},
+		"another parameter":       {"x=1", "", http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := get(t, provider, http.MethodGet, DefaultBundlePath+"?"+tc.query)

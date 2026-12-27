@@ -111,10 +111,11 @@ client authentication and the limits.
 | Query parameter | Values, in any case |
 |-----------------|---------------------|
 | `store_type` | `root`, `intermediate`, `leaf`, `end-entity` |
-| `algorithm` | `RSA`, `ECDSA`, `Ed25519`, `DSA`, `ML-DSA` |
+| `algorithm` | `RSA`, `ECDSA`, `Ed25519`, `DSA` |
 
-The filters mean the same as for the
-[embedded method](../embedded/engineering.md#filters).
+The filters select the same certificates as for the
+[embedded method](../embedded/engineering.md#filters), but the server ignores
+case and refuses an unknown value, which there matches nothing.
 
 | Status | Meaning |
 |--------|---------|

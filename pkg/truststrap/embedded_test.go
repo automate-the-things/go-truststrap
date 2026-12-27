@@ -427,10 +427,13 @@ func TestEmbeddedBootstrapper_FetchCABundle_FilterUnknownStoreType(t *testing.T)
 		t.Fatalf("NewEmbeddedBootstrapper() error = %v", err)
 	}
 
-	_, err = bs.FetchCABundle(context.Background(), &CABundleRequest{StoreType: "unknown"})
-	var unknown *UnknownFilterError
-	if !errors.As(err, &unknown) || unknown.Value != "unknown" {
-		t.Errorf("FetchCABundle() error = %v, want an UnknownFilterError", err)
+	resp, err := bs.FetchCABundle(context.Background(), &CABundleRequest{StoreType: "unknown"})
+	if err != nil {
+		t.Fatalf("FetchCABundle() error = %v", err)
+	}
+
+	if len(resp.Certificates) != 0 {
+		t.Errorf("Certificates count = %d, want 0 (unknown store type)", len(resp.Certificates))
 	}
 }
 
@@ -589,7 +592,7 @@ func TestFilterCertificates_NoFilters(t *testing.T) {
 	derCerts := [][]byte{bundle.rsaRootDER, bundle.ecdsaIntDER}
 
 	// Empty filters should return all certs.
-	filteredPEM, filteredDER, _ := filterCertificates(certs, derCerts, &CABundleRequest{})
+	filteredPEM, filteredDER := filterCertificates(certs, derCerts, &CABundleRequest{})
 	if len(filteredDER) != 2 {
 		t.Fatalf("filteredDER count = %d, want 2", len(filteredDER))
 	}
@@ -598,31 +601,33 @@ func TestFilterCertificates_NoFilters(t *testing.T) {
 	}
 }
 
+// Only the exact spelling of an algorithm selects certificates; any other value
+// gives an empty result and no error.
+func TestEmbeddedBootstrapper_FetchCABundle_UnknownAlgorithmIsEmpty(t *testing.T) {
+	bundle := newTestCertBundle(t)
+	bs, err := NewEmbeddedBootstrapper(&mockBundleProvider{bundle: bundle.combinedPEM})
+	if err != nil {
+		t.Fatalf("NewEmbeddedBootstrapper() error = %v", err)
+	}
+	for _, name := range []string{"unknown", "ecdsa", "ML-DSA"} {
+		resp, err := bs.FetchCABundle(context.Background(), &CABundleRequest{Algorithm: name})
+		if err != nil {
+			t.Fatalf("FetchCABundle(%q) error = %v", name, err)
+		}
+		if len(resp.Certificates) != 0 {
+			t.Errorf("FetchCABundle(%q) gave %d certificates, want 0", name, len(resp.Certificates))
+		}
+	}
+}
+
 func TestFilterCertificates_UnknownAlgorithm(t *testing.T) {
 	bundle := newTestCertBundle(t)
 	certs := []*x509.Certificate{bundle.rsaRootCert, bundle.ecdsaIntCert}
 	derCerts := [][]byte{bundle.rsaRootDER, bundle.ecdsaIntDER}
 
-	_, _, err := filterCertificates(certs, derCerts, &CABundleRequest{Algorithm: "ChaCha20"})
-	var unknown *UnknownFilterError
-	if !errors.As(err, &unknown) || !errors.Is(err, ErrFetchFailed) {
-		t.Errorf("filterCertificates() error = %v, want an UnknownFilterError", err)
-	}
-}
-
-func TestFilterCertificates_AlgorithmIgnoresCase(t *testing.T) {
-	bundle := newTestCertBundle(t)
-	certs := []*x509.Certificate{bundle.rsaRootCert, bundle.ecdsaIntCert}
-	derCerts := [][]byte{bundle.rsaRootDER, bundle.ecdsaIntDER}
-
-	for _, name := range []string{"ECDSA", "ecdsa", "EcDsa"} {
-		_, filteredDER, err := filterCertificates(certs, derCerts, &CABundleRequest{Algorithm: name})
-		if err != nil {
-			t.Fatalf("filterCertificates(%q) error = %v", name, err)
-		}
-		if len(filteredDER) != 1 {
-			t.Errorf("filterCertificates(%q) kept %d certificates, want 1", name, len(filteredDER))
-		}
+	_, filteredDER := filterCertificates(certs, derCerts, &CABundleRequest{Algorithm: "ChaCha20"})
+	if len(filteredDER) != 0 {
+		t.Errorf("filteredDER count = %d, want 0 for unknown algorithm", len(filteredDER))
 	}
 }
 
@@ -632,7 +637,7 @@ func TestFilterCertificates_DSAAlgorithm(t *testing.T) {
 	derCerts := [][]byte{bundle.rsaRootDER, bundle.ecdsaIntDER}
 
 	// DSA matcher is in the map but no certs use DSA.
-	_, filteredDER, _ := filterCertificates(certs, derCerts, &CABundleRequest{Algorithm: "DSA"})
+	_, filteredDER := filterCertificates(certs, derCerts, &CABundleRequest{Algorithm: "DSA"})
 	if len(filteredDER) != 0 {
 		t.Errorf("filteredDER count = %d, want 0 for DSA (no DSA certs)", len(filteredDER))
 	}
