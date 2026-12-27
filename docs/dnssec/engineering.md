@@ -109,4 +109,19 @@ A zone may have more servers or addresses than the limit: the limit is reached w
 
 ## Tests
 
-`go test ./pkg/dnssec` runs signed and unsigned test zones on loopback addresses (`127.0.0.0/8`) and needs no network. `make test-fips` runs the same tests in FIPS mode.
+`make test-dnssec` runs the tests, which need no network. `make test-fips` runs the same tests in FIPS mode.
+
+The package `pkg/dnssec/dnssectest` is the test zone tree they run on, and any test of a consumer may start it. Production code never imports it.
+
+- `Start` starts the tree, signed with one key of each algorithm it is given, on loopback addresses (`127.0.0.0/8`) and a free port. It stops with the test, and its keys are made when it starts.
+- `Anchor` returns a zone's keys and servers as a value that converts to the resolver's `Anchor`. The root's server answers for every zone. Every other zone has a server that needs no root, so a named key can be tested after `StopRoot`.
+- The tree does not use the resolver's code to sign or to prove, so a mistake in it is not made twice.
+
+| Zone | What it tests |
+|------|---------------|
+| `signed.` | secure and secure denial, with NSEC |
+| `hashed.`, `optout.` | the same with NSEC3, and with NSEC3 that opts out |
+| `unsigned.` | insecure |
+| `bogus.` | bogus: the address of `www` is changed after it is signed |
+| `cutout.` | the signatures of the last algorithm are missing: bogus with one algorithm, and with two under a policy of both |
+| `silent.`, `failing.` | indeterminate: no answer, and a server failure |
