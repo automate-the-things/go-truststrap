@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-Related: [documentation index](../README.md), [specification](../SPEC.md). Code: `pkg/exportedauth` in Go and `sdk/kotlin`, package `com.automatethethings.truststrap.exportedauth`, in Kotlin.
+Related: [architecture.md](architecture.md), [documentation index](../README.md), [specification](../SPEC.md). Code: `pkg/exportedauth` in Go and `sdk/kotlin`, package `com.automatethethings.truststrap.exportedauth`, in Kotlin.
 
 With an exported authenticator ([RFC 9261](https://www.rfc-editor.org/rfc/rfc9261)), a peer of an established TLS 1.3 connection proves that it holds the private key of a further certificate. The proof is bound to that connection. Both the client and the server can ask for one.
 
@@ -52,6 +52,7 @@ answer, err := peerReq.Authenticate(chainDER, signer) // or peerReq.Decline()
 ```
 
 - Make one `Connection` for a TLS connection and keep it as long as that connection. It remembers the request contexts. Two `Connection` values for one TLS connection do not know each other's contexts.
+- `VerifyOptions` accepts only certificates for server authentication by default. To check the certificate of a client, put `x509.ExtKeyUsageClientAuth` in its `KeyUsages`.
 - `signer` is any `crypto.Signer`, so the key can be in a hardware module.
 - `NewConnectionFromExporter` takes the exporter as a function, for a TLS library other than `crypto/tls`. The caller then vouches that the handshake is complete. It takes the five cipher suites of TLS 1.3, the two AES-CCM suites that `crypto/tls` does not have included.
 - `AuthenticatorContext` reads the request context from an authenticator, for an application with several open requests. An empty authenticator carries no context, so the application must know which request it answers.
@@ -91,13 +92,15 @@ The signatures come from the installed security providers, so a scheme can be mi
 `Request.Verify` checks in this order, and stops at the first failure:
 
 1. There is a validation callback, and the request has no answer yet.
-2. The encoding is the one RFC 9261 section 5.2 defines, with no certificate extension: the requests ask for none.
+2. The encoding is the one RFC 9261 section 5.2 defines, with no certificate extension: the requests ask for none. The authenticator is at most `MaxAuthenticatorSize` (262144) bytes; a larger one gives `ErrMessageTooLarge`.
 3. The context is the one of the request.
 4. The signature scheme is in the caller's list.
 5. The `Finished` value is right, in a constant-time comparison. It depends on the connection, the role of the sender, the request and the other two messages.
 6. The certificates parse, and the key usage of the first one allows signatures: if the extension is there, it has the `digitalSignature` bit. An extension with no bit set allows nothing.
 7. The signature verifies with the key of the first certificate. An ECDSA scheme fits the keys of its own curve only.
 8. The caller's callback accepts the chain.
+
+`ParseRequest` reads requests of at most `MaxRequestSize` (65536) bytes. It ignores extensions that it does not know.
 
 The package holds no trust store. Without a callback, `Verify` returns `ErrNoValidator`. The server name of a request is a DNS host name, and `NewRequest` and `ParseRequest` refuse anything else. It is a hint for the peer: checking the name in the certificate is part of the callback.
 
@@ -122,13 +125,13 @@ The caller passes the schemes its policy allows, in order of preference. `Suppor
 
 Any other scheme in the list gives `ErrUnsupportedScheme` when the `Connection` is made. That includes RSASSA-PKCS1-v1_5, which RFC 9261 section 5.2.2 excludes.
 
-All the schemes work under `GODEBUG=fips140=only` with `GOFIPS140=latest`, which is what `make test-fips` uses. The Go Cryptographic Module v1.0.0 has no ML-DSA: in a build with `GOFIPS140=v1.0.0` the three ML-DSA schemes are unsupported.
+All the schemes work under `GODEBUG=fips140=only` with `GOFIPS140=v1.26.0` and with `GOFIPS140=latest`, the two values that `make test-fips` uses. The Go Cryptographic Module v1.0.0 has no ML-DSA: in a build with `GOFIPS140=v1.0.0` the three ML-DSA schemes are unsupported.
 
 A request sends the list in `signature_algorithms` and has no `signature_algorithms_cert` extension. The package does not check which algorithms sign the certificates of the chain: that is part of the callback.
 
 ## Errors
 
-In Go, all errors are sentinel values for `errors.Is`, in `pkg/exportedauth/errors.go`. In Kotlin, each has a class under `ExportedAuthException`, in `error/ExportedAuthErrors.kt`: `ErrPeerDeclined` is `PeerDeclinedException`. The ones an application most often tells apart:
+In Go, all errors are sentinel values for `errors.Is`, in `pkg/exportedauth/errors.go`. In Kotlin, each has a class under `ExportedAuthException`, in `error/ExportedAuthErrors.kt`: `ErrPeerDeclined` is `PeerDeclinedException`. `ErrInvalidRole`, `ErrNoSigner` and `ErrNoValidator` have none, because the Kotlin types do not allow those mistakes. The ones an application most often tells apart:
 
 | Error | Returned when |
 |---|---|
@@ -145,6 +148,8 @@ In Go, all errors are sentinel values for `errors.Is`, in `pkg/exportedauth/erro
 
 | Field | Content |
 |---|---|
+| `name` | The name of the vector. |
+| `cipher_suite` | The cipher suite of the connection. It selects the hash function. |
 | `authenticator_role` | The role that makes the authenticator. The other role makes the request. |
 | `exporter_*` | The four exporter values of RFC 9261 section 5.1. They are random bytes, not the result of a handshake. |
 | `request_*` | The context, schemes and server name of the request. The schemes are in the order of the message, and `server_name` follows `signature_algorithms`. |
