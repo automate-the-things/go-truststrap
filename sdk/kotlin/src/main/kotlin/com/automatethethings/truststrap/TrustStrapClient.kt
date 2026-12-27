@@ -229,6 +229,11 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
                 throw DirectException("Response is over $MAX_RESPONSE_SIZE bytes")
             }
             if (body.isEmpty()) throw DirectException("Empty response from $url")
+            // Java 17 reports no error when the connection ends inside the body.
+            val announced = connection.contentLengthLong
+            if (body.size < announced) {
+                throw DirectException("Response ended after ${body.size} of $announced bytes")
+            }
             return body
         } catch (e: TrustStrapException) {
             throw e
