@@ -54,8 +54,10 @@ type DANEConfig struct {
 	// fallback to the system resolver and FetchCABundle fails.
 	DNSServer string
 
-	// DNSOverTLS enables DNS-over-TLS (DoT) to DNSServer. A DNSServer given
-	// without a port uses port 853. Ignored when Resolver is set.
+	// DNSOverTLS enables DNS-over-TLS (DoT) to DNSServer. A host name or IPv4
+	// address in DNSServer without a port uses port 853. An IPv6 address gets
+	// no default port: write it with brackets and a port, such as
+	// "[2001:db8::1]:853". Ignored when Resolver is set.
 	DNSOverTLS bool
 
 	// DNSTLSServerName is the TLS Server Name Indication (SNI) value
