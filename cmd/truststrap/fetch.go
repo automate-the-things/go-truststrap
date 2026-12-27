@@ -54,7 +54,8 @@ func init() {
 	fetchCmd.Flags().String("dane-hostname", "", "hostname for DANE/TLSA verification")
 	fetchCmd.Flags().Int("dane-port", 443, "port for DANE/TLSA verification")
 	fetchCmd.Flags().String("dane-dns-server", "", "DNS server for DANE lookups (e.g., 8.8.8.8:53)")
-	fetchCmd.Flags().String("spki-pin", "", "hex-encoded SHA-256 SPKI pin of server certificate")
+	fetchCmd.Flags().String("spki-pin", "", "SPKI pin of the server certificate: hex SHA-256 digest, or HASH:digest such as SHA-384:ab12...")
+	addPinHashesFlag(fetchCmd)
 	addClientIdentityFlags(fetchCmd)
 	fetchCmd.Flags().String("method-order", defaultMethodOrder, "comma-separated method priority order")
 	fetchCmd.Flags().Duration("per-method-timeout", defaultPerMethodTimeout, "timeout per bootstrap method")
@@ -69,6 +70,17 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	opts.spkiPin, _ = cmd.Flags().GetString("spki-pin")
 	opts.clientCert, _ = cmd.Flags().GetString(flagClientCert)
 	opts.clientKey, _ = cmd.Flags().GetString(flagClientKey)
+	var err error
+	if opts.pinHashes, err = pinHashesFlag(cmd); err != nil {
+		return err
+	}
+	if opts.spkiPin != "" {
+		// A pin that is refused stops the command: the next method must not
+		// fetch in its place without the pin.
+		if _, err := spkipin.ParsePin(opts.spkiPin, opts.pinHashes...); err != nil {
+			return fmt.Errorf("%w: --spki-pin: %w", ErrInvalidInput, err)
+		}
+	}
 	methodOrder, _ := cmd.Flags().GetString("method-order")
 	perMethodTimeout, _ := cmd.Flags().GetDuration("per-method-timeout")
 	if perMethodTimeout <= 0 {
@@ -136,6 +148,7 @@ type fetchOptions struct {
 	danePort      int
 	daneDNSServer string
 	spkiPin       string
+	pinHashes     []spkipin.Hash
 	clientCert    string
 	clientKey     string
 }
@@ -155,7 +168,7 @@ func buildMethodMap(opts fetchOptions) map[string]fetchMethod {
 	// SPKI method: requires server URL and pin.
 	if opts.serverURL != "" && opts.spkiPin != "" {
 		methods["spki"] = func(ctx context.Context) ([]byte, error) {
-			return fetchSPKI(ctx, opts.serverURL, opts.spkiPin, opts.clientCert, opts.clientKey)
+			return fetchSPKI(ctx, opts.serverURL, opts.spkiPin, opts.pinHashes, opts.clientCert, opts.clientKey)
 		}
 	}
 
@@ -216,8 +229,9 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 
 // fetchSPKI retrieves a CA bundle using SPKI-pinned TLS verification.
 // The client certificate and key files select the two-sided form; empty paths
-// select the one-sided form.
-func fetchSPKI(ctx context.Context, serverURL, pinHex, certFile, keyFile string) ([]byte, error) {
+// select the one-sided form. hashes limits the hashes the pin may be under; with
+// none, every hash of spkipin.Hashes is accepted.
+func fetchSPKI(ctx context.Context, serverURL, pin string, hashes []spkipin.Hash, certFile, keyFile string) ([]byte, error) {
 	slog.Debug("connecting with SPKI pin", "url", serverURL)
 
 	cert, key, err := loadClientIdentity(certFile, keyFile)
@@ -231,7 +245,8 @@ func fetchSPKI(ctx context.Context, serverURL, pinHex, certFile, keyFile string)
 
 	client, err := spkipin.NewClient(&spkipin.ClientConfig{
 		ServerURL:     serverURL,
-		SPKIPinSHA256: pinHex,
+		SPKIPin:       pin,
+		AllowedHashes: hashes,
 		Certificate:   cert,
 		Logger:        slog.Default(),
 	})

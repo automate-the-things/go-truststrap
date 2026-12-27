@@ -103,14 +103,14 @@ func TestRunServe_ServesAndKeepsItsPin(t *testing.T) {
 
 	url, stop := startServe(t)
 	pin := filePin(t, serveCertFile)
-	got, err := fetchSPKI(t.Context(), url, pin, "", "")
+	got, err := fetchSPKI(t.Context(), url, pin, nil, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(got))
 	require.NoError(t, stop())
 
 	// The second run loads what the first one wrote.
 	url, stop = startServe(t)
-	_, err = fetchSPKI(t.Context(), url, pin, "", "")
+	_, err = fetchSPKI(t.Context(), url, pin, nil, "", "")
 	require.NoError(t, err)
 	require.NoError(t, stop())
 }
@@ -130,11 +130,11 @@ func TestRunServe_TwoSided(t *testing.T) {
 
 	url, stop := startServe(t)
 	pin := filePin(t, serveCertFile)
-	_, err := fetchSPKI(t.Context(), url, pin, paths[0], paths[1])
+	_, err := fetchSPKI(t.Context(), url, pin, nil, paths[0], paths[1])
 	require.NoError(t, err)
-	_, err = fetchSPKI(t.Context(), url, pin, paths[2], paths[3])
+	_, err = fetchSPKI(t.Context(), url, pin, nil, paths[2], paths[3])
 	require.ErrorIs(t, err, ErrFetchFailed)
-	_, err = fetchSPKI(t.Context(), url, pin, "", "")
+	_, err = fetchSPKI(t.Context(), url, pin, nil, "", "")
 	require.ErrorIs(t, err, ErrFetchFailed)
 	require.NoError(t, stop())
 }
@@ -222,7 +222,7 @@ func TestRunServe_KeyLoadError(t *testing.T) {
 }
 
 func TestServeCmd_HasExpectedFlags(t *testing.T) {
-	for _, name := range []string{"bundle-file", "cert-file", "key-file", "client-pin", "listen", "max-connections", "config"} {
+	for _, name := range []string{"bundle-file", "cert-file", "key-file", "client-pin", "pin-hashes", "listen", "max-connections", "config"} {
 		assert.NotNil(t, serveCmd.Flags().Lookup(name), name)
 	}
 }

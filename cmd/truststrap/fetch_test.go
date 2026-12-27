@@ -286,7 +286,7 @@ func TestFetchSPKI_InvalidPinHex(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	_, err := fetchSPKI(ctx, server.URL, "not-hex", "", "")
+	_, err := fetchSPKI(ctx, server.URL, "not-hex", nil, "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
@@ -322,7 +322,7 @@ func TestBuildMethodMap_ClosuresExecute(t *testing.T) {
 func TestFetchSPKI_ConnectionRefused(t *testing.T) {
 	ctx := context.Background()
 	validPin := "0000000000000000000000000000000000000000000000000000000000000000"
-	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, "", "")
+	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, nil, "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }
@@ -342,7 +342,7 @@ func TestFetchSPKI_ValidPinConnectionFailed(t *testing.T) {
 	ctx := context.Background()
 	// Valid 32-byte hex pin, unreachable server.
 	validPin := "0000000000000000000000000000000000000000000000000000000000000000"
-	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, "", "")
+	_, err := fetchSPKI(ctx, "https://127.0.0.1:1", validPin, nil, "", "")
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, ErrFetchFailed)
 }

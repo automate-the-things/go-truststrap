@@ -16,7 +16,7 @@ import (
 func TestFIPS_ServeRuns(t *testing.T) {
 	serveFixture(t)
 	url, stop := startServe(t)
-	bundle, err := fetchSPKI(t.Context(), url, filePin(t, serveCertFile), "", "")
+	bundle, err := fetchSPKI(t.Context(), url, filePin(t, serveCertFile), nil, "", "")
 	require.NoError(t, err)
 	assert.NotEmpty(t, bundle)
 	require.NoError(t, stop())

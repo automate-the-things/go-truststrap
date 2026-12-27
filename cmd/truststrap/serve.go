@@ -117,7 +117,8 @@ func init() {
 	serveCmd.Flags().StringVar(&serveKeyFile, "key-file", "truststrap-tls.key",
 		"path to the PEM PKCS#8 private key of the server")
 	serveCmd.Flags().StringVar(&serveClientPin, "client-pin", "",
-		"hex-encoded SHA-256 SPKI pin of the one client to serve (default: serve every client)")
+		"SPKI pin of the one client to serve: hex SHA-256 digest, or HASH:digest such as SHA-384:ab12... (default: serve every client)")
+	addPinHashesFlag(serveCmd)
 	serveCmd.Flags().StringVar(&serveListenAddr, flagListen, bootstrapserver.DefaultListenAddr,
 		"TCP listen address (config serve.listen, env "+envPrefix+"_SERVE_LISTEN)")
 	serveCmd.Flags().IntVar(&serveMaxConnections, "max-connections", bootstrapserver.DefaultMaxConnections,
@@ -133,6 +134,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	if serveBundleFile == "" {
 		return ErrBundleFileRequired
+	}
+	pinHashes, err := pinHashesFlag(cmd)
+	if err != nil {
+		return err
 	}
 	sigCtx, sigStop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer sigStop()
@@ -173,6 +178,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		ListenAddr:     listenAddr,
 		Certificate:    cert,
 		ClientPin:      serveClientPin,
+		AllowedHashes:  pinHashes,
 		BundleProvider: provider,
 		MaxConnections: serveMaxConnections,
 		Logger:         slog.Default(),

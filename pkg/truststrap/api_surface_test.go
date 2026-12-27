@@ -10,6 +10,7 @@ package truststrap_test
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"testing"
 
@@ -28,6 +29,21 @@ var (
 	_ error                                                      = (*spkipin.ServerError)(nil)
 	_ error                                                      = spkipin.ErrSPKIPinMismatch
 	_ error                                                      = spkipin.ErrResponseTooLarge
+)
+
+// pkg/spkipin: a pin under a stated hash.
+var (
+	_ func() []spkipin.Hash                                      = spkipin.Hashes
+	_ func(string) (spkipin.Hash, error)                         = spkipin.ParseHash
+	_ func(spkipin.Hash, ...spkipin.Hash) error                  = spkipin.CheckHash
+	_ func(string, ...spkipin.Hash) (spkipin.Pin, error)         = spkipin.ParsePin
+	_ func(*x509.Certificate, spkipin.Hash) (spkipin.Pin, error) = spkipin.ComputePin
+	_ func(*x509.Certificate) string                             = spkipin.ComputeSPKIPin
+	_ func([]*x509.Certificate, string, ...spkipin.Hash) error   = spkipin.VerifySPKIPin
+	_ func(spkipin.Pin, []*x509.Certificate) error               = spkipin.Pin.Verify
+	_ error                                                      = (*spkipin.UnknownHashError)(nil)
+	_ error                                                      = (*spkipin.HashNotAllowedError)(nil)
+	_ error                                                      = (*spkipin.PinFormatError)(nil)
 )
 
 // pkg/bootstrapserver: the TLS 1.3 server.
