@@ -15,6 +15,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,17 +114,19 @@ func tlsaFor(t *testing.T, usage uint8, cert *x509.Certificate) *TLSARecord {
 	}
 }
 
-// handshake runs a full client/server TLS handshake over an in-memory pipe
-// with the server presenting the PKI's chain and the client using clientCfg.
-// It returns the client-side handshake error.
+// handshake runs handshakeWith against a server that presents the PKI's chain.
 func handshake(t *testing.T, pki *testPKI, clientCfg *tls.Config) error {
 	t.Helper()
-
-	clientConn, serverConn := net.Pipe()
-	serverCfg := &tls.Config{
-		MinVersion:   tls.VersionTLS12,
+	return handshakeWith(clientCfg, &tls.Config{
+		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{pki.tlsCert},
-	}
+	})
+}
+
+// handshakeWith runs a full client/server TLS handshake over an in-memory pipe.
+// It returns the client-side handshake error.
+func handshakeWith(clientCfg, serverCfg *tls.Config) error {
+	clientConn, serverConn := net.Pipe()
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -149,6 +152,22 @@ func TestNewVerifiedTLSConfig_DANETASuccess(t *testing.T) {
 	}
 	if err := handshake(t, pki, cfg); err != nil {
 		t.Fatalf("handshake with DANE-TA record: %v", err)
+	}
+}
+
+func TestNewVerifiedTLSConfig_RefusesTLS12(t *testing.T) {
+	pki := newTestPKI(t, "cp.test")
+	cfg, err := NewVerifiedTLSConfigFromRecords([]*TLSARecord{tlsaFor(t, UsageDANETA, pki.caCert)}, "cp.test")
+	if err != nil {
+		t.Fatalf("NewVerifiedTLSConfigFromRecords: %v", err)
+	}
+	err = handshakeWith(cfg, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{pki.tlsCert},
+	})
+	if err == nil || !strings.Contains(err.Error(), "protocol version") {
+		t.Fatalf("handshake with a TLS 1.2 server: %v, want a protocol version error", err)
 	}
 }
 

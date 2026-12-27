@@ -5,7 +5,6 @@ package truststrap
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -208,7 +207,6 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDANEVerificationFailed, err)
 	}
-	tlsCfg.MinVersion = tls.VersionTLS13
 	httpClient := spkipin.NewHTTPSClient(&http.Transport{
 		TLSClientConfig: tlsCfg,
 	}, b.connectTO)
