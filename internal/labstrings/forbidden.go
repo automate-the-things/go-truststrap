@@ -132,8 +132,8 @@ func ForbiddenFiles(files []string, rules []ForbiddenRule) ([]ForbiddenFinding, 
 }
 
 // shellInterpreters are the interpreters whose scripts this repository does not
-// carry. A name rule cannot find them all: an init script or a build wrapper carries no
-// extension, so ShellScripts reads the interpreter line instead.
+// carry. A name rule cannot find them all: an init script or a build wrapper
+// carries no extension, so ShellScripts reads the interpreter line instead.
 var shellInterpreters = map[string]bool{
 	"sh": true, "ash": true, "dash": true, "bash": true, "ksh": true,
 	"mksh": true, "zsh": true, "csh": true, "tcsh": true, "fish": true,
@@ -143,16 +143,16 @@ var shellInterpreters = map[string]bool{
 const shellScriptReason = "this repository carries no shell scripts (#75), " +
 	"whatever their name: write the tool in Go, or as a Makefile recipe"
 
-// maxShebang bounds how much of a file ShellScripts reads. The kernel itself
+// maxShebang bounds how much of a file ShellScripts uses, in bytes. Linux itself
 // reads no more than this of an interpreter line.
 const maxShebang = 256
 
-// ShellScripts reports every tracked regular file under root whose first line
-// names a shell interpreter, directly (`#!/bin/sh`) or through env
-// (`#!/usr/bin/env bash`). It complements the `*.sh` name rule in
-// DefaultForbidden, which cannot see a script with no extension. A file listed
-// but absent from the work tree, a symlink and anything that is not a regular
-// file are skipped: none of them is a script this tree ships.
+// ShellScripts reports every regular file in files whose first line names a shell
+// interpreter, directly (`#!/bin/sh`) or through env (`#!/usr/bin/env bash`). It
+// complements the name rules in DefaultForbidden, which cannot see a script with
+// no extension. A file listed but absent from the work tree, a symlink and
+// anything that is not a regular file are skipped: none of them is a script this
+// tree ships.
 //
 // files are slash-separated and relative to root. Only the first 256 bytes of
 // each are read. A file that cannot be read gives a *ReadError and no findings.
@@ -177,7 +177,7 @@ func ShellScripts(root string, files []string) ([]ForbiddenFinding, error) {
 
 // shebangInterpreter returns the base name of the interpreter the file at p
 // names on its `#!` line, looking through env and its options, or "" when the
-// file has no such line or is not a regular file.
+// file has no such line, is absent or is not a regular file.
 func shebangInterpreter(p string) (string, error) {
 	info, err := os.Lstat(p)
 	if err != nil {

@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// AllowRule accepts the listed classes of lab value in the files its path pattern
-// matches. It exists for the cases an inline waiver cannot reach: a whole tree
-// of them, or a file whose syntax has no comments.
+// AllowRule accepts the listed classes of lab value in the files its path
+// pattern matches. It exists for the cases an inline waiver cannot reach: a whole
+// tree of them, or a file whose syntax has no comments.
 //
 // Every field is required. A rule with no reason is rejected by
 // ValidateAllowList, because the reason is the entire difference between an
@@ -18,8 +18,9 @@ import (
 type AllowRule struct {
 	// Path is a slash-separated pattern for the whole path, relative to the
 	// repository root. Within one segment it has the syntax of path.Match
-	// (`*`, `?` and `[...]`); a `**` segment matches any number of segments,
-	// including none. A path with no such characters matches only itself.
+	// (`*`, `?`, `[...]` and the escape `\`); a `**` segment matches any number
+	// of segments, including none. A path with none of these matches only
+	// itself.
 	Path string
 
 	// Classes are the classes this rule accepts in those files. Naming them
@@ -34,13 +35,11 @@ type AllowRule struct {
 }
 
 // DefaultAllowList is the accepted set for this repository, which ScanRepo uses.
-// It has no entries. Every entry is a deliberate decision, and the list is meant
-// to stay short.
+// It has no entries, and is meant to stay short.
 //
-// A value that genuinely has to
-// stay is waived in place with `lab-string-ok: <reason>`, next to the line it
-// explains; an entry here is for a whole tree or a file that cannot carry a
-// comment, and it has to say why.
+// A value that genuinely has to stay is waived in place with
+// `lab-string-ok: <reason>`, next to the line it explains; an entry here is for a
+// whole tree or a file that cannot carry a comment, and it has to say why.
 var DefaultAllowList = []AllowRule{}
 
 // ValidateAllowList returns an *AllowRuleError for the first unusable entry, or
