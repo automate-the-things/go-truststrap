@@ -163,7 +163,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	listenAddr := resolveListenAddr(serveListenAddr, cmd.Flags().Changed(flagListen), v)
 
-	cert, key, err := loadOrGenerateIdentity(serveCertFile, serveKeyFile)
+	id, err := prepareIdentity(serveCertFile, serveKeyFile)
 	if err != nil {
 		return err
 	}
@@ -173,13 +173,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	destroyKey := true
 	defer func() {
 		if destroyKey {
-			key.Destroy()
+			id.key.Destroy()
 		}
 	}()
 
 	server, err := bootstrapserver.New(&bootstrapserver.Config{
 		ListenAddr:     listenAddr,
-		Certificate:    cert,
+		Certificate:    id.cert,
 		ClientPin:      serveClientPin,
 		BundleProvider: provider,
 		MaxConnections: serveMaxConnections,
@@ -188,10 +188,18 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return commandWrap(op, ErrServerStart, err)
 	}
-	if err := server.Start(); err != nil {
+	// The files are written last: a start that fails on its configuration or on
+	// its address leaves none.
+	if err := server.Listen(); err != nil {
 		return commandWrap(op, ErrServerStart, err)
 	}
-	slog.Info("listening", "addr", server.Addr().String(), "spki_pin", pinOf(cert), "two_sided", serveClientPin != "")
+	if err := id.publish(); err != nil {
+		return errors.Join(err, server.Stop(context.Background()))
+	}
+	if err := server.Start(); err != nil {
+		return commandWrap(op, ErrServerStart, errors.Join(err, server.Stop(context.Background())))
+	}
+	slog.Info("listening", "addr", server.Addr().String(), "spki_pin", pinOf(id.cert), "two_sided", serveClientPin != "")
 	serveStarted(server.Addr())
 
 	<-sigCtx.Done()

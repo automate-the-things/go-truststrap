@@ -79,7 +79,7 @@ func fileNames(t *testing.T, dir string) []string {
 
 // start loads or makes the identity and returns the error.
 func start(certFile, keyFile string) error {
-	_, key, err := loadOrGenerateIdentity(certFile, keyFile)
+	_, key, err := startIdentity(certFile, keyFile)
 	if err == nil {
 		key.Destroy()
 	}

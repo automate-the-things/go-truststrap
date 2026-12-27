@@ -396,6 +396,33 @@ func TestServer_StartIsSingleUse(t *testing.T) {
 	require.ErrorIs(t, srv.Start(), ErrAlreadyStarted)
 }
 
+func TestServer_Listen(t *testing.T) {
+	server := newPeer(t)
+	srv, err := New(testConfig(server))
+	require.NoError(t, err)
+	require.NoError(t, srv.Listen())
+	addr := srv.Addr().String()
+	require.NoError(t, srv.Listen(), "a bound server stays bound")
+	assert.Equal(t, addr, srv.Addr().String())
+
+	taken := testConfig(server)
+	taken.ListenAddr = addr
+	other, err := New(taken)
+	require.NoError(t, err)
+	require.ErrorIs(t, other.Listen(), ErrListen)
+
+	// Stop gives the address back, and the server that failed can have it.
+	require.NoError(t, srv.Stop(t.Context()))
+	assert.Nil(t, srv.Addr())
+	require.NoError(t, other.Listen())
+	require.NoError(t, other.Start())
+	t.Cleanup(func() { require.NoError(t, other.Stop(context.Background())) })
+	assert.Equal(t, addr, other.Addr().String())
+	require.ErrorIs(t, other.Listen(), ErrAlreadyStarted)
+	_, err = fetchPinned(t, other, server.pin, nil, nil)
+	require.NoError(t, err)
+}
+
 func TestServer_FailedStartMayBeRepeated(t *testing.T) {
 	server := newPeer(t)
 	occupant := startServer(t, testConfig(server))

@@ -39,7 +39,8 @@ level=INFO msg=listening addr=[::]:8443 spki_pin=<64 hex characters> two_sided=f
 
 If neither file exists, the server generates a P-256 key and a self-signed
 certificate that is valid for 10 years, and writes both. The key file gets mode
-`0600`. A first start that fails leaves neither file, so you can repeat it. The
+`0600`. It writes them last, when its configuration is valid and its address is
+bound. A first start that fails leaves neither file, so you can repeat it. The
 next start completes one that was killed between the two files.
 
 In every other case where only one of the two exists, the command fails: a new

@@ -115,25 +115,46 @@ func (k *tlsKey) Destroy() {
 	}
 }
 
-// loadOrGenerateIdentity returns the server's certificate, whose PrivateKey is
-// the returned key. If neither file exists, it makes a P-256 key and a
-// self-signed certificate and writes both. If only one exists, it is an error:
-// a new key would change the pin the clients hold. The one exception is a key
-// whose certificate an interrupted first start left staged: that start is
-// completed. The caller must Destroy the key.
-func loadOrGenerateIdentity(certFile, keyFile string) (tls.Certificate, *tlsKey, error) {
-	const op = "loadOrGenerateIdentity"
+// serverIdentity is the certificate of the server and its key, which may not be
+// on disk under their names yet. The holder must Destroy the key.
+type serverIdentity struct {
+	cert tls.Certificate // its PrivateKey is key
+	key  *tlsKey
+
+	// publish gives the files their names. It does nothing when they had them.
+	// A failure leaves no file that was not there before.
+	publish func() error
+}
+
+// prepareIdentity loads the server's certificate and key. If neither file
+// exists, it makes a P-256 key and a self-signed certificate. If only one
+// exists, it is an error: a new key would change the pin the clients hold. The
+// one exception is a key whose certificate an interrupted first start left
+// staged: that identity is used.
+//
+// It writes nothing. The caller calls publish once nothing else can keep the
+// server from starting.
+func prepareIdentity(certFile, keyFile string) (*serverIdentity, error) {
+	const op = "prepareIdentity"
 	_, certErr := os.Stat(certFile)
 	_, keyErr := os.Stat(keyFile)
 	if errors.Is(certErr, os.ErrNotExist) {
 		if errors.Is(keyErr, os.ErrNotExist) {
 			return generateIdentity(certFile, keyFile)
 		}
-		if err := completeIdentity(certFile, keyFile); err != nil {
-			return tls.Certificate{}, nil, commandWrapDetail(op, ErrCertificateLoad, certFile, err)
+		id, err := interruptedIdentity(certFile, keyFile)
+		if err != nil {
+			return nil, commandWrapDetail(op, ErrCertificateLoad, certFile, err)
+		}
+		if id != nil {
+			return id, nil
 		}
 	}
-	return loadIdentity(certFile, keyFile)
+	cert, key, err := loadIdentity(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	return &serverIdentity{cert: cert, key: key, publish: func() error { return nil }}, nil
 }
 
 // stagedCertPrefix is the start of the name a new certificate is staged under,
@@ -142,40 +163,58 @@ func stagedCertPrefix(certFile string) string {
 	return "." + filepath.Base(certFile) + ".pending-"
 }
 
-// completeIdentity publishes the staged certificate of the key in keyFile, if
-// there is one. A first start that was killed between its two files leaves it.
-// Without one it does nothing.
-func completeIdentity(certFile, keyFile string) error {
+// interruptedIdentity returns the key in keyFile with its staged certificate, or
+// nil if there is none. A first start that was killed between its two files
+// leaves one. Its publish completes that start.
+func interruptedIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	dir := filepath.Dir(certFile)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), stagedCertPrefix(certFile)) {
 			continue
 		}
 		staged := filepath.Join(dir, entry.Name())
-		_, key, err := loadIdentity(staged, keyFile)
+		cert, key, err := loadIdentity(staged, keyFile)
 		if err != nil {
 			slog.Debug("staged certificate is not used", "path", staged, "error", err)
 			continue
 		}
-		key.Destroy()
-		if err := publishFile(staged, certFile); err != nil {
-			return err
-		}
-		if err := syncDir(dir); err != nil {
-			return err
-		}
-		removeStaged(staged)
-		slog.Info("completed the first start that was interrupted", "key", keyFile, "certificate", certFile)
-		return nil
+		return &serverIdentity{cert: cert, key: key, publish: func() error {
+			if err := publishStagedCert(staged, certFile); err != nil {
+				return commandWrapDetail("interruptedIdentity", ErrCertificateLoad, certFile, err)
+			}
+			slog.Info("completed the first start that was interrupted", "key", keyFile, "certificate", certFile)
+			return nil
+		}}, nil
 	}
+	return nil, nil
+}
+
+// publishStagedCert gives a staged certificate its name on disk. After a failure
+// it is staged again, or it has its name.
+func publishStagedCert(staged, certFile string) error {
+	if err := publishFile(staged, certFile); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(certFile)); err != nil {
+		return errors.Join(err, unpublish(staged, certFile))
+	}
+	removeStaged(staged)
 	return nil
+}
+
+// unpublish turns the published file path back into the staged one. The staged
+// name may still be there as a second link to the same file, and a rename onto
+// that would do nothing.
+func unpublish(staged, path string) error {
+	removeStaged(staged)
+	return os.Rename(path, staged)
 }
 
 // loadIdentity reads a certificate chain and the key of its first certificate.
@@ -208,37 +247,34 @@ func identity(chain []*x509.Certificate, key *tlsKey) tls.Certificate {
 	return cert
 }
 
-// generateIdentity makes and writes a key and its self-signed certificate.
-func generateIdentity(certFile, keyFile string) (_ tls.Certificate, _ *tlsKey, err error) {
+// generateIdentity makes a key and its self-signed certificate. Its publish
+// writes them.
+func generateIdentity(certFile, keyFile string) (*serverIdentity, error) {
 	const op = "generateIdentity"
 
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+		return nil, commandWrap(op, ErrKeyGeneration, err)
 	}
 	cert, err := selfSign(private)
 	if err != nil {
-		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+		return nil, commandWrap(op, ErrKeyGeneration, err)
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
-		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+		return nil, commandWrap(op, ErrKeyGeneration, err)
 	}
 	key, err := newTLSKey(der)
 	if err != nil {
-		return tls.Certificate{}, nil, commandWrap(op, ErrKeyGeneration, err)
+		return nil, commandWrap(op, ErrKeyGeneration, err)
 	}
-	defer func() {
-		if err != nil {
-			key.Destroy()
+	return &serverIdentity{cert: identity([]*x509.Certificate{cert}, key), key: key, publish: func() error {
+		if err := writeIdentity(certFile, keyFile, cert, key); err != nil {
+			return commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile+" and "+certFile, err)
 		}
-	}()
-
-	if err := writeIdentity(certFile, keyFile, cert, key); err != nil {
-		return tls.Certificate{}, nil, commandWrapDetail(op, ErrKeyGeneration, "writing "+keyFile+" and "+certFile, err)
-	}
-	slog.Info("TLS key and self-signed certificate written", "key", keyFile, "certificate", certFile)
-	return identity([]*x509.Certificate{cert}, key), key, nil
+		slog.Info("TLS key and self-signed certificate written", "key", keyFile, "certificate", certFile)
+		return nil
+	}}, nil
 }
 
 // writeIdentity writes a new certificate and its key, both or neither. Both are
@@ -247,7 +283,7 @@ func generateIdentity(certFile, keyFile string) (_ tls.Certificate, _ *tlsKey, e
 // before is neither replaced nor removed.
 //
 // A process that is killed between the two names leaves the key and the staged
-// certificate, which completeIdentity puts together.
+// certificate, which interruptedIdentity puts together.
 func writeIdentity(certFile, keyFile string, cert *x509.Certificate, key *tlsKey) (err error) {
 	certDir, keyDir := filepath.Dir(certFile), filepath.Dir(keyFile)
 
@@ -284,9 +320,9 @@ func writeIdentity(certFile, keyFile string, cert *x509.Certificate, key *tlsKey
 		if err = syncDir(certDir); err == nil {
 			return nil
 		}
-		if removeErr := os.Remove(certFile); removeErr != nil {
+		if undoErr := unpublish(stagedCert, certFile); undoErr != nil {
 			// Both files stay, and the next start loads them.
-			return errors.Join(err, removeErr)
+			return errors.Join(err, undoErr)
 		}
 	}
 	if removeErr := os.Remove(keyFile); removeErr != nil {
