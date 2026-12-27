@@ -3,7 +3,7 @@ module github.com/jeremyhahn/go-truststrap
 go 1.27.5
 
 require (
-	github.com/jeremyhahn/go-enclave v0.13.25-alpha
+	github.com/jeremyhahn/go-enclave v0.13.30-alpha
 	github.com/miekg/dns v1.1.72
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
