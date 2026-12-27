@@ -195,8 +195,10 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	other := *ed
 	other.number, other.oid = algPrivateOID, asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
-	algs := []sigAlgorithm{other}
-	for _, n := range []uint8{1, 3, 5, 6, 7, 12, 17, 23} {
+	numbers := []uint8{1, 3, 5, 6, 7, 12, 17, 23}
+	algs := make([]sigAlgorithm, 0, 1+len(numbers))
+	algs = append(algs, other)
+	for _, n := range numbers {
 		a := *ed
 		a.number = n
 		algs = append(algs, a)

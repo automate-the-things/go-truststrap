@@ -139,11 +139,11 @@ func (z *signedZone) denialAt(name string) []dns.RR {
 	key := func(n string) string { return n }
 	order := compareNames
 	if z.hashed {
-		key = func(n string) string { return hashName(n) }
+		key = hashName
 		order = strings.Compare
 	}
 	byKey := map[string][]uint16{}
-	var keys []string
+	keys := make([]string, 0, len(owners))
 	for n, types := range owners {
 		byKey[key(n)] = types
 		keys = append(keys, key(n))

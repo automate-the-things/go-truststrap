@@ -152,7 +152,7 @@ func (k *testKey) signRRset(t testing.TB, rrset []dns.RR, now time.Time) *dns.RR
 // testRRs parses records in zone-file form.
 func testRRs(t testing.TB, lines ...string) []dns.RR {
 	t.Helper()
-	var out []dns.RR
+	out := make([]dns.RR, 0, len(lines))
 	for _, l := range lines {
 		rr, err := dns.NewRR(l)
 		if err != nil {
