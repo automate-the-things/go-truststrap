@@ -148,11 +148,9 @@ func TestFirstStart_CompletesAnInterruptedOne(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a.crt", "a.key", stray}, fileNames(t, dir))
 }
 
-// The environment of the process that TestFirstStart_KilledInTheFallback kills.
-const (
-	envKillDir  = "TRUSTSTRAP_TEST_KILL_DIR"
-	envKillStep = "TRUSTSTRAP_TEST_KILL_STEP"
-)
+// envKillStep tells the process that TestFirstStart_KilledInTheFallback starts
+// at which of killSteps it is killed.
+const envKillStep = "TRUSTSTRAP_TEST_KILL_STEP"
 
 // killSteps are the moments around the two publications of the fallback for a
 // filesystem without hard links.
@@ -168,14 +166,14 @@ var killSteps = []struct {
 	{"after the certificate", 2, true, true},
 }
 
-// TestKilledFirstStart is the process that is killed. It does nothing in a
-// normal run.
+// TestKilledFirstStart is the process that is killed. It writes to its working
+// directory, and does nothing in a normal run.
 func TestKilledFirstStart(t *testing.T) {
-	dir := os.Getenv(envKillDir)
-	if dir == "" {
+	value := os.Getenv(envKillStep)
+	if value == "" {
 		t.Skip("runs only as the child of TestFirstStart_KilledInTheFallback")
 	}
-	index, err := strconv.Atoi(os.Getenv(envKillStep))
+	index, err := strconv.Atoi(value)
 	require.NoError(t, err)
 	step := killSteps[index]
 	kill := func() {
@@ -196,7 +194,7 @@ func TestKilledFirstStart(t *testing.T) {
 		kill()
 		return nil
 	}
-	t.Fatalf("the start was not killed: %v", start(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")))
+	t.Fatalf("the start was not killed: %v", start("a.crt", "a.key"))
 }
 
 // A kill at any point of the fallback leaves names that are absent or whole, and
@@ -207,7 +205,8 @@ func TestFirstStart_KilledInTheFallback(t *testing.T) {
 			dir := t.TempDir()
 			certFile, keyFile := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
 			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestKilledFirstStart$") //#nosec G204 G702 -- this test binary
-			child.Env = append(os.Environ(), envKillDir+"="+dir, envKillStep+"="+strconv.Itoa(i))
+			child.Dir = dir
+			child.Env = append(os.Environ(), envKillStep+"="+strconv.Itoa(i))
 			out, err := child.CombinedOutput()
 			var exit *exec.ExitError
 			require.ErrorAs(t, err, &exit, "%s", out)
