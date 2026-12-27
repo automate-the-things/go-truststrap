@@ -224,6 +224,117 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 }
 
 // dropType removes the records of type t and their signatures.
+// The NS records a signed wildcard gives a name are data and not a zone cut:
+// the answers under it are as secure as any other wildcard's.
+func TestWildcardNSIsNoZoneCut(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	for _, zone := range []string{"signed.", "hashed.", "optout."} {
+		records := testRRs(t, "*.ns."+zone+" 3600 IN NS ns.unsigned.", "*.ns."+zone+" 3600 IN A 192.0.2.1")
+		tr.change(func() { tr.zones[zone].rrs = append(tr.zones[zone].rrs, records...) })
+	}
+	v := tr.validator()
+	for _, tc := range []struct {
+		name                   string
+		qtype                  uint16
+		nsec, nsec3, nsec3Opts Status
+	}{
+		{"x.ns.", dns.TypeA, Secure, Secure, Insecure},
+		{"x.ns.", dns.TypeNS, Secure, Secure, Insecure},
+		{"y.x.ns.", dns.TypeA, Secure, Secure, Insecure},
+		{"y.x.ns.", dns.TypeNS, Secure, Secure, Insecure},
+		{"*.x.ns.", dns.TypeA, Secure, Secure, Insecure},
+		{"x.ns.", dns.TypeDS, SecureDenial, SecureDenial, Insecure},
+		// The wildcard's own name.
+		{"*.ns.", dns.TypeA, Secure, Secure, Secure},
+		{"*.ns.", dns.TypeNS, Secure, Secure, Secure},
+		// A type list with NS and no SOA denies nothing but DS (RFC 6840,
+		// section 4.1), a wildcard's too.
+		{"x.ns.", dns.TypeAAAA, Bogus, Bogus, Insecure},
+	} {
+		wantStatus(t, v, tc.name+"signed.", tc.qtype, tc.nsec)
+		fips140.WithoutEnforcement(func() {
+			wantStatus(t, v, tc.name+"hashed.", tc.qtype, tc.nsec3)
+			wantStatus(t, v, tc.name+"optout.", tc.qtype, tc.nsec3Opts)
+		})
+	}
+}
+
+// An answer that only looks like a wildcard's NS records hides no delegation
+// and makes nothing secure: each zone below stays what it is.
+func TestWildcardNSHidesNoDelegation(t *testing.T) {
+	for _, zone := range []string{"signed.", "hashed.", "optout."} {
+		for _, proof := range []string{"", "none.", "sub.", "plain.", "d.gap."} {
+			t.Run(zone+" with the proof for "+proof, func(t *testing.T) {
+				tr := newSignedTree(t, algByName(t, "Ed25519"))
+				parent := tr.zones[zone]
+				wild := testRRs(t, "*."+zone+" 3600 IN NS ns.unsigned.")
+				tr.change(func() {
+					parent.rrs = append(parent.rrs, wild...)
+					for _, child := range []string{"sub.", "plain.", "d.gap."} {
+						z := tr.zones[child+zone]
+						z.edit = func(q dns.Question, m *dns.Msg) {
+							if q.Qtype != dns.TypeNS || dns.CanonicalName(q.Name) != z.origin {
+								return
+							}
+							// The wildcard's own signed records, at the name
+							// of a zone that exists.
+							m.Answer, m.Ns = parent.signed(wild, z.origin), nil
+							if proof != "" {
+								m.Ns = parent.denials(proof + zone)
+							}
+						}
+					}
+				})
+				v := tr.validator()
+				fips140.WithoutEnforcement(func() {
+					wantStatus(t, v, "www.sub."+zone, dns.TypeA, Secure)
+					wantStatus(t, v, "www.plain."+zone, dns.TypeA, Insecure)
+					wantStatus(t, v, "www.d.gap."+zone, dns.TypeA, Insecure)
+				})
+			})
+		}
+	}
+}
+
+// NS records of a wildcard that do not validate are no evidence.
+func TestWildcardNSMustValidate(t *testing.T) {
+	ed := algByName(t, "Ed25519")
+	for what, forge := range map[string]func(t *testing.T, m *dns.Msg){
+		"no signature": func(_ *testing.T, m *dns.Msg) { m.Answer = dropType(m.Answer, dns.TypeRRSIG) },
+		"no proof":     func(_ *testing.T, m *dns.Msg) { m.Ns = nil },
+		"another server": func(_ *testing.T, m *dns.Msg) {
+			for _, rr := range m.Answer {
+				if ns, ok := rr.(*dns.NS); ok {
+					ns.Ns = "ns.attacker."
+				}
+			}
+		},
+		"another key": func(t *testing.T, m *dns.Msg) {
+			ns := dns.Copy(m.Answer[0])
+			ns.Header().Name = "*.ns.signed."
+			sig := newTestKey(t, "signed.", ed).signRRset(t, []dns.RR{ns}, time.Now())
+			sig.Hdr.Name = m.Answer[0].Header().Name
+			m.Answer = []dns.RR{m.Answer[0], sig}
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			tr := newSignedTree(t, ed)
+			z := tr.zones["signed."]
+			records := testRRs(t, "*.ns.signed. 3600 IN NS ns.unsigned.", "*.ns.signed. 3600 IN A 192.0.2.1")
+			tr.change(func() {
+				z.rrs = append(z.rrs, records...)
+				z.edit = func(q dns.Question, m *dns.Msg) {
+					if q.Qtype == dns.TypeNS && q.Name == "x.ns.signed." {
+						forge(t, m)
+					}
+				}
+			})
+			wantStatus(t, tr.validator(), "x.ns.signed.", dns.TypeA, Bogus)
+			wantStatus(t, tr.validator(), "x.ns.signed.", dns.TypeNS, Bogus)
+		})
+	}
+}
+
 func dropType(rrs []dns.RR, t uint16) []dns.RR {
 	var out []dns.RR
 	for _, rr := range rrs {

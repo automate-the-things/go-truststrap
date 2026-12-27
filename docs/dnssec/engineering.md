@@ -10,6 +10,7 @@
 - A lookup starts at the root's servers, or at those of a named key, and follows each delegation to the zone that answers. It asks no upstream resolver and keeps no cache.
 - Each query goes over UDP, and again over TCP when the answer is truncated.
 - An address in a referral is used only for a server whose name is at or under the delegating zone. Any other server's name is resolved by a lookup of its own.
+- An authoritative answer with NS records at a name on the way is a zone cut. It is not one when the zone's validated keys sign the records as a wildcard's and the zone proves that the name does not exist. Without that proof, or where it opts out, the name stays a cut.
 - A CNAME target is resolved by a walk of its own, from the root or its named key.
 - The system resolver is never used.
 
@@ -25,6 +26,7 @@
 - A named key is a DNSKEY record, or a DS record with a SHA-256 or SHA-384 digest. The chain for its name and every name under it starts there, and the longest name wins.
 - A named key with servers starts the lookup at those servers and never falls back to the root. One without servers is found from the nearest name above it that has servers.
 - The DS records of a zone are its parent's, so a question for them starts at the parent's key.
+- A DS record of number 254 says which algorithm it is only by the key it matches. The zone is insecure when each of its named keys that may be checked matches a key of an algorithm that is not checked, and bogus when none is checked and one matches no key. The DS records of a delegation are read the same way.
 - A key named for a name that is not a zone makes the answers at and under it bogus.
 - A key named `.` replaces the root's keys, and its servers too when it has any.
 - An empty set, a malformed key or a set entry with no key that can be checked is an `AnchorError`.
