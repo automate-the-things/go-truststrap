@@ -14,16 +14,17 @@ import (
 	"strings"
 )
 
-// ExemptFile is the committed list of tracked files the gate cannot read as
-// text and that are published anyway, each with a one-line reason. It lives at
-// the repository root so it is reviewed with every change that adds to it.
+// ExemptFile is the name of the committed list of binary and oversize tracked
+// files that are published anyway, each with a one-line reason. It lives at the
+// repository root so it is reviewed with every change that adds to it.
 const ExemptFile = "releasability-exempt.txt"
 
 // binarySniff is how much of a file is inspected for a NUL byte, the same
 // heuristic git uses to call a file binary.
 const binarySniff = 8 << 10
 
-// MaxTextSize is the largest tracked file the gate accepts as reviewable text.
+// MaxTextSize is the size in bytes (1 MiB) of the largest tracked file the gate
+// accepts as reviewable text.
 // Nothing hand-written in this tree comes near it; a file past it is generated
 // output or a capture, which is exactly what has to be looked at by a person
 // before it is published.
@@ -32,7 +33,9 @@ const MaxTextSize = 1 << 20
 // Exemption is one entry of ExemptFile: an exact tracked path and why it may be
 // published although the gate cannot vouch for its content.
 type Exemption struct {
-	// Path is slash-separated and relative to the repository root.
+	// Path is slash-separated and relative to the repository root. In
+	// ExemptFile it ends at the first white space, so a path that contains
+	// white space cannot be listed.
 	Path string
 
 	// Reason is the one-line justification. It is required.
@@ -42,7 +45,9 @@ type Exemption struct {
 // ParseExemptions reads ExemptFile's format: one `<path> <reason>` per line,
 // blank lines and `#` comments ignored. A path with no reason, or a path listed
 // twice, is an *ExemptionError: an unexplained exemption is a silent skip, which
-// is exactly what the list exists to prevent.
+// is exactly what the list exists to prevent. A failure to read r, or a line too
+// long for a bufio.Scanner, is a *ReadError. The paths are not checked here;
+// Unscannable reports the ones that name no binary or oversize file.
 func ParseExemptions(r io.Reader) ([]Exemption, error) {
 	var out []Exemption
 	seen := map[string]bool{}
@@ -69,8 +74,10 @@ func ParseExemptions(r io.Reader) ([]Exemption, error) {
 	return out, nil
 }
 
-// LoadExemptions reads ExemptFile from root. The file must exist: a gate whose
-// exemption list can go missing unnoticed has no fixed configuration.
+// LoadExemptions reads ExemptFile from the directory root and parses it with
+// ParseExemptions. The file must exist, even if it lists nothing: a gate whose
+// exemption list can go missing unnoticed has no fixed configuration. A missing
+// or unreadable file is a *ReadError.
 func LoadExemptions(root string) ([]Exemption, error) {
 	p := filepath.Join(root, ExemptFile)
 	f, err := os.Open(p) // #nosec G304 -- a fixed name under the gated root
@@ -83,13 +90,15 @@ func LoadExemptions(root string) ([]Exemption, error) {
 
 // Unscannable reports every tracked regular file the gate cannot vouch for as
 // text -- binary (a NUL in its first 8 KiB) or larger than MaxTextSize -- that
-// is not listed in exempt, and every exemption that names no such file. The
-// content scan still reads these files; this check exists because a pattern
-// scan of a blob or a huge capture is no evidence it is clean, so publishing one
-// is a decision a person has to write down.
+// is not listed in exempt, and every exemption that names no such file. Scan does
+// not leave these files out; this check exists because a pattern scan of a blob
+// or a huge capture is no evidence it is clean, so publishing one is a decision a
+// person has to write down.
 //
-// A listed file absent from the work tree is skipped, as Scan skips it;
-// anything else that cannot be read is a *ReadError, never a pass.
+// files are slash-separated and relative to root. One that is absent from the
+// work tree is skipped, as Scan skips it, so an exemption for it is reported as
+// stale. A symlink or other file that is not regular is skipped too. Anything
+// else that cannot be read is a *ReadError, never a pass.
 func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFinding, error) {
 	listed := make(map[string]bool, len(exempt))
 	for _, e := range exempt {

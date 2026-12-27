@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// AllowRule accepts one class of lab value in the files its path pattern
+// AllowRule accepts the listed classes of lab value in the files its path pattern
 // matches. It exists for the cases an inline waiver cannot reach: a whole tree
 // of them, or a file whose syntax has no comments.
 //
@@ -16,33 +16,37 @@ import (
 // ValidateAllowList, because the reason is the entire difference between an
 // allow-list and a blindfold.
 type AllowRule struct {
-	// Path is a slash-separated pattern. `*` matches within one path
-	// segment; a `**` segment matches any number of segments, including
-	// none. An exact path matches only itself.
+	// Path is a slash-separated pattern for the whole path, relative to the
+	// repository root. Within one segment it has the syntax of path.Match
+	// (`*`, `?` and `[...]`); a `**` segment matches any number of segments,
+	// including none. A path with no such characters matches only itself.
 	Path string
 
 	// Classes are the classes this rule accepts in those files. Naming them
-	// keeps the rule narrow: a tree allowed to mention a fleet hostname is
-	// not thereby allowed to hardcode the owner's home directory.
+	// keeps the rule narrow: a tree allowed to mention a private hostname is
+	// not thereby allowed to hardcode a private home directory. Each must be
+	// a class this package names or one the loaded patterns file uses.
 	Classes []Class
 
 	// Reason says why publishing this value is acceptable, or who owns
-	// removing it. It is printed by the allow-list report.
+	// removing it. It is for the reader of the list: no report prints it.
 	Reason string
 }
 
-// DefaultAllowList is the accepted set for THIS repository. Every entry is a
-// deliberate decision, and the list is meant to stay short.
+// DefaultAllowList is the accepted set for this repository, which ScanRepo uses.
+// It has no entries. Every entry is a deliberate decision, and the list is meant
+// to stay short.
 //
-// The release-readiness change (#75) removed the values themselves everywhere
-// they appeared rather than listing them here. A value that genuinely has to
+// A value that genuinely has to
 // stay is waived in place with `lab-string-ok: <reason>`, next to the line it
 // explains; an entry here is for a whole tree or a file that cannot carry a
 // comment, and it has to say why.
 var DefaultAllowList = []AllowRule{}
 
-// ValidateAllowList reports the first unusable entry. Called by Scan, so a
-// malformed rule fails the gate instead of quietly widening it.
+// ValidateAllowList returns an *AllowRuleError for the first unusable entry, or
+// nil. An entry is unusable when it has no path, no reason or no class, names an
+// unknown class, or has a malformed path pattern. Scan calls it, so such a rule
+// fails the gate instead of quietly widening it.
 func ValidateAllowList(rules []AllowRule) error {
 	// A rule may name a class this package names or one the loaded
 	// patterns file states.
@@ -101,9 +105,9 @@ func acceptedClasses(rules []AllowRule, name string) map[Class]bool {
 	return accepted
 }
 
-// MatchPath reports whether a slash-separated path matches an AllowRule pattern.
-// It is exported because the allow-list is only auditable if the matching it
-// relies on can be asserted directly.
+// MatchPath reports whether a slash-separated path matches a pattern of the form
+// AllowRule.Path describes. A malformed segment gives path.ErrBadPattern, but
+// only if matching gets as far as that segment.
 func MatchPath(pattern, name string) (bool, error) {
 	return matchSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
 }
