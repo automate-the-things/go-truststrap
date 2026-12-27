@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 [Unit]
-Description=truststrap Noise_NK bootstrap server
+Description=truststrap TLS 1.3 bootstrap server
 Documentation=https://github.com/jeremyhahn/go-truststrap
 After=network-online.target
 Wants=network-online.target
@@ -16,6 +16,7 @@ EnvironmentFile=-/etc/truststrap/truststrap.env
 
 ExecStart=/usr/local/bin/truststrap serve \
     --bundle-file=${TRUSTSTRAP_BUNDLE_FILE} \
+    --cert-file=${TRUSTSTRAP_CERT_FILE} \
     --key-file=${TRUSTSTRAP_KEY_FILE} \
     --listen=${TRUSTSTRAP_LISTEN} \
     --max-connections=${TRUSTSTRAP_MAX_CONNECTIONS} \
