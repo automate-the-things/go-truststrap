@@ -402,6 +402,7 @@ sdk/kotlin/                  Kotlin/JVM client SDK; `make test-sdk-kotlin` build
   src/main/kotlin/com/automatethethings/truststrap/
     TrustStrapClient.kt      Method dispatch
     NoiseNKSession.kt        Noise_NK handshake and transport encryption
+    exportedauth/            Exported authenticators (RFC 9261)
     config/                  TrustStrapConfig, BootstrapMethod, per-method configs
     error/                   TrustStrapException hierarchy, MethodAttemptError
     result/                  CABundleResult, the parsed bundle type
