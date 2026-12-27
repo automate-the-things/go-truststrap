@@ -4,144 +4,327 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/bootstrapserver"
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
-func TestLoadOrGenerateKey_InvalidHex(t *testing.T) {
-	tmpDir := t.TempDir()
-	keyPath := filepath.Join(tmpDir, "bad.key")
-	require.NoError(t, os.WriteFile(keyPath, []byte("not-valid-hex\n"), 0600))
+// badListenAddr can never be bound, on any host.
+const badListenAddr = "999.999.999.999:99999"
 
-	_, err := loadOrGenerateKey(keyPath)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyLoad)
-	requireCommandError(t, err, "loadOrGenerateKey")
-}
+// serveFixture points the serve globals at a valid bundle and at certificate
+// and key files that do not exist yet, restores them when the test ends, and
+// returns the directory of the two.
+func serveFixture(t *testing.T) string {
+	t.Helper()
 
-// A read failure that is not os.ErrNotExist must surface as ErrKeyLoad rather
-// than falling through to key generation. Using a regular file as the parent
-// component yields ENOTDIR, which is uid-independent -- unlike a mode-0000
-// directory, which root reads straight through.
-func TestLoadOrGenerateKey_ReadError(t *testing.T) {
-	tmpDir := t.TempDir()
+	bundle, certFile, keyFile, config := serveBundleFile, serveCertFile, serveKeyFile, serveConfigFile
+	pin, maxConnections, ctx := serveClientPin, serveMaxConnections, serveCmd.Context()
+	t.Cleanup(func() {
+		serveBundleFile, serveCertFile, serveKeyFile, serveConfigFile = bundle, certFile, keyFile, config
+		serveClientPin, serveMaxConnections = pin, maxConnections
+		serveCmd.SetContext(ctx)
+	})
 
-	notADir := filepath.Join(tmpDir, "regular-file")
-	require.NoError(t, os.WriteFile(notADir, []byte("data"), 0600))
-
-	_, err := loadOrGenerateKey(filepath.Join(notADir, "test.key"))
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyLoad)
-	requireCommandError(t, err, "loadOrGenerateKey")
-}
-
-// The key file is absent, so generation runs, but the write cannot land. A
-// missing parent directory fails with ENOENT for every uid; a mode-0500
-// directory would not, because CI job containers run as root and root bypasses
-// the discretionary access check.
-func TestLoadOrGenerateKey_WriteError(t *testing.T) {
-	tmpDir := t.TempDir()
-	missingDir := filepath.Join(tmpDir, "does-not-exist")
-
-	keyPath := filepath.Join(missingDir, "test.key")
-	_, err := loadOrGenerateKey(keyPath)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyGeneration)
-	requireCommandError(t, err, "loadOrGenerateKey")
-}
-
-func TestRunServe_MissingBundleFile(t *testing.T) {
-	oldBundleFile := serveBundleFile
-	serveBundleFile = ""
-	defer func() { serveBundleFile = oldBundleFile }()
-
-	err := runServe(serveCmd, nil)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrBundleFileRequired)
-}
-
-func TestRunServe_NonexistentBundleFile(t *testing.T) {
-	oldBundleFile := serveBundleFile
-	serveBundleFile = "/nonexistent/bundle.pem"
-	defer func() { serveBundleFile = oldBundleFile }()
-
-	err := runServe(serveCmd, nil)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrBundleFileNotFound)
-	requireCommandError(t, err, "runServe")
-}
-
-func TestServeCmd_HasExpectedFlags(t *testing.T) {
-	assert.NotNil(t, serveCmd.Flags().Lookup("bundle-file"))
-	assert.NotNil(t, serveCmd.Flags().Lookup("key-file"))
-	assert.NotNil(t, serveCmd.Flags().Lookup("listen"))
-	assert.NotNil(t, serveCmd.Flags().Lookup("max-connections"))
-}
-
-func TestFileBundleProvider_Read(t *testing.T) {
-	tmpDir := t.TempDir()
-	bundlePath := filepath.Join(tmpDir, "bundle.pem")
-	require.NoError(t, os.WriteFile(bundlePath, []byte("test bundle"), 0644))
-
-	provider := &fileBundleProvider{path: bundlePath}
-	data, err := provider.CABundle()
+	dir := t.TempDir()
+	identity, key, err := generateIdentity(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
 	require.NoError(t, err)
-	assert.Equal(t, "test bundle", string(data))
+	key.Destroy()
+	require.NotEmpty(t, identity.Certificate)
+
+	out := t.TempDir()
+	serveBundleFile = filepath.Join(dir, "ca.crt")
+	serveCertFile = filepath.Join(out, "tls.crt")
+	serveKeyFile = filepath.Join(out, "tls.key")
+	serveMaxConnections = 10
+	serveCmd.SetContext(t.Context())
+	return out
 }
 
-func TestFileBundleProvider_ReadError(t *testing.T) {
-	provider := &fileBundleProvider{path: "/nonexistent/file"}
-	_, err := provider.CABundle()
-	assert.Error(t, err)
+// startServe runs the command on a free port and returns the server's URL and
+// a function that ends the command and gives its error.
+func startServe(t *testing.T) (url string, stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	serveCmd.SetContext(ctx)
+	setListenFlag(t, "127.0.0.1:0")
+
+	started := make(chan net.Addr, 1)
+	original := serveStarted
+	serveStarted = func(addr net.Addr) { started <- addr }
+	t.Cleanup(func() { serveStarted = original })
+
+	done := make(chan error, 1)
+	go func() { done <- runServe(serveCmd, nil) }()
+	select {
+	case addr := <-started:
+		return "https://" + addr.String(), func() error { cancel(); return <-done }
+	case err := <-done:
+		t.Fatalf("serve ended early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not start")
+	}
+	return "", nil
 }
 
-func TestLoadOrGenerateKey_WrongKeySizeInFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	keyPath := filepath.Join(tmpDir, "wrong-size.key")
-	// Valid hex but only 16 bytes, not 32.
-	require.NoError(t, os.WriteFile(keyPath, []byte("aabbccddaabbccddaabbccddaabbccdd\n"), 0600))
-
-	_, err := loadOrGenerateKey(keyPath)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyLoad)
+// filePin returns the pin of the first certificate in a PEM file.
+func filePin(t *testing.T, path string) string {
+	t.Helper()
+	chain, err := readCertificateFile(path)
+	require.NoError(t, err)
+	return spkipin.ComputeSPKIPin(chain[0])
 }
 
-func TestLoadOrGenerateKey_EmptyFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	keyPath := filepath.Join(tmpDir, "empty.key")
-	require.NoError(t, os.WriteFile(keyPath, []byte(""), 0600))
+func assertNoFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no key and no certificate may be written")
+}
 
-	_, err := loadOrGenerateKey(keyPath)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyLoad)
+func TestRunServe_ServesAndKeepsItsPin(t *testing.T) {
+	serveFixture(t)
+	want, err := os.ReadFile(serveBundleFile)
+	require.NoError(t, err)
+
+	url, stop := startServe(t)
+	pin := filePin(t, serveCertFile)
+	got, err := fetchSPKI(t.Context(), url, pin, nil, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+	require.NoError(t, stop())
+
+	// The second run loads what the first one wrote.
+	url, stop = startServe(t)
+	_, err = fetchSPKI(t.Context(), url, pin, nil, "", "")
+	require.NoError(t, err)
+	require.NoError(t, stop())
+}
+
+func TestRunServe_TwoSided(t *testing.T) {
+	serveFixture(t)
+	dir := t.TempDir()
+	paths := make([]string, 0, 4)
+	for _, name := range []string{"client", "other"} {
+		certFile, keyFile := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
+		_, key, err := generateIdentity(certFile, keyFile)
+		require.NoError(t, err)
+		key.Destroy()
+		paths = append(paths, certFile, keyFile)
+	}
+	serveClientPin = filePin(t, paths[0])
+
+	url, stop := startServe(t)
+	pin := filePin(t, serveCertFile)
+	_, err := fetchSPKI(t.Context(), url, pin, nil, paths[0], paths[1])
+	require.NoError(t, err)
+	_, err = fetchSPKI(t.Context(), url, pin, nil, paths[2], paths[3])
+	require.ErrorIs(t, err, ErrFetchFailed)
+	_, err = fetchSPKI(t.Context(), url, pin, nil, "", "")
+	require.ErrorIs(t, err, ErrFetchFailed)
+	require.NoError(t, stop())
+}
+
+func TestRunServe_StopsOnSignal(t *testing.T) {
+	serveFixture(t)
+	setListenFlag(t, "127.0.0.1:0")
+	original := serveStarted
+	t.Cleanup(func() { serveStarted = original })
+	serveStarted = func(net.Addr) { _ = syscall.Kill(syscall.Getpid(), syscall.SIGINT) }
+	require.NoError(t, runServe(serveCmd, nil))
+}
+
+// A server with nothing to serve stops before it makes a key.
+func TestRunServe_UnusableBundleMakesNoKey(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, []byte("data"), 0o600))
+	empty := filepath.Join(t.TempDir(), "empty.pem")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	for name, tc := range map[string]struct {
+		path string
+		want error
+	}{
+		"not named":       {"", ErrBundleFileRequired},
+		"absent":          {"/nonexistent/bundle.pem", ErrBundleFileNotFound},
+		"a directory":     {t.TempDir(), ErrBundleFileInvalid},
+		"unreadable path": {filepath.Join(notADir, "x"), ErrBundleFileInvalid},
+		"no certificates": {notADir, ErrBundleFileInvalid},
+		"empty":           {empty, ErrBundleFileInvalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := serveFixture(t)
+			serveBundleFile = tc.path
+			require.ErrorIs(t, runServe(serveCmd, nil), tc.want)
+			assertNoFiles(t, dir)
+		})
+	}
+}
+
+func TestRunServe_StartErrors(t *testing.T) {
+	t.Run("flag address", func(t *testing.T) {
+		serveFixture(t)
+		setListenFlag(t, badListenAddr)
+		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
+	})
+	// The environment and the file have to reach the listener itself, not just
+	// the resolver.
+	t.Run("environment address", func(t *testing.T) {
+		serveFixture(t)
+		t.Setenv(envServeListen, badListenAddr)
+		require.False(t, serveCmd.Flags().Changed(flagListen))
+		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
+	})
+	t.Run("config file address", func(t *testing.T) {
+		serveFixture(t)
+		unsetEnv(t, envServeListen)
+		serveConfigFile = writeConfig(t, badListenAddr)
+		require.False(t, serveCmd.Flags().Changed(flagListen))
+		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
+	})
+	t.Run("too many connections", func(t *testing.T) {
+		serveFixture(t)
+		serveMaxConnections = bootstrapserver.MaxMaxConnections + 1
+		require.ErrorIs(t, runServe(serveCmd, nil), bootstrapserver.ErrInvalidConfig)
+	})
+	t.Run("client pin", func(t *testing.T) {
+		serveFixture(t)
+		serveClientPin = "not a pin"
+		require.ErrorIs(t, runServe(serveCmd, nil), ErrServerStart)
+	})
+}
+
+func TestRunServe_MissingConfigFileMakesNoKey(t *testing.T) {
+	dir := serveFixture(t)
+	serveConfigFile = filepath.Join(t.TempDir(), "absent.yaml")
+	require.ErrorIs(t, runServe(serveCmd, nil), ErrConfigRead)
+	assertNoFiles(t, dir)
 }
 
 func TestRunServe_KeyLoadError(t *testing.T) {
-	tmpDir := t.TempDir()
+	serveFixture(t)
+	require.NoError(t, os.WriteFile(serveKeyFile, []byte("not a key"), 0o600))
+	require.ErrorIs(t, runServe(serveCmd, nil), ErrCertificateLoad)
+}
 
-	// Create a valid bundle file.
-	bundlePath := filepath.Join(tmpDir, "ca-bundle.pem")
-	require.NoError(t, os.WriteFile(bundlePath, []byte("test bundle"), 0644))
+func TestServeCmd_HasExpectedFlags(t *testing.T) {
+	for _, name := range []string{"bundle-file", "cert-file", "key-file", "client-pin", "pin-hashes", "listen", "max-connections", "config"} {
+		assert.NotNil(t, serveCmd.Flags().Lookup(name), name)
+	}
+}
 
-	// Create an invalid key file.
-	keyPath := filepath.Join(tmpDir, "bad.key")
-	require.NoError(t, os.WriteFile(keyPath, []byte("not-hex\n"), 0600))
+func TestGenerateIdentity(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
+	cert, key, err := loadOrGenerateIdentity(certFile, keyFile)
+	require.NoError(t, err)
+	t.Cleanup(key.Destroy)
+	assert.Equal(t, key.Public(), cert.Leaf.PublicKey)
 
-	oldBundle := serveBundleFile
-	oldKey := serveKeyFile
-	defer func() {
-		serveBundleFile = oldBundle
-		serveKeyFile = oldKey
-	}()
+	info, err := os.Stat(keyFile)
+	require.NoError(t, err)
+	assert.Equal(t, keyFileMode, info.Mode().Perm(), "a private key file must be owner-only")
 
-	serveBundleFile = bundlePath
-	serveKeyFile = keyPath
+	// The files are the usual PEM forms, so other tools read them.
+	_, err = tls.LoadX509KeyPair(certFile, keyFile)
+	require.NoError(t, err)
+}
 
-	err := runServe(serveCmd, nil)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, ErrKeyLoad)
+func TestGenerateIdentity_WriteErrors(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing", "file")
+
+	_, _, err := loadOrGenerateIdentity(filepath.Join(dir, "a.crt"), missing)
+	require.ErrorIs(t, err, ErrKeyGeneration)
+	requireCommandError(t, err, "generateIdentity")
+
+	_, _, err = loadOrGenerateIdentity(missing, filepath.Join(dir, "a.key"))
+	require.ErrorIs(t, err, ErrKeyGeneration)
+	assertNoFiles(t, dir)
+}
+
+func TestLoadIdentity_Errors(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		return path
+	}
+	identityFiles := func(name string) (string, string) {
+		certFile, keyFile := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
+		_, key, err := generateIdentity(certFile, keyFile)
+		require.NoError(t, err)
+		key.Destroy()
+		return certFile, keyFile
+	}
+	block := func(kind, body string) []byte {
+		return pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: []byte(body)})
+	}
+	certFile, keyFile := identityFiles("a")
+	_, otherKey := identityFiles("b")
+	absent := filepath.Join(dir, "absent")
+
+	for name, tc := range map[string]struct {
+		cert, key string
+		want      error
+	}{
+		"certificate absent":    {absent, keyFile, ErrCertificateLoad},
+		"key absent":            {certFile, absent, ErrKeyLoad},
+		"another key":           {certFile, otherKey, ErrCertificateLoad},
+		"no certificate in PEM": {keyFile, keyFile, ErrInvalidInput},
+		"broken certificate":    {file("c", block(pemTypeCertificate, "x")), keyFile, ErrInvalidInput},
+		"key is not PEM":        {certFile, file("d", []byte("x")), ErrKeyFileMalformed},
+		"key file is empty":     {certFile, file("e", nil), ErrKeyFileMalformed},
+		"key is not PKCS#8":     {certFile, file("f", block("EC PRIVATE KEY", "x")), ErrKeyFileMalformed},
+		"broken key":            {certFile, file("g", block(pemTypePrivateKey, "x")), ErrKeyFileMalformed},
+		"key file too large":    {certFile, file("h", make([]byte, maxTLSKeyFileSize)), ErrKeyFileMalformed},
+		"key is a directory":    {certFile, dir, ErrKeyLoad},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := loadOrGenerateIdentity(tc.cert, tc.key)
+			require.ErrorIs(t, err, tc.want)
+			requireCommandError(t, err, "loadIdentity")
+		})
+	}
+}
+
+func TestTLSKey_DestroyedKeyDoesNotSign(t *testing.T) {
+	dir := t.TempDir()
+	_, key, err := generateIdentity(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key"))
+	require.NoError(t, err)
+	key.Destroy()
+	_, err = x509.CreateCertificateRequest(nil, &x509.CertificateRequest{}, key)
+	require.ErrorIs(t, err, ErrKeyOperation)
+	require.Error(t, writeTLSKeyFile(filepath.Join(dir, "b.key"), key))
+	assert.NoFileExists(t, filepath.Join(dir, "b.key"))
+}
+
+func TestLoadClientIdentity(t *testing.T) {
+	cert, key, err := loadClientIdentity("", "")
+	require.NoError(t, err)
+	assert.Nil(t, cert)
+	assert.Nil(t, key)
+
+	_, _, err = loadClientIdentity("a", "")
+	require.ErrorIs(t, err, ErrInvalidInput)
+
+	// A client never makes an identity: the server could not know its pin.
+	dir := t.TempDir()
+	_, _, err = loadClientIdentity(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key"))
+	require.ErrorIs(t, err, ErrCertificateLoad)
+	assertNoFiles(t, dir)
 }

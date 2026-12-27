@@ -5,8 +5,8 @@ package spkipin
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -28,8 +28,17 @@ type ClientConfig struct {
 	// ServerURL is the base URL of the xKMS server (e.g., "https://kms.example.com:8443").
 	ServerURL string
 
-	// SPKIPinSHA256 is the hex-encoded SHA-256 hash of the server's SPKI.
+	// SPKIPin is the pin of the server's key, in the form ParsePin reads: a
+	// hash name, a colon and the hex digest. A digest alone is under SHA-256.
+	SPKIPin string
+
+	// SPKIPinSHA256 is the pin of the server's key under SHA-256. Set either
+	// this or SPKIPin.
 	SPKIPinSHA256 string
+
+	// AllowedHashes are the hashes the pin may be under. Empty means every hash
+	// of Hashes.
+	AllowedHashes []Hash
 
 	// ConnectTimeout is the timeout for the HTTP request. Defaults to DefaultConnectTimeout.
 	ConnectTimeout time.Duration
@@ -39,9 +48,51 @@ type ClientConfig struct {
 
 	// BundlePath is the REST API path for the CA bundle endpoint. Default: CABundlePath.
 	BundlePath string
+
+	// Certificate is the client's own certificate and key. When set, the client
+	// uses the two-sided form and presents it to the server. Nil means the
+	// one-sided form.
+	Certificate *tls.Certificate
+
+	// KeyExchangeGroups are the key-exchange groups to offer. Empty means the
+	// standard library's default, which puts hybrid post-quantum groups first.
+	KeyExchangeGroups []tls.CurveID
 }
 
-// Client fetches CA bundles from an xKMS server using SPKI-pinned TLS.
+// pin reads the one pin that cfg sets.
+func (cfg *ClientConfig) pin() (Pin, error) {
+	switch {
+	case cfg.SPKIPin == "" && cfg.SPKIPinSHA256 == "":
+		return Pin{}, ErrNoPinConfigured
+	case cfg.SPKIPin != "" && cfg.SPKIPinSHA256 != "":
+		return Pin{}, ErrAmbiguousPin
+	case cfg.SPKIPin != "":
+		return ParsePin(cfg.SPKIPin, cfg.AllowedHashes...)
+	}
+	pin, err := ParsePin(cfg.SPKIPinSHA256, SHA256)
+	if err != nil {
+		return Pin{}, err
+	}
+	return pin, CheckHash(pin.Hash(), cfg.AllowedHashes...)
+}
+
+// tlsConfig builds the pinned configuration of the form cfg asks for.
+func (cfg *ClientConfig) tlsConfig() (*tls.Config, error) {
+	pin, err := cfg.pin()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Certificate == nil {
+		return newPinnedConfig(pin, cfg.KeyExchangeGroups), nil
+	}
+	return NewMutualClientTLSConfig(&MutualConfig{
+		Certificate:       *cfg.Certificate,
+		PeerPin:           pin.String(),
+		KeyExchangeGroups: cfg.KeyExchangeGroups,
+	})
+}
+
+// Client fetches CA bundles from a bootstrap server using SPKI-pinned TLS.
 type Client struct {
 	config     *ClientConfig
 	httpClient *http.Client
@@ -53,7 +104,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 	if cfg == nil {
 		return nil, ErrNoPinConfigured
 	}
-	if cfg.SPKIPinSHA256 == "" {
+	if cfg.SPKIPin == "" && cfg.SPKIPinSHA256 == "" {
 		return nil, ErrNoPinConfigured
 	}
 	if cfg.ServerURL == "" {
@@ -69,7 +120,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 		cfg.BundlePath = CABundlePath
 	}
 
-	tlsConfig, err := NewPinnedTLSConfig(cfg.SPKIPinSHA256)
+	tlsConfig, err := cfg.tlsConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -113,17 +164,9 @@ func (c *Client) FetchCABundle(ctx context.Context, storeType, algorithm string)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned %d", ErrFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseSize))
+	body, err := ReadBundleResponse(resp)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
-	}
-
-	if len(body) == 0 {
-		return nil, ErrEmptyResponse
 	}
 
 	c.logger.Info("CA bundle fetched successfully", "size", len(body))

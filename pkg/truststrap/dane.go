@@ -5,11 +5,11 @@ package truststrap
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,15 +17,13 @@ import (
 	"time"
 
 	"github.com/jeremyhahn/go-truststrap/pkg/dane"
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 const (
 	// DefaultDANETimeout is the default HTTP request timeout for the
 	// DANE bootstrapper.
 	DefaultDANETimeout = 10 * time.Second
-
-	// daneMaxResponseSize is the maximum allowed response body size (1 MB).
-	daneMaxResponseSize = 1 << 20
 
 	// DefaultDANEBundlePath is the REST API path for the bootstrap CA bundle endpoint.
 	DefaultDANEBundlePath = "/v1/ca/bootstrap"
@@ -210,6 +208,7 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDANEVerificationFailed, err)
 	}
+	tlsCfg.MinVersion = tls.VersionTLS13
 	httpClient := &http.Client{
 		Timeout: b.connectTO,
 		Transport: &http.Transport{
@@ -249,17 +248,9 @@ func (b *DANEBootstrapper) FetchCABundle(ctx context.Context, req *CABundleReque
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: server returned %d", ErrFetchFailed, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, daneMaxResponseSize))
+	body, err := spkipin.ReadBundleResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read body: %w", ErrFetchFailed, err)
-	}
-
-	if len(body) == 0 {
-		return nil, fmt.Errorf("%w: empty response", ErrFetchFailed)
+		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
 	// Step 3: Parse PEM certificates from the response body.

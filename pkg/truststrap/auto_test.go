@@ -53,7 +53,7 @@ func TestNewAutoBootstrapper_NoMethodsConfigured(t *testing.T) {
 func TestNewAutoBootstrapper_MethodOrderNotInFactories(t *testing.T) {
 	// Provide a custom method order that does not match any configured method.
 	bs, err := NewAutoBootstrapper(&AutoConfig{
-		MethodOrder: []Method{MethodDANE, MethodNoise},
+		MethodOrder: []Method{MethodDANE, MethodSPKI},
 		Direct: &DirectConfig{
 			ServerURL: "https://kms.example.com:8443",
 		},
@@ -137,26 +137,6 @@ func TestNewAutoBootstrapper_CustomTimeout(t *testing.T) {
 	}
 }
 
-func TestNewAutoBootstrapper_NoiseFactory(t *testing.T) {
-	key := strings.Repeat("ab", 32)
-	bs, err := NewAutoBootstrapper(&AutoConfig{
-		MethodOrder: []Method{MethodNoise},
-		Noise: &NoiseConfig{
-			ServerAddr:      "kms.example.com:8445",
-			ServerStaticKey: key,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewAutoBootstrapper() error = %v", err)
-	}
-	if bs == nil {
-		t.Fatal("NewAutoBootstrapper() returned nil bootstrapper")
-	}
-	if _, ok := bs.factories[MethodNoise]; !ok {
-		t.Error("factories should contain MethodNoise")
-	}
-}
-
 func TestNewAutoBootstrapper_SPKIFactory(t *testing.T) {
 	pin := strings.Repeat("ab", 32)
 	bs, err := NewAutoBootstrapper(&AutoConfig{
@@ -178,15 +158,10 @@ func TestNewAutoBootstrapper_SPKIFactory(t *testing.T) {
 }
 
 func TestNewAutoBootstrapper_AllFactories(t *testing.T) {
-	key := strings.Repeat("ab", 32)
 	pin := strings.Repeat("cd", 32)
 	bs, err := NewAutoBootstrapper(&AutoConfig{
 		DANE: &DANEConfig{
 			ServerURL: "https://kms.example.com:8443",
-		},
-		Noise: &NoiseConfig{
-			ServerAddr:      "kms.example.com:8445",
-			ServerStaticKey: key,
 		},
 		SPKI: &SPKIConfig{
 			ServerURL:     "https://kms.example.com:8443",
@@ -199,8 +174,8 @@ func TestNewAutoBootstrapper_AllFactories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAutoBootstrapper() error = %v", err)
 	}
-	if len(bs.factories) != 4 {
-		t.Errorf("factories count = %d, want 4", len(bs.factories))
+	if len(bs.factories) != 3 {
+		t.Errorf("factories count = %d, want 3", len(bs.factories))
 	}
 }
 
@@ -381,8 +356,8 @@ func TestAutoBootstrapper_FetchCABundle_SkipsUnconfiguredMethods(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Use default order (DANE, Noise, SPKI, Direct) but only configure Direct.
-	// DANE, Noise, and SPKI should be silently skipped.
+	// Use default order (DANE, SPKI, Direct) but only configure Direct.
+	// DANE and SPKI should be silently skipped.
 	bs, err := NewAutoBootstrapper(&AutoConfig{
 		Direct: &DirectConfig{
 			ServerURL: server.URL,

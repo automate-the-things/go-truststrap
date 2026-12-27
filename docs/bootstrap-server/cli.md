@@ -1,6 +1,6 @@
 # Bootstrap Server: CLI
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Global flags and exit codes are in the [CLI reference](../cli/cli.md). To run the
@@ -8,48 +8,79 @@ server as a service, see [user.md](user.md).
 
 ## `truststrap serve`
 
-Run a Noise_NK bootstrap server that serves a CA certificate bundle. The command
-takes no positional arguments, stays in the foreground and logs to standard
-error.
+Run a bootstrap server that serves a CA certificate bundle over TLS 1.3. The
+command takes no positional arguments, stays in the foreground and logs to
+standard error.
 
 ```bash
 truststrap serve \
   --bundle-file /etc/truststrap/ca-bundle.pem \
-  --key-file /etc/truststrap/noise.key
+  --cert-file /etc/truststrap/truststrap-tls.crt \
+  --key-file /etc/truststrap/truststrap-tls.key
 ```
 
 | Flag | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `--bundle-file` | string | Yes | -- | Path to the PEM CA bundle file. It must exist at startup and is read again on every request. |
-| `--key-file` | string | No | `truststrap-noise.key` | Path to the hex-encoded Curve25519 private key file. |
-| `--listen` | string | No | `:8445` | TCP listen address. |
+| `--bundle-file` | string | Yes | -- | Path to the PEM CA bundle file. It must be usable at startup and is read again on every request. |
+| `--cert-file` | string | No | `truststrap-tls.crt` | Path to the server's PEM certificate chain, its own certificate first. |
+| `--key-file` | string | No | `truststrap-tls.key` | Path to the PEM PKCS#8 private key of that certificate. |
+| `--client-pin` | string | No | -- | [SPKI pin](../spki-pinning/cli.md#pins-and-hashes) of the one client to serve. Without it, every client is served. |
+| `--pin-hashes` | list | No | all | Hashes that the client pin may be under, comma-separated. |
+| `--listen` | string | No | `:8443` | TCP listen address. |
 | `--max-connections` | int | No | `100` | Maximum concurrent connections. Zero or a negative value means 100; a value above 10000 is an error. |
 | `--config` | string | No | search path | Path to a YAML configuration file. |
 
-### Key file
+At startup the server logs the pin that clients need:
 
-If the key file does not exist, the server generates a key and writes it with
-mode `0600`. Any other failure to read the file is an error; the server never
-replaces a key file it cannot read. A relative path, including the default, is
-resolved against the working directory.
+```
+level=INFO msg=listening addr=[::]:8443 spki_pin=<64 hex characters> two_sided=false
+```
 
-[`truststrap noise generate`](../noise/cli.md) writes a file in the same format,
-and `truststrap noise show` prints the public key that clients need.
+This is the SHA-256 pin. For a pin under another hash, use `truststrap spki show --hash`
+on the certificate file.
+
+### Certificate and key
+
+If neither file exists, the server generates a P-256 key and a self-signed
+certificate that is valid for 10 years, and writes both. The key file gets mode
+`0600`. If only one of the two exists, the command fails: a new key would change
+the pin that clients hold. Any other failure to read a file is an error; the
+server never replaces a file it cannot read. A relative path, including the
+defaults, is resolved against the working directory.
+
+The server holds the private key in locked memory.
+
+Which certificate you need depends on how clients verify the server:
+
+| Clients use | Certificate |
+|-------------|-------------|
+| [SPKI pinning](../spki-pinning/architecture.md) | Any, including the generated one. Clients check the key only. |
+| [DANE](../dane/architecture.md) | A chain that the TLSA records vouch for, with the server's host name |
+| [Direct HTTPS](../direct-https/architecture.md) | A chain to a CA in the clients' trust store, with the server's host name |
+
+[`truststrap spki show`](../spki-pinning/cli.md) prints the pin of a certificate
+file.
+
+### Two-sided pinning
+
+With `--client-pin`, the server asks for a client certificate and refuses, inside
+the handshake, every client whose key is not the pin. That client gets no bundle.
+Clients present their certificate with `--client-cert` and `--client-key`; see
+[SPKI pinning](../spki-pinning/cli.md#two-sided-pinning).
 
 ### Configuration sources
 
-The listen address is the only setting that does not have to be a flag.
-`--bundle-file`, `--key-file` and `--max-connections` are read from the command
-line only. Precedence is **flag > environment > file > default**, and a flag
-counts only when it is given: a flag left at its default never displaces a
-configured value.
+The listen address is the only setting that does not have to be a flag. All other
+flags are read from the command line only. Precedence is **flag > environment >
+file > default**, and a flag counts only when it is given: a flag left at its
+default never displaces a configured value.
 
 | Source | Form | Example |
 |--------|------|---------|
-| Flag | `--listen` | `truststrap serve --bundle-file ca-bundle.pem --listen 127.0.0.1:8445` |
-| Environment | `TRUSTSTRAP_SERVE_LISTEN` | `TRUSTSTRAP_SERVE_LISTEN=127.0.0.1:8445` |
+| Flag | `--listen` | `truststrap serve --bundle-file ca-bundle.pem --listen 127.0.0.1:8443` |
+| Environment | `TRUSTSTRAP_SERVE_LISTEN` | `TRUSTSTRAP_SERVE_LISTEN=127.0.0.1:8443` |
 | File | `serve.listen` | see [`configs/truststrap.yaml.example`](../../configs/truststrap.yaml.example) |
-| Default | `:8445` | `bootstrap.DefaultListenAddr` in `pkg/noiseproto/bootstrap/config.go` |
+| Default | `:8443` | `bootstrapserver.DefaultListenAddr` in `pkg/bootstrapserver/server.go` |
 
 Without `--config`, `truststrap.yaml` is searched for in the working
 directory, `$HOME/.truststrap` and `/etc/truststrap`, in that order. The file
@@ -64,7 +95,7 @@ which comes before `truststrap.yml`, `truststrap.env` and `truststrap`.
 ```yaml
 # truststrap.yaml
 serve:
-  listen: "127.0.0.1:8445"
+  listen: "127.0.0.1:8443"
 ```
 
 `TRUSTSTRAP_LISTEN` in [`init/truststrap.env`](../../init/truststrap.env) is a
@@ -79,7 +110,5 @@ and exits with code 0.
 
 ### FIPS builds
 
-`serve` offers only the Curve25519 Noise suite. It does not start in a binary
-built with the `fips` tag, or under `GODEBUG=fips140=only`, because X25519 is
-unavailable there. The library server also supports the
-[P-256 suite](../suite-negotiation/engineering.md); `serve` has no flag for it.
+`serve` works the same in a binary built with the `fips` tag and under
+`GODEBUG=fips140=only`. See [FIPS 140-3 mode](../fips/architecture.md).

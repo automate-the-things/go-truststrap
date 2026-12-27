@@ -1,6 +1,6 @@
 # CLI Reference
 
-> **Status: NORMATIVE** · Scope: the `truststrap` command · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the `truststrap` command · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page covers what all `truststrap` commands share. Each command group is
@@ -11,14 +11,11 @@ documented with its feature. To install the binary, see [user.md](user.md).
 | Command | Purpose | Reference |
 |---------|---------|-----------|
 | `truststrap fetch` | Try the configured methods in order until one returns a CA bundle | [auto-bootstrap](../auto-bootstrap/cli.md) |
-| `truststrap serve` | Run a Noise_NK server that serves a CA bundle | [bootstrap-server](../bootstrap-server/cli.md) |
+| `truststrap serve` | Run a TLS 1.3 server that serves a CA bundle | [bootstrap-server](../bootstrap-server/cli.md) |
 | `truststrap dane fetch` | Fetch a CA bundle, checking the server's TLS chain against TLSA records | [dane](../dane/cli.md) |
 | `truststrap dane generate` | Generate TLSA records for a certificate | [dane](../dane/cli.md) |
 | `truststrap dane verify` | Check a certificate against the TLSA records in DNS | [dane](../dane/cli.md) |
 | `truststrap dane show` | Show the TLSA records for a hostname | [dane](../dane/cli.md) |
-| `truststrap noise fetch` | Fetch a CA bundle over Noise_NK | [noise](../noise/cli.md) |
-| `truststrap noise generate` | Generate a Noise static key pair | [noise](../noise/cli.md) |
-| `truststrap noise show` | Show the public key for a private key file | [noise](../noise/cli.md) |
 | `truststrap spki fetch` | Fetch a CA bundle over SPKI-pinned TLS | [spki-pinning](../spki-pinning/cli.md) |
 | `truststrap spki show` | Compute the SPKI pin of a certificate | [spki-pinning](../spki-pinning/cli.md) |
 | `truststrap version` | Print the version | [below](#truststrap-version) |
@@ -37,24 +34,27 @@ Logs go to stderr, so they do not mix with a bundle written to stdout.
 
 ### `--output`
 
-The global `--output` applies to `fetch`, `dane fetch`, `noise fetch` and
-`spki fetch`. If the file does not exist, it is created with mode `0600`. An
+The global `--output` applies to `fetch`, `dane fetch` and `spki fetch`. If the file does not exist, it is created with mode `0600`. An
 existing file is overwritten and keeps its mode. To let other users read the
 bundle, change the mode afterwards:
 
 ```bash
 truststrap spki fetch \
   --server-url https://kms.example.com:8443 \
-  --pin <sha256-hex> \
+  --pin <pin> \
   --output ca-bundle.pem
 chmod 0644 ca-bundle.pem
 ```
 
-`noise generate` has its own `--output` flag, which names the private key file
-and defaults to `noise-static.key`. It has no `-o` short form.
-
 The remaining commands accept the global flag but ignore it. To save what they
 print, redirect stdout.
+
+## Pins
+
+`fetch --spki-pin`, `spki fetch --pin` and `serve --client-pin` take a pin in the
+same form: a hex SHA-256 digest, or the name of the hash, a colon and the digest,
+such as `SHA-384:<hex>`. `--pin-hashes` on these commands limits the hashes they
+accept. See [spki-pinning](../spki-pinning/cli.md#pins-and-hashes).
 
 ## Configuration sources
 
@@ -67,10 +67,10 @@ value.
 
 | Source | Form | Example |
 |--------|------|---------|
-| Flag | `--listen` | `truststrap serve --bundle-file ca-bundle.pem --listen 127.0.0.1:8445` |
-| Environment | `TRUSTSTRAP_SERVE_LISTEN` | `TRUSTSTRAP_SERVE_LISTEN=127.0.0.1:8445` |
+| Flag | `--listen` | `truststrap serve --bundle-file ca-bundle.pem --listen 127.0.0.1:8443` |
+| Environment | `TRUSTSTRAP_SERVE_LISTEN` | `TRUSTSTRAP_SERVE_LISTEN=127.0.0.1:8443` |
 | File | `serve.listen` | See [`configs/truststrap.yaml.example`](../../configs/truststrap.yaml.example) |
-| Default | `:8445` | `bootstrap.DefaultListenAddr` in `pkg/noiseproto/bootstrap/config.go` |
+| Default | `:8443` | `bootstrapserver.DefaultListenAddr` in `pkg/bootstrapserver/server.go` |
 
 `TRUSTSTRAP_SERVE_LISTEN` is the only `TRUSTSTRAP_` variable that the process
 reads. The variables in [`init/truststrap.env`](../../init/truststrap.env), such
@@ -93,18 +93,8 @@ which comes before `truststrap.yml`, `truststrap.env` and `truststrap`.
 ```yaml
 # truststrap.yaml
 serve:
-  listen: "127.0.0.1:8445"
+  listen: "127.0.0.1:8443"
 ```
-
-## Noise suites
-
-The CLI offers only the Curve25519 suite, `Noise_NK_25519_ChaChaPoly_SHA256`.
-This applies to `noise fetch`, `noise generate`, `noise show`, `serve` and the
-`noise` method of `fetch`. The Go library also offers a P-256 suite; see
-[suite negotiation](../suite-negotiation/architecture.md).
-
-A binary built with the `fips` tag, or run under `GODEBUG=fips140=only`, refuses
-Curve25519, so these Noise operations fail in it. See [FIPS](../fips/architecture.md).
 
 ## `truststrap version`
 

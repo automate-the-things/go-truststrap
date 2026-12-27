@@ -8,9 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 // Pin records a TOFU-pinned server identity. Once captured on first contact,
@@ -23,8 +24,14 @@ type Pin struct {
 	Port int `json:"port"`
 
 	// SPKISHA256 is the hex-encoded SHA-256 hash of the server leaf
-	// certificate's SubjectPublicKeyInfo (SPKI). 64 hex characters.
+	// certificate's SubjectPublicKeyInfo (SPKI). 64 hex characters. It is empty
+	// when the pin is under another hash, and SPKIPin is then set.
 	SPKISHA256 string `json:"spki_sha256"`
+
+	// SPKIPin is the pin under another hash than SHA-256, as a hash name, a
+	// colon and the hex digest. Exactly one of SPKISHA256 and SPKIPin is set. A
+	// store must keep both fields.
+	SPKIPin string `json:"spki_pin,omitempty"`
 
 	// CertFingerprint is the hex-encoded SHA-256 hash of the server leaf
 	// certificate's DER encoding. Informational only; not used for verification.
@@ -38,6 +45,25 @@ type Pin struct {
 }
 
 // pinKey returns the canonical lookup key for a host/port pair.
+// SPKI returns the pin of the server's key, whichever field holds it, in the
+// form spkipin.ParsePin reads.
+func (p *Pin) SPKI() string {
+	if p.SPKIPin != "" {
+		return p.SPKIPin
+	}
+	return p.SPKISHA256
+}
+
+// setSPKI stores pin in the field that its hash selects and clears the other.
+func (p *Pin) setSPKI(pin spkipin.Pin) {
+	p.SPKISHA256, p.SPKIPin = "", ""
+	if pin.Hash() == spkipin.SHA256 {
+		p.SPKISHA256 = pin.String()
+		return
+	}
+	p.SPKIPin = pin.String()
+}
+
 func pinKey(host string, port int) string {
 	return fmt.Sprintf("%s:%d", host, port)
 }
@@ -48,25 +74,30 @@ func computeCertFingerprint(der []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// validatePin returns a typed error if the pin fields are invalid.
-func validatePin(p *Pin) error {
+// validatePin returns the SPKI pin of p, or a typed error if the pin fields are
+// invalid.
+func validatePin(p *Pin) (spkipin.Pin, error) {
 	if p == nil {
-		return NilPinError{}
+		return spkipin.Pin{}, NilPinError{}
 	}
 	if p.Host == "" {
-		return InvalidPinError{Reason: "host must not be empty"}
+		return spkipin.Pin{}, InvalidPinError{Reason: "host must not be empty"}
 	}
 	if p.Port < 1 || p.Port > 65535 {
-		return InvalidPinError{Reason: fmt.Sprintf("port %d is out of range 1-65535", p.Port)}
+		return spkipin.Pin{}, InvalidPinError{Reason: fmt.Sprintf("port %d is out of range 1-65535", p.Port)}
 	}
-	if len(p.SPKISHA256) != 64 {
-		return InvalidPinError{Reason: fmt.Sprintf("SPKI SHA-256 pin must be 64 hex chars, got %d", len(p.SPKISHA256))}
+	if p.SPKISHA256 != "" && p.SPKIPin != "" {
+		return spkipin.Pin{}, InvalidPinError{Reason: "SPKISHA256 and SPKIPin must not both be set"}
 	}
-	normalized := strings.ToLower(p.SPKISHA256)
-	if _, err := hex.DecodeString(normalized); err != nil {
-		return InvalidPinError{Reason: "SPKI SHA-256 pin is not valid hex"}
+	var allowed []spkipin.Hash
+	if p.SPKIPin == "" {
+		allowed = []spkipin.Hash{spkipin.SHA256}
 	}
-	return nil
+	pin, err := spkipin.ParsePin(p.SPKI(), allowed...)
+	if err != nil {
+		return spkipin.Pin{}, InvalidPinError{Reason: err.Error(), Err: err}
+	}
+	return pin, nil
 }
 
 // PinStore persists and retrieves TOFU pins by host and port.
@@ -119,12 +150,13 @@ func (s *MemoryPinStore) Get(_ context.Context, host string, port int) (*Pin, er
 // Put validates and stores the pin. Returns NilPinError or InvalidPinError on
 // validation failure.
 func (s *MemoryPinStore) Put(_ context.Context, pin *Pin) error {
-	if err := validatePin(pin); err != nil {
+	spki, err := validatePin(pin)
+	if err != nil {
 		return err
 	}
 	// Normalise pin to lower-case hex before storage.
 	cp := *pin
-	cp.SPKISHA256 = strings.ToLower(cp.SPKISHA256)
+	cp.setSPKI(spki)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

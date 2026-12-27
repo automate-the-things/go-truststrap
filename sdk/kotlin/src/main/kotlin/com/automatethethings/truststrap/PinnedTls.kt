@@ -1,0 +1,217 @@
+/*
+ * Copyright (c) 2025 Jeremy Hahn
+ * Copyright (c) 2025 Automate The Things, LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ */
+package com.automatethethings.truststrap
+
+import com.automatethethings.truststrap.error.ConfigException
+import com.automatethethings.truststrap.error.SPKIException
+import java.io.ByteArrayInputStream
+import java.net.InetAddress
+import java.net.Socket
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Base64
+import javax.net.ssl.KeyManager
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedTrustManager
+
+/**
+ * The certificate and private key a client presents in the two-sided pinned
+ * form. The server checks the pin of the certificate's key; it validates no
+ * chain, so a self-signed certificate is enough.
+ *
+ * @property certificateChain The chain, the end-entity certificate first.
+ * @property privateKey The key of the first certificate.
+ */
+class ClientIdentity(val certificateChain: List<X509Certificate>, val privateKey: PrivateKey) {
+
+    init {
+        if (certificateChain.isEmpty()) {
+            throw ConfigException("a client identity needs a certificate")
+        }
+    }
+
+    /** The SPKI pin to configure on the server for this client. */
+    val spkiPin: String get() = PinnedTls.spkiPin(certificateChain[0])
+
+    /** Names the pin and never the key. */
+    override fun toString(): String = "ClientIdentity(spkiPin=$spkiPin)"
+
+    companion object {
+        /**
+         * Reads an identity from PEM text: one or more certificates, and one
+         * unencrypted PKCS#8 private key (`BEGIN PRIVATE KEY`).
+         *
+         * @throws ConfigException If either text cannot be read.
+         */
+        fun fromPem(certificatePem: String, privateKeyPem: String): ClientIdentity {
+            try {
+                val chain = CertificateFactory.getInstance("X.509")
+                    .generateCertificates(ByteArrayInputStream(certificatePem.toByteArray(Charsets.UTF_8)))
+                    .map { it as X509Certificate }
+                if (chain.isEmpty()) {
+                    throw ConfigException("the client certificate PEM holds no certificate")
+                }
+                val der = pemBlock(privateKeyPem, PKCS8_LABEL)
+                    ?: throw ConfigException("the client key PEM holds no PKCS#8 private key")
+                try {
+                    val key = KeyFactory.getInstance(chain[0].publicKey.algorithm)
+                        .generatePrivate(PKCS8EncodedKeySpec(der))
+                    return ClientIdentity(chain, key)
+                } finally {
+                    der.fill(0)
+                }
+            } catch (e: GeneralSecurityException) {
+                throw ConfigException("the client identity cannot be read", e)
+            } catch (e: IllegalArgumentException) {
+                throw ConfigException("the client identity cannot be read", e)
+            }
+        }
+
+        private const val PKCS8_LABEL = "PRIVATE KEY"
+
+        /** Decodes the first PEM block of [text] with this [label], or returns null. */
+        private fun pemBlock(text: String, label: String): ByteArray? {
+            val header = "-----BEGIN $label-----"
+            val begin = text.indexOf(header)
+            val end = text.indexOf("-----END $label-----")
+            if (begin < 0 || end < begin) return null
+            return Base64.getMimeDecoder().decode(text.substring(begin + header.length, end))
+        }
+    }
+}
+
+/**
+ * TLS 1.3 with the peer verified by its SPKI pin.
+ *
+ * The pin is a hash of the SubjectPublicKeyInfo in the certificate whose key the
+ * peer proves in the handshake. [SpkiPin] gives its form and [PinHash] the hashes. A pin that matches another certificate
+ * the peer sends does not verify. No chain, name or date is checked.
+ */
+object PinnedTls {
+
+    /** Returns the SPKI pin of a certificate under [hash], in the form [SpkiPin.parse] reads. */
+    @JvmOverloads
+    fun spkiPin(certificate: X509Certificate, hash: PinHash = PinHash.DEFAULT): String =
+        SpkiPin.of(certificate, hash).toString()
+
+    /**
+     * Returns a factory of TLS 1.3 client sockets that accept only the server
+     * whose key has the pin [serverPin]. With an [identity] the session is
+     * two-sided: the client presents it when the server asks for one.
+     *
+     * A server with another key fails the handshake, and the cause of the
+     * `SSLException` is an [SPKIException].
+     *
+     * [allowedHashes] limits the hashes the pin may be under; an empty set
+     * accepts every [PinHash].
+     *
+     * @throws ConfigException If [SpkiPin.parse] refuses the pin, or the platform
+     * cannot use the identity.
+     */
+    @JvmOverloads
+    fun socketFactory(
+        serverPin: String,
+        identity: ClientIdentity? = null,
+        allowedHashes: Set<PinHash> = emptySet()
+    ): SSLSocketFactory {
+        val pin = SpkiPin.parse(serverPin, allowedHashes)
+        try {
+            val context = SSLContext.getInstance("TLSv1.3")
+            context.init(
+                identity?.let { keyManagers(it) },
+                arrayOf<TrustManager>(PinTrustManager(pin)),
+                SecureRandom()
+            )
+            return Tls13SocketFactory(context.socketFactory)
+        } catch (e: GeneralSecurityException) {
+            throw ConfigException("the platform cannot set up pinned TLS 1.3", e)
+        }
+    }
+
+    private fun keyManagers(identity: ClientIdentity): Array<KeyManager> {
+        // The store lives in memory only, so its password protects nothing.
+        val password = "memory-only".toCharArray()
+        val store = KeyStore.getInstance("PKCS12")
+        store.load(null, null)
+        store.setKeyEntry("client", identity.privateKey, password, identity.certificateChain.toTypedArray())
+        val factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+        factory.init(store, password)
+        return factory.keyManagers
+    }
+
+    /** Accepts a server by the pin of its end-entity certificate alone. */
+    private class PinTrustManager(private val pin: SpkiPin) : X509ExtendedTrustManager() {
+
+        private fun check(chain: Array<out X509Certificate>?) {
+            val endEntity = chain?.firstOrNull()
+                ?: throw CertificateException("no server certificate", SPKIException(pin.toString()))
+            if (!pin.matches(endEntity)) {
+                throw CertificateException(
+                    "SPKI pin mismatch", SPKIException(pin.toString(), spkiPin(endEntity, pin.hash)))
+            }
+        }
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = check(chain)
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) =
+            check(chain)
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
+            check(chain)
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = refuseClient()
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) =
+            refuseClient()
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
+            refuseClient()
+
+        private fun refuseClient(): Nothing = throw CertificateException("this side is a client only")
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+    }
+}
+
+/** Limits every socket of [delegate] to TLS 1.3. */
+internal class Tls13SocketFactory(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+
+    private fun limit(socket: Socket): Socket {
+        (socket as SSLSocket).enabledProtocols = arrayOf(PROTOCOL)
+        return socket
+    }
+
+    override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+    override fun createSocket(): Socket = limit(delegate.createSocket())
+    override fun createSocket(s: Socket, host: String?, port: Int, autoClose: Boolean): Socket =
+        limit(delegate.createSocket(s, host, port, autoClose))
+    override fun createSocket(host: String, port: Int): Socket = limit(delegate.createSocket(host, port))
+    override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+        limit(delegate.createSocket(host, port, localHost, localPort))
+    override fun createSocket(host: InetAddress, port: Int): Socket = limit(delegate.createSocket(host, port))
+    override fun createSocket(host: InetAddress, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+        limit(delegate.createSocket(host, port, localHost, localPort))
+
+    companion object {
+        /** The one protocol version this library speaks. */
+        const val PROTOCOL = "TLSv1.3"
+    }
+}

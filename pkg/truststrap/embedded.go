@@ -44,7 +44,10 @@ func (b *EmbeddedBootstrapper) FetchCABundle(ctx context.Context, req *CABundleR
 
 	// Apply filters if requested.
 	if req != nil && (req.StoreType != "" || req.Algorithm != "") {
-		bundlePEM, derCerts = filterCertificates(certs, derCerts, req)
+		bundlePEM, derCerts, err = filterCertificates(certs, derCerts, req)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &CABundleResponse{
@@ -108,38 +111,38 @@ var storeTypeMatchers = map[string]storeTypeMatcher{
 	},
 }
 
-// algorithmMatcher determines if a public key algorithm matches.
-type algorithmMatcher func(alg x509.PublicKeyAlgorithm) bool
-
-// algorithmMatchers provides O(1) lookup for algorithm matching.
-var algorithmMatchers = map[string]algorithmMatcher{
-	algorithmRSA:     func(alg x509.PublicKeyAlgorithm) bool { return alg == x509.RSA },
-	algorithmECDSA:   func(alg x509.PublicKeyAlgorithm) bool { return alg == x509.ECDSA },
-	algorithmEd25519: func(alg x509.PublicKeyAlgorithm) bool { return alg == x509.Ed25519 },
-	algorithmDSA:     func(alg x509.PublicKeyAlgorithm) bool { return alg == x509.DSA },
+// algorithms maps the lower-case name of each accepted key algorithm to its
+// x509 value. Matching is case-insensitive.
+var algorithms = map[string]x509.PublicKeyAlgorithm{
+	strings.ToLower(algorithmRSA):     x509.RSA,
+	strings.ToLower(algorithmECDSA):   x509.ECDSA,
+	strings.ToLower(algorithmEd25519): x509.Ed25519,
+	strings.ToLower(algorithmDSA):     x509.DSA,
+	strings.ToLower(algorithmMLDSA):   x509.MLDSA,
 }
 
 // filterCertificates filters certificates by store type and algorithm,
-// returning the filtered PEM bundle and DER certificates.
-func filterCertificates(certs []*x509.Certificate, derCerts [][]byte, req *CABundleRequest) ([]byte, [][]byte) {
+// returning the filtered PEM bundle and DER certificates. A filter value it
+// does not know is an *UnknownFilterError, not an empty result: a misspelt
+// filter must not read as a server without certificates.
+func filterCertificates(certs []*x509.Certificate, derCerts [][]byte, req *CABundleRequest) ([]byte, [][]byte, error) {
+	storeType, storeTypeKnown := storeTypeMatchers[strings.ToLower(req.StoreType)]
+	if req.StoreType != "" && !storeTypeKnown {
+		return nil, nil, &UnknownFilterError{Filter: "store type", Value: req.StoreType}
+	}
+	algorithm, algorithmKnown := algorithms[strings.ToLower(req.Algorithm)]
+	if req.Algorithm != "" && !algorithmKnown {
+		return nil, nil, &UnknownFilterError{Filter: "algorithm", Value: req.Algorithm}
+	}
+
 	var filteredPEM []byte
 	filteredDER := make([][]byte, 0, len(certs))
-
-	normalizedStore := strings.ToLower(req.StoreType)
-
 	for i, cert := range certs {
-		if req.StoreType != "" {
-			matcher, ok := storeTypeMatchers[normalizedStore]
-			if !ok || !matcher(cert) {
-				continue
-			}
+		if storeTypeKnown && !storeType(cert) {
+			continue
 		}
-
-		if req.Algorithm != "" {
-			matcher, ok := algorithmMatchers[req.Algorithm]
-			if !ok || !matcher(cert.PublicKeyAlgorithm) {
-				continue
-			}
+		if algorithmKnown && cert.PublicKeyAlgorithm != algorithm {
+			continue
 		}
 
 		block := &pem.Block{
@@ -150,5 +153,5 @@ func filterCertificates(certs []*x509.Certificate, derCerts [][]byte, req *CABun
 		filteredDER = append(filteredDER, derCerts[i])
 	}
 
-	return filteredPEM, filteredDER
+	return filteredPEM, filteredDER, nil
 }

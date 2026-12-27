@@ -11,24 +11,19 @@ import com.automatethethings.truststrap.config.BootstrapMethod
 import com.automatethethings.truststrap.config.TrustStrapConfig
 import com.automatethethings.truststrap.error.*
 import com.automatethethings.truststrap.result.CABundleResult
-import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.Socket
+import java.net.MalformedURLException
 import java.net.URL
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.logging.Level
 import java.util.logging.Logger
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Client for fetching CA certificate bundles using secure bootstrap mechanisms.
@@ -36,19 +31,20 @@ import javax.net.ssl.X509TrustManager
  * Implements multiple trust-establishment methods in priority order:
  *
  * 1. **DANE**: DNS-based Authentication of Named Entities using TLSA records
- * 2. **Noise**: Noise_NK protocol with pre-shared server public key
- * 3. **SPKI**: SPKI-pinned TLS verification
- * 4. **Direct**: Standard HTTPS with system trust store
+ *    (it refuses until this SDK has a DNSSEC-validating resolver)
+ * 2. **SPKI**: TLS 1.3 with the server verified by the pin of its public key,
+ *    and with a client identity the server checks the client's pin too
+ * 3. **Direct**: HTTPS over TLS 1.3 with the system trust store
  *
  * This is a pure-JVM client with no Android dependencies.
  *
  * Example usage:
  * ```kotlin
  * val config = TrustStrapConfig(
- *     noiseEnabled = true,
- *     noiseConfig = NoiseConfig(
- *         serverAddress = "kms.example.com:8445",
- *         serverStaticKey = "0102030405..." // 64 hex chars
+ *     spkiEnabled = true,
+ *     spkiConfig = SPKIConfig(
+ *         serverUrl = "https://kms.example.com:8443",
+ *         spkiPinSha256 = "0102030405..." // 64 hex digits, as `truststrap serve` logs it
  *     )
  * )
  * val client = TrustStrapClient(config)
@@ -64,9 +60,8 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         private val logger = Logger.getLogger(TrustStrapClient::class.java.name)
         private const val BOOTSTRAP_PATH = "/v1/ca/bootstrap"
         private const val MAX_RESPONSE_SIZE = 1 * 1024 * 1024 // 1 MB
-        private const val FRAME_HEADER_SIZE = 2
-        private const val MAX_FRAME_SIZE = 65535
-        private const val KEY_SIZE = 32
+        private const val MAX_ERROR_SIZE = 4096
+        private const val MAX_CAUSES = 16
         private const val PEM_CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
         private const val PEM_CERT_END = "-----END CERTIFICATE-----"
     }
@@ -114,7 +109,6 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
     fun fetchWithMethod(method: BootstrapMethod): CABundleResult {
         return when (method) {
             BootstrapMethod.DANE -> fetchWithDANE()
-            BootstrapMethod.NOISE -> fetchWithNoise()
             BootstrapMethod.SPKI -> fetchWithSPKI()
             BootstrapMethod.DIRECT -> fetchWithDirect()
         }
@@ -130,116 +124,7 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
             throw DANEException("DANE server URL not configured")
         }
 
-        logger.warning("DANE: Full TLSA verification not yet implemented, falling back to insecure fetch")
-
-        val url = normalizeUrl(daneConfig.serverUrl) + BOOTSTRAP_PATH
-        val body = httpGet(url, insecure = true)
-
-        val certificates = parsePEMCertificates(body)
-        if (certificates.isEmpty()) {
-            throw DANEException("No valid certificates in response")
-        }
-
-        return CABundleResult(
-            bundlePEM = body,
-            certificates = certificates.map { it.encoded },
-            method = BootstrapMethod.DANE
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Noise_NK
-    // -------------------------------------------------------------------------
-
-    private fun fetchWithNoise(): CABundleResult {
-        val noiseConfig = config.noiseConfig
-        if (noiseConfig.serverAddress.isBlank()) {
-            throw NoiseBootstrapException("Noise server address not configured")
-        }
-        if (noiseConfig.serverStaticKey.isBlank()) {
-            throw NoiseBootstrapException("Noise server static key not configured")
-        }
-
-        val serverKey = try {
-            hexToBytes(noiseConfig.serverStaticKey)
-        } catch (e: Exception) {
-            throw NoiseBootstrapException("Invalid server static key: ${e.message}")
-        }
-
-        if (serverKey.size != KEY_SIZE) {
-            throw NoiseBootstrapException(
-                "Server static key must be $KEY_SIZE bytes, got ${serverKey.size}"
-            )
-        }
-
-        val parts = noiseConfig.serverAddress.split(":")
-        if (parts.size != 2) {
-            throw NoiseBootstrapException("Invalid server address format: ${noiseConfig.serverAddress}")
-        }
-        val host = parts[0]
-        val port = parts[1].toIntOrNull()
-            ?: throw NoiseBootstrapException("Invalid port: ${parts[1]}")
-
-        val socket = try {
-            Socket(host, port).apply {
-                soTimeout = config.timeoutSeconds * 1000
-            }
-        } catch (e: Exception) {
-            throw NoiseBootstrapException("Failed to connect to $host:$port", e)
-        }
-
-        try {
-            val session = NoiseNKSession(serverKey)
-            val dataIn = DataInputStream(socket.getInputStream())
-            val dataOut = DataOutputStream(socket.getOutputStream())
-
-            // NK Handshake: initiator sends (e, es)
-            val msg1 = session.createHandshakeMessage1()
-            writeFrame(dataOut, msg1)
-
-            // Read server response (e, ee)
-            val msg2 = readFrame(dataIn)
-            session.processHandshakeMessage2(msg2)
-
-            // Send CA bundle request
-            val request = JSONObject().apply {
-                put("method", "get_ca_bundle")
-            }
-            val encryptedRequest = session.encrypt(request.toString().toByteArray())
-            writeFrame(dataOut, encryptedRequest)
-
-            // Read response
-            val encryptedResponse = readFrame(dataIn)
-            val responseBytes = session.decrypt(encryptedResponse)
-            val response = JSONObject(String(responseBytes))
-
-            if (response.has("error") && response.getString("error").isNotEmpty()) {
-                throw NoiseBootstrapException("Server error: ${response.getString("error")}")
-            }
-
-            val bundlePEM = response.optString("bundle_pem", "")
-            val certsArray = response.optJSONArray("certificates")
-
-            val derCerts = mutableListOf<ByteArray>()
-            if (certsArray != null) {
-                for (i in 0 until certsArray.length()) {
-                    val certB64 = certsArray.getString(i)
-                    try {
-                        derCerts.add(Base64.getDecoder().decode(certB64))
-                    } catch (e: Exception) {
-                        logger.warning("Skipping malformed certificate at index $i")
-                    }
-                }
-            }
-
-            return CABundleResult(
-                bundlePEM = bundlePEM.toByteArray(),
-                certificates = derCerts,
-                method = BootstrapMethod.NOISE
-            )
-        } finally {
-            socket.close()
-        }
+        throw DANEException("this SDK has no DNSSEC-validating resolver yet, so it cannot verify the server")
     }
 
     // -------------------------------------------------------------------------
@@ -251,17 +136,12 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         if (spkiConfig.serverUrl.isBlank()) {
             throw SPKIException("", "SPKI server URL not configured")
         }
-        if (spkiConfig.spkiPinSha256.isBlank()) {
+        if (!spkiConfig.hasPin()) {
             throw SPKIException("", "SPKI pin not configured")
         }
 
-        val expectedPin = spkiConfig.spkiPinSha256.lowercase()
-        if (expectedPin.length != 64) {
-            throw ConfigException("SPKI pin must be 64 hex characters (SHA-256)")
-        }
-
-        val url = normalizeUrl(spkiConfig.serverUrl) + BOOTSTRAP_PATH
-        val body = httpGet(url, spkiPin = expectedPin)
+        val pinned = PinnedTls.socketFactory(spkiConfig.pin(), spkiConfig.clientIdentity, spkiConfig.allowedHashes)
+        val body = httpGet(bootstrapUrl(spkiConfig.serverUrl), pinned)
 
         val certificates = parsePEMCertificates(body)
         if (certificates.isEmpty()) {
@@ -285,12 +165,7 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
             throw DirectException("Direct server URL not configured")
         }
 
-        val url = normalizeUrl(directConfig.serverUrl) + BOOTSTRAP_PATH
-        val body = httpGet(url)
-
-        if (body.size > MAX_RESPONSE_SIZE) {
-            throw DirectException("Response too large: ${body.size} bytes")
-        }
+        val body = httpGet(bootstrapUrl(directConfig.serverUrl))
 
         val certificates = parsePEMCertificates(body)
         if (certificates.isEmpty()) {
@@ -305,89 +180,72 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
     }
 
     // -------------------------------------------------------------------------
-    // HTTP helpers (HttpURLConnection instead of OkHttp)
+    // HTTP helpers
     // -------------------------------------------------------------------------
 
-    private fun httpGet(
-        urlString: String,
-        insecure: Boolean = false,
-        spkiPin: String? = null
-    ): ByteArray {
-        val url = URL(urlString)
-        val connection = url.openConnection() as HttpURLConnection
+    /**
+     * Fetches [url] over TLS 1.3. The server is verified by [pinned] when it is
+     * given, and by the system trust store otherwise.
+     */
+    private fun httpGet(url: URL, pinned: SSLSocketFactory? = null): ByteArray {
+        requireTls13Property()
+        val connection = url.openConnection() as HttpsURLConnection
 
         connection.connectTimeout = config.timeoutSeconds * 1000
         connection.readTimeout = config.timeoutSeconds * 1000
         connection.requestMethod = "GET"
-
-        if (connection is HttpsURLConnection) {
-            when {
-                insecure -> configureInsecureTLS(connection)
-                spkiPin != null -> configureSPKIPinnedTLS(connection, spkiPin)
-            }
+        if (pinned != null) {
+            connection.sslSocketFactory = pinned
+            // The pin names the server's key, so the name in the certificate adds nothing.
+            connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
+        } else {
+            connection.sslSocketFactory = Tls13SocketFactory(connection.sslSocketFactory)
         }
 
         try {
-            connection.connect()
             val responseCode = connection.responseCode
-
-            if (responseCode !in 200..299) {
-                val errorStream = connection.errorStream?.readBytes()
-                val errorMsg = errorStream?.let { String(it) } ?: "HTTP $responseCode"
-                when {
-                    spkiPin != null -> throw DirectException("SPKI fetch failed: $errorMsg", responseCode)
-                    insecure -> throw DANEException("HTTP $responseCode from $urlString")
-                    else -> throw DirectException("Server returned error", responseCode)
-                }
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                val message = connection.errorStream?.use { String(readUpTo(it, MAX_ERROR_SIZE), Charsets.UTF_8).trim() }
+                throw DirectException(message?.ifEmpty { null } ?: "Server returned error", responseCode)
             }
 
-            val body = connection.inputStream.readBytes()
-            if (body.isEmpty()) throw DirectException("Empty response from $urlString")
+            val body = connection.inputStream.use { readUpTo(it, MAX_RESPONSE_SIZE + 1) }
+            if (body.size > MAX_RESPONSE_SIZE) {
+                throw DirectException("Response is over $MAX_RESPONSE_SIZE bytes")
+            }
+            if (body.isEmpty()) throw DirectException("Empty response from $url")
             return body
-        } catch (e: SPKIException) {
-            throw e
         } catch (e: TrustStrapException) {
             throw e
         } catch (e: Exception) {
-            throw DirectException("Network error fetching from $urlString", cause = e)
+            generateSequence<Throwable>(e) { it.cause }.take(MAX_CAUSES)
+                .filterIsInstance<SPKIException>().firstOrNull()?.let { throw it }
+            throw DirectException("Network error fetching from $url", cause = e)
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun configureInsecureTLS(connection: HttpsURLConnection) {
-        val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-        })
-        val sslContext = SSLContext.getInstance("TLS")
-        sslContext.init(null, trustAllCerts, SecureRandom())
-        connection.sslSocketFactory = sslContext.socketFactory
-        connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+    /**
+     * Java applies the `https.protocols` property after the socket factory, so
+     * the property could turn an older version on again.
+     */
+    private fun requireTls13Property() {
+        val protocols = System.getProperty("https.protocols") ?: return
+        if (protocols.split(",").any { it.trim() != Tls13SocketFactory.PROTOCOL }) {
+            throw ConfigException("the https.protocols property must be ${Tls13SocketFactory.PROTOCOL} or unset")
+        }
     }
 
-    private fun configureSPKIPinnedTLS(connection: HttpsURLConnection, expectedPin: String) {
-        val spkiTrustManager = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                if (chain.isEmpty()) {
-                    throw SPKIException(expectedPin)
-                }
-                for (cert in chain) {
-                    val actualPin = computeSPKIPin(cert)
-                    if (actualPin == expectedPin) return
-                }
-                val actualPin = if (chain.isNotEmpty()) computeSPKIPin(chain[0]) else null
-                throw SPKIException(expectedPin, actualPin)
-            }
-
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+    private fun readUpTo(input: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (out.size() < limit) {
+            val n = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
         }
-        val sslContext = SSLContext.getInstance("TLS")
-        sslContext.init(null, arrayOf<TrustManager>(spkiTrustManager), SecureRandom())
-        connection.sslSocketFactory = sslContext.socketFactory
+        return out.toByteArray()
     }
 
     // -------------------------------------------------------------------------
@@ -422,52 +280,20 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         return certificates
     }
 
-    private fun computeSPKIPin(cert: X509Certificate): String {
-        val spki = cert.publicKey.encoded
-        val digest = MessageDigest.getInstance("SHA-256")
-        return bytesToHex(digest.digest(spki))
-    }
-
-    // -------------------------------------------------------------------------
-    // Noise framing
-    // -------------------------------------------------------------------------
-
-    private fun writeFrame(out: DataOutputStream, data: ByteArray) {
-        if (data.size > MAX_FRAME_SIZE) {
-            throw NoiseBootstrapException("Frame too large: ${data.size} > $MAX_FRAME_SIZE")
-        }
-        out.writeShort(data.size)
-        out.write(data)
-        out.flush()
-    }
-
-    private fun readFrame(input: DataInputStream): ByteArray {
-        val length = input.readUnsignedShort()
-        if (length > MAX_FRAME_SIZE) {
-            throw NoiseBootstrapException("Frame too large: $length > $MAX_FRAME_SIZE")
-        }
-        val data = ByteArray(length)
-        input.readFully(data)
-        return data
-    }
-
     // -------------------------------------------------------------------------
     // Utilities
     // -------------------------------------------------------------------------
 
-    private fun normalizeUrl(url: String): String = url.trimEnd('/')
-
-    private fun hexToBytes(hex: String): ByteArray {
-        val cleanHex = hex.replace(" ", "").lowercase()
-        if (cleanHex.length % 2 != 0) {
-            throw IllegalArgumentException("Hex string must have even length")
+    /** Every method verifies its server, so only an `https` URL is a server. */
+    private fun bootstrapUrl(serverUrl: String): URL {
+        val url = try {
+            URL(serverUrl.trimEnd('/') + BOOTSTRAP_PATH)
+        } catch (e: MalformedURLException) {
+            throw ConfigException("the server URL is not valid", e)
         }
-        return ByteArray(cleanHex.length / 2) { i ->
-            val index = i * 2
-            cleanHex.substring(index, index + 2).toInt(16).toByte()
+        if (!url.protocol.equals("https", ignoreCase = true)) {
+            throw ConfigException("the server URL must be https")
         }
+        return url
     }
-
-    private fun bytesToHex(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it) }
 }

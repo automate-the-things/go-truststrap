@@ -1,17 +1,19 @@
 # SPKI pinning bootstrap: user guide
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [cli.md](cli.md) for every flag, [architecture.md](architecture.md) for how the pin is checked.
 
 ## Pin Distribution
 
-The SPKI pin is a SHA-256 hash of the server certificate's SubjectPublicKeyInfo in DER format. It is a 64-character lowercase hex string. Compute it from the server's certificate file:
+The SPKI pin is a hash of the server certificate's SubjectPublicKeyInfo in DER format. By default the hash is SHA-256, and the pin is a 64-character lowercase hex string. If you run `truststrap serve`, the server also logs its pin at startup. Compute it from the server's certificate file:
 
 ```bash
 truststrap spki show --cert-file server.pem
 ```
+
+If your policy asks for a longer hash, add `--hash SHA-384` or `--hash SHA-512`. Such a pin starts with the name of its hash, as in `SHA-384:<hex>`; distribute it whole. On the client, `--pin-hashes` refuses a pin under any other hash. See [pins and hashes](cli.md#pins-and-hashes).
 
 Distribution methods:
 - Embedded in provisioning configuration
@@ -27,7 +29,7 @@ Containers typically start with a minimal trust store. A short-lived container c
 
 In both patterns:
 
-- Replace `<image>` with a truststrap image whose entrypoint is the `truststrap` binary, as in the repository's `Dockerfile`, and `<hex-sha256>` with the pin.
+- Replace `<image>` with a truststrap image whose entrypoint is the `truststrap` binary, as in the repository's `Dockerfile`, and `<pin>` with the pin.
 - The bundle file is created with mode `0600`. Run the application as the same user as the bootstrap container, or it cannot read the file.
 - truststrap only writes the file. Configure the application to use it as its CA bundle.
 
@@ -42,7 +44,7 @@ spec:
         - spki
         - fetch
         - --server-url=https://kms.example.com:8443
-        - --pin=<hex-sha256>
+        - --pin=<pin>
         - --output=/shared/ca-bundle.pem
       volumeMounts:
         - name: trust-store
@@ -77,7 +79,7 @@ services:
       - spki
       - fetch
       - --server-url=https://kms.example.com:8443
-      - --pin=<hex-sha256>
+      - --pin=<pin>
       - --output=/trust/ca-bundle.pem
     volumes:
       - trust-store:/trust

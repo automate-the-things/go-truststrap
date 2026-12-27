@@ -6,7 +6,7 @@
 // CA certificate to establish TLS, but the CA certificate is on the server
 // behind TLS.
 //
-// Five implementations are provided:
+// These implementations are provided:
 //
 //   - DANEBootstrapper: Uses DANE/TLSA DNS verification. The client resolves
 //     TLSA records for the server hostname, fetches the CA bundle over a
@@ -14,15 +14,10 @@
 //     TLSA records per RFC 7671), and additionally verifies the bundle
 //     against DANE-TA records. This is the strongest verification method.
 //
-//   - NoiseBootstrapper: Uses the Noise_NK protocol over raw TCP. The client
-//     only needs the server's 32-byte Curve25519 public key (distributed
-//     out-of-band). This is the preferred method for structurally secure
-//     bootstrapping when DANE is not available.
-//
-//   - SPKIBootstrapper: Uses SPKI-pinned TLS. The client connects over
-//     TLS but verifies the server certificate against a known SHA-256 SPKI
-//     pin rather than trusting a CA. This is the fallback for environments
-//     where Noise is not available.
+//   - SPKIBootstrapper: Uses SPKI-pinned TLS 1.3. The client verifies the
+//     server certificate against a known SHA-256 SPKI pin (distributed
+//     out-of-band) rather than trusting a CA. With a client certificate the
+//     session is two-sided: the server checks the client's pin too.
 //
 //   - DirectBootstrapper: Uses plain HTTPS with the system trust store. This
 //     is a last-resort fallback that provides no additional verification
@@ -33,7 +28,7 @@
 //     is needed.
 //
 // The AutoBootstrapper provides a convenience mechanism that tries multiple
-// methods in priority order (DANE, Noise, SPKI, Direct) and returns the
+// methods in priority order (DANE, SPKI, Direct) and returns the
 // first successful result.
 package truststrap
 
@@ -85,12 +80,14 @@ const (
 	storeTypeEndEntity    = "end-entity"
 )
 
-// The public key algorithms accepted in CABundleRequest.Algorithm.
+// The public key algorithms accepted in CABundleRequest.Algorithm. Matching is
+// case-insensitive; these are the canonical spellings.
 const (
 	algorithmRSA     = "RSA"
 	algorithmECDSA   = "ECDSA"
 	algorithmEd25519 = "Ed25519"
 	algorithmDSA     = "DSA"
+	algorithmMLDSA   = "ML-DSA"
 )
 
 // CABundleRequest specifies optional filters for CA bundle retrieval.
@@ -99,7 +96,8 @@ type CABundleRequest struct {
 	// "leaf", "end-entity", or "" (all).
 	StoreType string
 
-	// Algorithm filters by key algorithm: "RSA", "ECDSA", "Ed25519", or "" (all).
+	// Algorithm filters by key algorithm: "RSA", "ECDSA", "Ed25519", "DSA",
+	// "ML-DSA", or "" (all).
 	Algorithm string
 }
 
