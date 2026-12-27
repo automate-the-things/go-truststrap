@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package exportedauth makes and checks the exported authenticators of RFC
 // 9261. With one, a peer of an established TLS 1.3 connection proves that it
