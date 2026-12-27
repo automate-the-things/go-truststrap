@@ -61,11 +61,18 @@ func (e *ReadError) Error() string {
 // Unwrap returns Err.
 func (e *ReadError) Unwrap() error { return e.Err }
 
+// noReasonProblem is the Problem of an entry without a reason, in any of the lists.
+const noReasonProblem = "no reason given"
+
 // AllowRuleError is returned when an AllowRule or a ForbiddenRule is not usable.
 // The rules are the gate's own configuration: an unexplained allow-list entry
 // silently accepts whatever it covers, and a malformed pattern matches nothing,
 // so either fails the gate instead.
 type AllowRuleError struct {
+	// List names the list that holds the entry: "allow-list" for an AllowRule,
+	// "forbidden-file list" for a ForbiddenRule.
+	List string
+
 	// Index is the entry's 0-based position in the list.
 	Index int
 
@@ -76,10 +83,9 @@ type AllowRuleError struct {
 	Problem string
 }
 
-// Error names the entry and the problem. The text says "allow-list entry" for a
-// ForbiddenRule too.
+// Error names the list, the entry and the problem.
 func (e *AllowRuleError) Error() string {
-	return "labstrings: allow-list entry " + strconv.Itoa(e.Index) + " (" + e.Path + "): " + e.Problem
+	return "labstrings: " + e.List + " entry " + strconv.Itoa(e.Index) + " (" + e.Path + "): " + e.Problem
 }
 
 // ReportError is returned by Report when the report cannot be written. The

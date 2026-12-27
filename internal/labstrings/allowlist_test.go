@@ -95,8 +95,9 @@ func TestValidateAllowList_RefusesEveryUnusableEntry(t *testing.T) {
 			if !errors.As(err, &ruleErr) {
 				t.Fatalf("err = %v, want *AllowRuleError", err)
 			}
-			if !strings.Contains(ruleErr.Error(), tc.problem) {
-				t.Errorf("error %q does not report %q", ruleErr.Error(), tc.problem)
+			want := "labstrings: allow-list entry 0 (" + tc.rule.Path + "): " + tc.problem
+			if !strings.HasPrefix(ruleErr.Error(), want) {
+				t.Errorf("error %q does not start with %q", ruleErr.Error(), want)
 			}
 		})
 	}
