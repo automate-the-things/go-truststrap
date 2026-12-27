@@ -100,6 +100,7 @@ func dist(t *testing.T) (Config, string) {
 	write(t, dir, ModuleSBOM, document(comp(project, release), comp(linked, version)))
 	write(t, dir, imageSBOM, image(version))
 	write(t, dir, checksums, []byte("0  "+binaryName+"\n"))
+	write(t, dir, licenceText, []byte("a licence\n"))
 	return Config{DistDir: dir, ImageSBOMs: []string{imageSBOM}}, version
 }
 

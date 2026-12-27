@@ -30,6 +30,10 @@ const (
 	// is not one of them.
 	checksums = "SHA256SUMS.txt"
 
+	// licenceText is the project's licence, which a release ships beside the
+	// binaries. It is a text and has no components.
+	licenceText = "LICENSE"
+
 	// goPURL is the package URL prefix of a Go module.
 	goPURL = "pkg:golang/"
 
@@ -132,7 +136,7 @@ func Check(cfg Config) error {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || name == checksums || strings.HasSuffix(name, Suffix) {
+		if e.IsDir() || name == checksums || name == licenceText || strings.HasSuffix(name, Suffix) {
 			continue
 		}
 		c.binary(name)

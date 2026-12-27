@@ -11,7 +11,7 @@ import (
 )
 
 // TestTheSBOMRecipeDescribesTheBinariesItIsRunOn runs `make sbom`, the recipe
-// release.yml calls, on binaries built with the release's flags, and puts the
+// a release uses, on binaries built with the release's flags, and puts the
 // result through the release gate.
 func TestTheSBOMRecipeDescribesTheBinariesItIsRunOn(t *testing.T) {
 	dir, version := releaseCheckout(t)
