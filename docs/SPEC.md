@@ -6,9 +6,9 @@
 ## Purpose
 
 go-truststrap is a Layer 0 library for PKI trust bootstrap: a new node obtains its first CA bundle before it has any CA trust.
-It fetches the bundle over channels that are verifiable without that trust: DANE, with every DNS answer validated from the root by the library's own resolver, and SPKI-pinned TLS. Direct HTTPS and TOFU are explicit lower tiers.
+It fetches the bundle over channels that are verifiable without that trust: DANE and SPKI-pinned TLS. With `validating-resolver` (#142), the library's own resolver validates every DNS answer for DANE from the root. Direct HTTPS and TOFU are explicit lower tiers.
 Consumers serve bundles through the `BundleProvider` interface and fetch them through one client API (`AutoFetch`, `AutoBootstrapper`).
-Its consumers are the go-xkms bootstrap subsystem, the `truststrap` CLI and the Kotlin client SDK. go-qrdb and xkey-android (through the Kotlin SDK) use the pinned TLS, the exported authenticator and the resolver.
+Its consumers are the go-xkms bootstrap subsystem, the go-qrdb cluster join, the go-xkey command and the `truststrap` CLI. xkey-android is to use the Kotlin SDK. The exported authenticator and the resolver are for go-xkms, go-qrdb and xkey-android; none of them imports either yet.
 
 ## Boundaries
 
@@ -45,9 +45,9 @@ Its consumers are the go-xkms bootstrap subsystem, the `truststrap` CLI and the 
 
 ## Interfaces
 
-- SDK: Go package `github.com/jeremyhahn/go-truststrap/pkg/truststrap` (`Bootstrapper`, `BundleProvider`, `AutoFetch`, `PinStore`), with the primitives in `pkg/dane`, `pkg/spkipin`, `pkg/dnssec` and `pkg/exportedauth`; see [docs/README.md](README.md). Kotlin client in `sdk/kotlin`.
-- CLI: `truststrap` with `fetch`, `dane`, `spki`, `serve` and `version`; see [docs/cli/cli.md](cli/cli.md).
-- API: no wire protocol of this library's own. The server speaks HTTPS over TLS 1.3: the bundle at `/v1/ca/bootstrap` by default, and the issue call of `joiner-credential`; see [docs/bootstrap-server/user.md](bootstrap-server/user.md).
+- SDK: Go package `github.com/jeremyhahn/go-truststrap/pkg/truststrap` (`Bootstrapper`, `BundleProvider`, `AutoFetch`, `PinStore`), with the primitives in `pkg/dane`, `pkg/spkipin` and `pkg/exportedauth`, and in `pkg/dnssec` once `validating-resolver` lands (#142); see [docs/README.md](README.md). Kotlin client in `sdk/kotlin`.
+- CLI: `truststrap` with `fetch`, `dane`, `spki`, `serve` and `version`, and with `noise` until #137 removes it; see [docs/cli/cli.md](cli/cli.md).
+- API: no wire protocol of this library's own once #137 and #143 land; until then `truststrap serve` serves the Noise and P-256 handshakes. The server of `bootstrap-server` speaks HTTPS over TLS 1.3: the bundle at `/v1/ca/bootstrap` by default, and the issue call of `joiner-credential`; see [docs/bootstrap-server/user.md](bootstrap-server/user.md).
 
 ## Release criteria
 
