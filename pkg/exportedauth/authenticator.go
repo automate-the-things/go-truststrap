@@ -10,8 +10,9 @@ import (
 	"slices"
 )
 
-// PeerRequest is an authenticator request that the peer made. It takes one
-// answer. It is safe for concurrent use.
+// PeerRequest is an authenticator request that the peer made. It comes from
+// ParseRequest and takes one answer, from Authenticate or Decline. It is safe for
+// concurrent use.
 type PeerRequest struct {
 	conn    *Connection
 	message []byte
@@ -19,7 +20,15 @@ type PeerRequest struct {
 }
 
 // ParseRequest reads an authenticator request of the peer. A request of the local
-// endpoint that comes back is refused with ErrWrongRole.
+// endpoint that comes back is refused with ErrWrongRole, one of more than
+// MaxRequestSize bytes with ErrMessageTooLarge. ErrMalformedMessage refuses one
+// that has a wrong encoding, has no signature scheme, or has a server name that is
+// not a DNS host name or comes from a server. Extensions it does not know are
+// ignored.
+//
+// It does not check whether the request context was used before: that is done when
+// the request is answered. The PeerRequest does not refer to data, which the
+// caller may reuse.
 func (c *Connection) ParseRequest(data []byte) (*PeerRequest, error) {
 	content, err := parseRequest(data, c.role.peer())
 	if err != nil {
@@ -36,17 +45,29 @@ func (p *PeerRequest) Context() []byte { return slices.Clone(p.content.context) 
 func (p *PeerRequest) Schemes() []tls.SignatureScheme { return slices.Clone(p.content.schemes) }
 
 // ServerName returns the host name the client asks a certificate for, or an empty
-// string.
+// string if the request has none. The request of a server never has one.
 func (p *PeerRequest) ServerName() string { return p.content.serverName }
 
 // Authenticate answers the request with an authenticator (RFC 9261 section 5.2).
 // chain holds DER certificates, the end-entity certificate first, and signer is
 // the private key of the first. The signature scheme is the first of the Config
-// that the request also has and that fits the key.
+// that the request also has and that fits the key. An ECDSA scheme fits the keys
+// of its own curve only, and RSA keys have at most 8192 bits.
+//
+// The signer is used during the call only. Concurrent calls with one signer need
+// a signer that is safe for concurrent use.
 //
 // A context is answered once on a connection, by Authenticate or Decline. A
-// second answer returns ErrContextReused. When Authenticate fails, the request
-// stays open.
+// further answer returns ErrContextReused, also for a second PeerRequest with the
+// same context and while another call is making the answer. When Authenticate
+// fails, it does not use up the context, and the request can still be answered.
+//
+// It returns ErrNoCertificates, ErrNoSigner, ErrInvalidCertificate, ErrKeyMismatch
+// or ErrNoCommonScheme if chain and signer cannot answer the request,
+// ErrSigningFailed if the signer fails, ErrMessageTooLarge if the authenticator
+// has more than MaxAuthenticatorSize bytes, and ErrTooManyRequests if the
+// Connection has used MaxContexts contexts. It does not check the validity period
+// or the names of the certificates.
 func (p *PeerRequest) Authenticate(chain [][]byte, signer crypto.Signer) ([]byte, error) {
 	if len(chain) == 0 {
 		return nil, ErrNoCertificates
@@ -101,7 +122,9 @@ func (p *PeerRequest) Authenticate(chain [][]byte, signer crypto.Signer) ([]byte
 }
 
 // Decline answers the request with an empty authenticator: an authenticated
-// refusal (RFC 9261 section 6).
+// refusal (RFC 9261 section 6). It does not tell the peer a reason. Like
+// Authenticate, it returns ErrContextReused if the context was used before, and
+// ErrTooManyRequests if the Connection has used MaxContexts contexts.
 func (p *PeerRequest) Decline() ([]byte, error) {
 	return p.answer(func() ([]byte, error) {
 		value, err := p.conn.emptyFinished(p.conn.role, p.message, p.content.context)

@@ -32,11 +32,11 @@ const (
 const nameTypeHostName uint8 = 0
 
 const (
-	// MaxRequestSize is the size of the largest request that is read.
+	// MaxRequestSize is the size in bytes of the largest request that is read.
 	MaxRequestSize = 1 << 16
 
-	// MaxAuthenticatorSize is the size of the largest authenticator that is
-	// made or read. crypto/tls has the same limit for a Certificate message.
+	// MaxAuthenticatorSize is the size in bytes of the largest authenticator that
+	// is made or read. crypto/tls has the same limit for a Certificate message.
 	MaxAuthenticatorSize = 1 << 18
 
 	// maxSchemes bounds the scheme list of a request that this package makes.

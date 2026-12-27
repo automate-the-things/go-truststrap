@@ -16,8 +16,8 @@ import (
 	"sync"
 )
 
-// maxRSABits is the largest RSA key whose signature is checked. It bounds the
-// work a peer can cause, as crypto/tls does.
+// maxRSABits is the size of the largest RSA key that may sign or whose signature
+// is checked. It bounds the work a peer can cause, as crypto/tls does.
 const maxRSABits = 8192
 
 // signatureContext is the context string of RFC 9261 section 5.2.2.
@@ -48,7 +48,9 @@ var mldsaAvailable = sync.OnceValue(func() bool {
 })
 
 // SupportedSchemes returns the signature schemes that this build can make and
-// check. It is what a Config may hold, not a recommendation.
+// check. It is what a Config may hold, not a recommendation. The ML-DSA schemes
+// are missing in a build with the Go Cryptographic Module v1.0.0, which has no
+// ML-DSA. The caller owns the slice.
 func SupportedSchemes() []tls.SignatureScheme {
 	var schemes []tls.SignatureScheme
 	if mldsaAvailable() {

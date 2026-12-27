@@ -24,20 +24,34 @@ private const val OID_KEY_USAGE = "2.5.29.15"
 
 /**
  * Validates the certificate chain of an authenticator, the end-entity certificate first, in the order
- * the peer sent it. It is called when the binding, the signature and the Finished value are right. An
- * exception refuses the authenticator. The SDK holds no trust store for it.
+ * the peer sent it. It is called when the binding, the signature and the Finished value are right, and
+ * at most once for an [AuthenticatorRequest].
+ *
+ * The SDK holds no trust store for it. Nothing else checks the issuers, the validity periods, the
+ * names, the extended key usage, the revocation or the algorithms that sign the certificates.
  */
 fun interface CertificateValidator {
+    /**
+     * Returns to accept [chain], which has at least one certificate, and throws an exception to refuse
+     * it. [AuthenticatorRequest.verify] then throws [CertificateRejectedException] with that exception
+     * as the cause.
+     */
     fun validate(chain: List<X509Certificate>)
 }
 
 /**
  * What a valid authenticator proves: the peer holds the private key of the first certificate of
- * [chain]. [scheme] is the signature scheme of the proof.
+ * [chain]. The certificates are as trustworthy as the [CertificateValidator] that accepted them.
+ *
+ * @property chain the certificate chain, the end-entity certificate first, in the order the peer sent it
+ * @property scheme the signature scheme of the proof
  */
 class AuthenticatedIdentity internal constructor(val chain: List<X509Certificate>, val scheme: SignatureScheme)
 
-/** A request that the local endpoint made. It takes one answer. It is safe for concurrent use. */
+/**
+ * A request that the local endpoint made with [ExportedAuthConnection.newRequest]. It takes one answer,
+ * and it does not expire. It is safe for concurrent use.
+ */
 class AuthenticatorRequest internal constructor(
     private val connection: ExportedAuthConnection,
     context: ByteArray,
@@ -47,21 +61,42 @@ class AuthenticatorRequest internal constructor(
     private val message = message.copyOf()
     private val answered = AtomicBoolean()
 
-    /** The request context. The answer carries the same value, unless the peer declines. */
+    /**
+     * The request context, as a new copy. The answer carries the same value, unless the peer declines:
+     * see [authenticatorContext].
+     */
     val context: ByteArray get() = requestContext.copyOf()
 
-    /** Returns the encoded request, to be sent to the peer. */
+    /** Returns a new copy of the encoded request, to be sent to the peer. */
     fun toByteArray(): ByteArray = message.copyOf()
 
     /**
      * Checks that [authenticator] is the peer's answer to this request, made on the same connection,
-     * and returns the identity it proves (RFC 9261 section 7.4). Every refusal is an
-     * [com.automatethethings.truststrap.error.ExportedAuthException].
+     * and returns the identity it proves (RFC 9261 section 7.4). [validator] decides whether the
+     * certificates are trusted.
      *
-     * The first authentic answer is the only one: when the function returns an identity or throws
-     * [PeerDeclinedException] or [CertificateRejectedException], every other call throws
-     * [AlreadyAnsweredException]. An authenticator refused for another reason is not an answer, and
-     * the request stays open.
+     * The first authentic answer is the only one. It gives an identity, [PeerDeclinedException] or
+     * [CertificateRejectedException], and every later call throws [AlreadyAnsweredException]. So does a
+     * concurrent call with another authentic answer. The request is closed before [validator] is called.
+     *
+     * An authenticator refused for another reason is not an answer, and the request stays open.
+     *
+     * @throws AlreadyAnsweredException if the request already had its answer
+     * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
+     * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does
+     *   not have the encoding of RFC 9261, or it has an extension in a certificate entry
+     * @throws ContextMismatchException if it carries the context of another request. An empty
+     *   authenticator carries none, so one that answers another request gives [FinishedMismatchException]
+     * @throws SchemeNotAllowedException if its signature scheme is not one of the connection's. Neither
+     *   its signature nor its Finished value has been checked, so it may not come from the peer
+     * @throws FinishedMismatchException if it was made on another connection or in the other role, it or
+     *   the request was changed, or it is an empty one for another request
+     * @throws InvalidCertificateException if a certificate does not parse, or the key usage of the first
+     *   one does not allow signatures
+     * @throws InvalidSignatureException if the signature does not verify with the key of the first
+     *   certificate, or the scheme does not fit that key
+     * @throws PeerDeclinedException if the peer sent an authentic empty authenticator
+     * @throws CertificateRejectedException if [validator] threw an exception, which is the cause
      */
     fun verify(authenticator: ByteArray, validator: CertificateValidator): AuthenticatedIdentity {
         if (answered.get()) throw AlreadyAnsweredException()
@@ -106,13 +141,16 @@ class AuthenticatorRequest internal constructor(
     }
 }
 
-/** A request that the peer made. It takes one answer. It is safe for concurrent use. */
+/**
+ * A request that the peer made, from [ExportedAuthConnection.parseRequest]. It takes one answer, by
+ * [authenticate] or [decline]. It is safe for concurrent use.
+ */
 class PeerAuthenticatorRequest internal constructor(
     private val connection: ExportedAuthConnection,
     private val message: ByteArray,
     private val content: RequestMessage,
 ) {
-    /** The request context. */
+    /** The request context, as a new copy. */
     val context: ByteArray get() = content.context.copyOf()
 
     /**
@@ -121,17 +159,37 @@ class PeerAuthenticatorRequest internal constructor(
      */
     val schemes: List<Int> get() = content.schemes.toList()
 
-    /** The host name the client asks a certificate for, or null. */
+    /**
+     * The DNS host name that the client asks a certificate for, or null if it names none. It is always
+     * null in the request of a server. [authenticate] does not compare it with the certificate.
+     */
     val serverName: String? get() = content.serverName
 
     /**
      * Answers with an authenticator (RFC 9261 section 5.2). [chain] has the end-entity certificate
-     * first, and [key] is its private key; a key of the Android Keystore works too. The signature
-     * scheme is the first of the connection's that the request also has and that fits the key.
+     * first, and [key] is its private key. The key can be any that an installed security provider can
+     * sign with, so it can be in the Android Keystore. The signature scheme is the first of the
+     * connection's that the request also has and that fits the key of the certificate. Which
+     * certificate to send is the caller's choice: its names, validity and issuers are not checked.
      *
      * A context is answered once on a connection, by [authenticate] or [decline]. A second answer
-     * throws [com.automatethethings.truststrap.error.ContextReusedException]. When [authenticate]
-     * fails, the request stays open.
+     * throws [com.automatethethings.truststrap.error.ContextReusedException], and so does a call while
+     * another one makes the answer. When [authenticate] fails to make an answer, the request stays open.
+     *
+     * @throws NoCertificatesException if [chain] is empty
+     * @throws InvalidCertificateException if a certificate does not parse, or the key usage of the first
+     *   one does not allow signatures
+     * @throws NoCommonSchemeException if no scheme is in the connection's list and in the request and
+     *   fits the key of the first certificate
+     * @throws com.automatethethings.truststrap.error.SigningFailedException if [key] cannot sign with
+     *   the scheme, for example because it is of another type than the key of the first certificate
+     * @throws KeyMismatchException if [key] can sign with the scheme, but is not the key of the first
+     *   certificate
+     * @throws MessageTooLargeException if the authenticator would have more than 262144 bytes
+     * @throws com.automatethethings.truststrap.error.ContextReusedException if the context was already
+     *   used on the connection
+     * @throws com.automatethethings.truststrap.error.TooManyRequestsException if the connection has used
+     *   [ExportedAuthConnection.MAX_CONTEXTS] contexts
      */
     fun authenticate(chain: List<X509Certificate>, key: PrivateKey): ByteArray =
         authenticate(chain.map { it.encoded }) { scheme, content -> scheme.sign(key, content) }
@@ -161,7 +219,15 @@ class PeerAuthenticatorRequest internal constructor(
         }
     }
 
-    /** Answers with an empty authenticator: an authenticated refusal (RFC 9261 section 6). */
+    /**
+     * Answers with an empty authenticator: an authenticated refusal (RFC 9261 section 6). It does not
+     * tell the peer the reason, and it is the one answer to the request.
+     *
+     * @throws com.automatethethings.truststrap.error.ContextReusedException if the context was already
+     *   used on the connection
+     * @throws com.automatethethings.truststrap.error.TooManyRequestsException if the connection has used
+     *   [ExportedAuthConnection.MAX_CONTEXTS] contexts
+     */
     fun decline(): ByteArray = answer {
         handshake(TYPE_FINISHED, connection.emptyFinished(connection.role, message, content.context))
     }
@@ -180,8 +246,15 @@ class PeerAuthenticatorRequest internal constructor(
 
 /**
  * Returns the request context that an authenticator carries, so that an application with several open
- * requests can find the right one (RFC 9261 section 7.2). Nothing is checked. An empty authenticator
- * carries none, and the result is then null.
+ * requests can find the right one (RFC 9261 section 7.2). An empty authenticator carries none, and the
+ * result is then null.
+ *
+ * Only the encoding and the size are checked. Use the context to choose the [AuthenticatorRequest], and
+ * trust nothing before [AuthenticatorRequest.verify].
+ *
+ * @throws MessageTooLargeException if [authenticator] has more than 262144 bytes
+ * @throws com.automatethethings.truststrap.error.MalformedMessageException if [authenticator] does not
+ *   have the encoding of RFC 9261, or it has an extension in a certificate entry
  */
 fun authenticatorContext(authenticator: ByteArray): ByteArray? =
     AuthenticatorMessage.decode(authenticator).proof?.context

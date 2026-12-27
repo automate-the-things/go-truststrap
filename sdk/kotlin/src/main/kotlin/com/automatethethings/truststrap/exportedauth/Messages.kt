@@ -19,10 +19,10 @@ private const val EXTENSION_SIGNATURE_ALGORITHMS = 13
 /** The host_name type of RFC 6066 section 3. */
 private const val NAME_TYPE_HOST_NAME = 0
 
-/** The size of the largest request that is read. */
+/** The size in bytes of the largest request that is read. */
 internal const val MAX_REQUEST_SIZE = 1 shl 16
 
-/** The size of the largest authenticator that is made or read. */
+/** The size in bytes of the largest authenticator that is made or read. */
 internal const val MAX_AUTHENTICATOR_SIZE = 1 shl 18
 
 /** Encodes [value] in [size] bytes, the most significant first. */

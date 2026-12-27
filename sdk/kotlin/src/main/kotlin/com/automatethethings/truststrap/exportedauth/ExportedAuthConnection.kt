@@ -34,6 +34,11 @@ enum class Role {
  * exporter_master_secret and never from the early_exporter_master_secret.
  */
 fun interface TlsExporter {
+    /**
+     * Returns [length] bytes for [label] and [context]. The SDK always gives an empty [context]. An
+     * exception, or a result of another length, makes [ExportedAuthConnection.fromExporter] throw
+     * [NoExporterException]. The SDK copies the result and does not clear the returned array.
+     */
     fun export(label: String, context: ByteArray, length: Int): ByteArray
 }
 
@@ -58,11 +63,20 @@ internal enum class CipherSuite(val value: Int, val hash: AuthenticatorHash) {
  * the proof is bound to the connection.
  *
  * One side makes a request with [newRequest] and sends its bytes to the peer. The peer reads them
- * with [parseRequest] and answers. The first side checks the answer with
- * [AuthenticatorRequest.verify]. Carrying the messages is the application's task.
+ * with [parseRequest] and answers with [PeerAuthenticatorRequest.authenticate] or
+ * [PeerAuthenticatorRequest.decline]. The first side checks the answer with
+ * [AuthenticatorRequest.verify]. The application carries the messages, on the TLS connection itself or
+ * on a channel that is as secure.
  *
- * It remembers the request contexts used on the connection, so make one for a TLS connection and
- * keep it as long as that connection. It is safe for concurrent use.
+ * Every authenticator answers a request. The spontaneous server authenticators of RFC 9261 section 3
+ * are neither made nor accepted.
+ *
+ * Make one with [fromSocket], [fromEngine] or [fromExporter]. It remembers the request contexts used on
+ * the connection, so make one for a TLS connection and keep it as long as that connection. Two of them
+ * for one TLS connection do not know each other's contexts.
+ *
+ * It holds secrets that are derived from the TLS connection, and has no function that clears them. Drop
+ * it when the TLS connection closes. It is safe for concurrent use.
  */
 class ExportedAuthConnection private constructor(
     internal val role: Role,
@@ -76,11 +90,17 @@ class ExportedAuthConnection private constructor(
     private val contexts = HashSet<String>()
 
     /**
-     * Makes a request with a fresh random context. It asks for the schemes of the connection.
+     * Makes a request with a fresh random context. It asks for the schemes of the connection. The
+     * context counts towards [MAX_CONTEXTS], also if the peer never answers.
      *
      * [serverName] is the DNS host name whose certificate a client asks for. It guides the choice of
      * the server and is not checked against the certificate: that is part of the
-     * [CertificateValidator]. Only a client may set it.
+     * [CertificateValidator]. Only a client may set it. An empty string, an IP address or a name with a
+     * trailing dot is refused, and an internationalized name must be in its ASCII form. With null, the
+     * default, the request has no server name.
+     *
+     * @throws InvalidServerNameException if [serverName] is not a DNS host name, or a server sets one
+     * @throws TooManyRequestsException if the connection has used [MAX_CONTEXTS] contexts
      */
     @JvmOverloads
     fun newRequest(serverName: String? = null): AuthenticatorRequest {
@@ -98,8 +118,16 @@ class ExportedAuthConnection private constructor(
     }
 
     /**
-     * Reads a request of the peer. A request of the local endpoint that comes back is refused with
-     * [com.automatethethings.truststrap.error.WrongRoleException].
+     * Reads a request of the peer. It ignores extensions that it does not know, and it copies [data].
+     * Whether the context was already used is checked when the request is answered, not here.
+     *
+     * @throws com.automatethethings.truststrap.error.MessageTooLargeException if [data] has more than
+     *   65536 bytes
+     * @throws com.automatethethings.truststrap.error.WrongRoleException if an endpoint of the local role
+     *   made the request, for example if a request of the local endpoint comes back
+     * @throws com.automatethethings.truststrap.error.MalformedMessageException if [data] does not have
+     *   the encoding of RFC 9261, has no signature scheme, or has a server name that is not a DNS host
+     *   name or comes from a server
      */
     fun parseRequest(data: ByteArray): PeerAuthenticatorRequest {
         val message = data.copyOf()
@@ -148,7 +176,9 @@ class ExportedAuthConnection private constructor(
     companion object {
         /**
          * The number of request contexts, of both directions together, that one connection accepts.
-         * It bounds the memory a peer can make it use.
+         * A context counts from the time [newRequest] makes it or the peer's request is answered, and
+         * as long as the [ExportedAuthConnection] exists. [parseRequest] alone does not count. The limit
+         * bounds the memory for contexts.
          */
         const val MAX_CONTEXTS = 1 shl 14
 
@@ -160,12 +190,24 @@ class ExportedAuthConnection private constructor(
         private const val ANDROID_ENGINES = "android.net.ssl.SSLEngines"
 
         /**
-         * Returns the endpoint of an established TLS connection. [schemes] are the signature schemes
-         * the caller's policy allows, in order of preference.
+         * Returns the endpoint of an established TLS connection. Complete the handshake before the
+         * call. The role is that of [socket], which is not kept.
+         *
+         * [schemes] are the signature schemes the caller's policy allows, in order of preference. A
+         * request asks for them, an answer is signed with one of them, and an authenticator signed with
+         * another is refused. There is no default. The list is copied.
          *
          * It needs the exporter of Android API level 31 and throws [NoExporterException] on a
          * platform without it, the JDK included. There, use [fromExporter] with the exporter of the
          * TLS library.
+         *
+         * @throws NoExporterException if the platform has no exporter, or it gives no value, for example
+         *   because the connection is closed
+         * @throws HandshakeIncompleteException if the TLS session is not established
+         * @throws NotTls13Exception if the connection is not a TLS 1.3 connection
+         * @throws UnsupportedCipherSuiteException if the cipher suite is not one of RFC 8446 appendix B.4
+         * @throws NoSchemesException if [schemes] is empty
+         * @throws UnsupportedSchemeException if no installed security provider implements one of [schemes]
          */
         @JvmStatic
         fun fromSocket(socket: SSLSocket, schemes: List<SignatureScheme>): ExportedAuthConnection =
@@ -177,7 +219,10 @@ class ExportedAuthConnection private constructor(
                 socket.useClientMode, schemes, socket::getSession,
             )
 
-        /** Returns the endpoint of an established TLS connection of an [SSLEngine]. See [fromSocket]. */
+        /**
+         * Returns the endpoint of an established TLS connection of an [SSLEngine]. The rules, the
+         * meaning of [schemes] and the exceptions are those of [fromSocket].
+         */
         @JvmStatic
         fun fromEngine(engine: SSLEngine, schemes: List<SignatureScheme>): ExportedAuthConnection =
             fromEngine(engine, schemes, ANDROID_ENGINES)
@@ -208,11 +253,19 @@ class ExportedAuthConnection private constructor(
         /**
          * Returns the endpoint of a TLS 1.3 connection that is known by its exporter, for a TLS
          * library other than the platform's. The handshake must be complete: a server must have
-         * verified the client's Finished message (RFC 9261 section 9).
+         * verified the client's Finished message (RFC 9261 section 9). The function cannot check this,
+         * so the caller vouches for it.
          *
-         * [version] is the negotiated protocol version, which must be 0x0304, and [cipherSuite] the
-         * negotiated suite, both as numbers of the TLS registries. The exporter is called before the
-         * function returns and is not kept.
+         * [role] is the role of the local endpoint. [schemes] are the signature schemes the caller's
+         * policy allows, as for [fromSocket]. [version] is the negotiated protocol version, which must
+         * be 0x0304, and [cipherSuite] the negotiated suite, both as numbers of the TLS registries. The
+         * [exporter] is called before the function returns and is not kept.
+         *
+         * @throws NoSchemesException if [schemes] is empty
+         * @throws UnsupportedSchemeException if no installed security provider implements one of [schemes]
+         * @throws NotTls13Exception if [version] is not 0x0304
+         * @throws UnsupportedCipherSuiteException if [cipherSuite] is not one of RFC 8446 appendix B.4
+         * @throws NoExporterException if [exporter] throws an exception or returns a wrong number of bytes
          */
         @JvmStatic
         fun fromExporter(
