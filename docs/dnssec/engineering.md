@@ -53,6 +53,7 @@ Under `GODEBUG=fips140=only`:
 
 - An NSEC3 denial is indeterminate, because NSEC3 hashes with SHA-1.
 - Ed448 is not checked, so a zone signed only with it is insecure.
+- The module refuses RSA keys of fewer than 2048 bits, so an answer signed only with such a key is bogus.
 
 ## Limits
 
