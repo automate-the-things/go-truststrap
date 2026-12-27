@@ -328,7 +328,8 @@ func TestParseRequest_OrderOfChecks(t *testing.T) {
 	sized := func(messageType uint8, size int) []byte {
 		const padding = 65516
 		context := make([]byte, size-padding-19)
-		out := []byte{messageType, 0, byte((size - 4) >> 8), byte((size - 4) & 0xff), byte(len(context))}
+		out := make([]byte, 0, size)
+		out = append(out, messageType, 0, byte((size-4)>>8), byte((size-4)&0xff), byte(len(context)))
 		out = append(out, context...)
 		extensions := 8 + 4 + padding
 		out = append(out, byte(extensions>>8), byte(extensions&0xff))
