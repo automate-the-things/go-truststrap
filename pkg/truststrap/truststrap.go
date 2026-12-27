@@ -85,12 +85,14 @@ const (
 	storeTypeEndEntity    = "end-entity"
 )
 
-// The public key algorithms accepted in CABundleRequest.Algorithm.
+// The public key algorithms accepted in CABundleRequest.Algorithm. Matching is
+// case-insensitive; these are the canonical spellings.
 const (
 	algorithmRSA     = "RSA"
 	algorithmECDSA   = "ECDSA"
 	algorithmEd25519 = "Ed25519"
 	algorithmDSA     = "DSA"
+	algorithmMLDSA   = "ML-DSA"
 )
 
 // CABundleRequest specifies optional filters for CA bundle retrieval.
@@ -99,7 +101,8 @@ type CABundleRequest struct {
 	// "leaf", "end-entity", or "" (all).
 	StoreType string
 
-	// Algorithm filters by key algorithm: "RSA", "ECDSA", "Ed25519", or "" (all).
+	// Algorithm filters by key algorithm: "RSA", "ECDSA", "Ed25519", "DSA",
+	// "ML-DSA", or "" (all).
 	Algorithm string
 }
 
