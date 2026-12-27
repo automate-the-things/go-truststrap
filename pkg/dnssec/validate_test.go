@@ -230,8 +230,13 @@ func TestValidatorUncheckedAlgorithms(t *testing.T) {
 func TestWildcardNSIsNoZoneCut(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
 	for _, zone := range []string{"signed.", "hashed.", "optout."} {
-		records := dnssectest.RRs(t, "*.ns."+zone+" 3600 IN NS ns.unsigned.", "*.ns."+zone+" 3600 IN A 192.0.2.1")
-		tr.Change(func() { tr.Zones[zone].RRs = append(tr.Zones[zone].RRs, records...) })
+		records := dnssectest.RRs(t, "*.ns."+zone+" 3600 IN NS ns.unsigned.", "*.ns."+zone+" 3600 IN A 192.0.2.1",
+			"*.ds."+zone+" 3600 IN NS ns.unsigned.", "*.ds."+zone+" 3600 IN A 192.0.2.1")
+		tr.Change(func() {
+			z := tr.Zones[zone]
+			z.RRs = append(z.RRs, records...)
+			z.Delegate("*.ds."+zone, dns.SHA256, tr.Zones["sub."+zone].Keys...)
+		})
 	}
 	v := tr.validator()
 	for _, tc := range []struct {
@@ -251,12 +256,87 @@ func TestWildcardNSIsNoZoneCut(t *testing.T) {
 		// A type list with NS and no SOA denies nothing but DS (RFC 6840,
 		// section 4.1), a wildcard's too.
 		{"x.ns.", dns.TypeAAAA, Bogus, Bogus, Insecure},
+		// A wildcard with DS records too.
+		{"x.ds.", dns.TypeA, Secure, Secure, Insecure},
+		{"x.ds.", dns.TypeNS, Secure, Secure, Insecure},
+		{"x.ds.", dns.TypeDS, Secure, Secure, Insecure},
+		{"y.x.ds.", dns.TypeA, Secure, Secure, Insecure},
+		{"x.ds.", dns.TypeAAAA, Bogus, Bogus, Insecure},
 	} {
 		wantStatus(t, v, tc.name+"signed.", tc.qtype, tc.nsec)
 		fips140.WithoutEnforcement(func() {
 			wantStatus(t, v, tc.name+"hashed.", tc.qtype, tc.nsec3)
 			wantStatus(t, v, tc.name+"optout.", tc.qtype, tc.nsec3Opts)
 		})
+	}
+
+	// A strict FIPS build cannot check the NSEC3 proof that the name is the
+	// wildcard's, so it cannot say that anything is wrong.
+	old := strictFIPS
+	t.Cleanup(func() { strictFIPS = old })
+	strictFIPS = func() bool { return true }
+	for _, name := range []string{"x.ns.", "y.x.ns.", "x.ds.", "y.x.ds."} {
+		for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeNS, dns.TypeDS} {
+			for _, zone := range []string{"hashed.", "optout."} {
+				res := wantStatus(t, v, name+zone, qtype, Indeterminate)
+				if !errors.Is(res.Err, errNSEC3Strict) || errors.Is(res.Err, ErrBogus) {
+					t.Errorf("%s %s: error %v, want the refused NSEC3 proof", name+zone, dns.TypeToString[qtype], res.Err)
+				}
+			}
+		}
+	}
+}
+
+// A server that fails while the zone's keys are asked for proves nothing about
+// a wildcard's NS records: the lookup is indeterminate, though the server
+// answers the next time.
+func TestWildcardNSProofNeedsTheKeys(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	z := tr.Zones["signed."]
+	records := dnssectest.RRs(t, "*.ns.signed. 3600 IN NS ns.unsigned.", "*.ns.signed. 3600 IN A 192.0.2.1")
+	failed := false
+	tr.Change(func() {
+		z.RRs = append(z.RRs, records...)
+		z.Edit = func(q dns.Question, m *dns.Msg) {
+			if q.Qtype == dns.TypeDNSKEY && !failed {
+				failed = true
+				m.Answer, m.Ns, m.Rcode = nil, nil, dns.RcodeServerFailure
+			}
+		}
+	})
+	wantStatus(t, tr.validator(), "x.ns.signed.", dns.TypeA, Indeterminate)
+	wantStatus(t, tr.validator(), "x.ns.signed.", dns.TypeA, Secure)
+}
+
+// DS records of a wildcard given for a delegation are judged by the proof with
+// them: insecure where it opts out, indeterminate where it cannot be checked.
+func TestWildcardDSAtADelegation(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	for _, zone := range []string{"signed.", "hashed.", "optout."} {
+		tr.Change(func() {
+			z := tr.Zones[zone]
+			z.Delegate("*."+zone, dns.SHA256, tr.Zones["sub."+zone].Keys...)
+			z.Edit = func(q dns.Question, m *dns.Msg) {
+				if q.Qtype == dns.TypeDS && q.Name == "plain."+zone {
+					m.Answer = z.Signed(z.Find("*."+zone, dns.TypeDS), q.Name)
+					m.Ns = z.Denials(q.Name)
+				}
+			}
+		})
+	}
+	v := tr.validator()
+	wantStatus(t, v, "www.plain.signed.", dns.TypeA, Bogus)
+	fips140.WithoutEnforcement(func() {
+		wantStatus(t, v, "www.plain.hashed.", dns.TypeA, Bogus)
+		wantStatus(t, v, "www.plain.optout.", dns.TypeA, Insecure)
+	})
+	old := strictFIPS
+	t.Cleanup(func() { strictFIPS = old })
+	strictFIPS = func() bool { return true }
+	for _, name := range []string{"www.plain.hashed.", "www.plain.optout."} {
+		if res := wantStatus(t, v, name, dns.TypeA, Indeterminate); !errors.Is(res.Err, errNSEC3Strict) {
+			t.Errorf("%s: error %v, want the refused NSEC3 proof", name, res.Err)
+		}
 	}
 }
 

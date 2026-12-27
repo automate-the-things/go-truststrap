@@ -59,6 +59,7 @@ Validation starts at a trusted key and checks the keys of each zone on the way, 
 - The AD flag of an answer is not read.
 - An answer reached through CNAME records is insecure when any zone on the way is.
 - A denial is insecure when any NSEC3 record that covers a name of its proof opts out: the next closer name's or the wildcard's. The flag of a record that stands at a name does not count, because it says nothing of that name.
+- A delegation given the DS records of a wildcard is bogus, but insecure where the proof with them opts out.
 
 ## Algorithms
 
@@ -81,7 +82,7 @@ No other number is checked; 1, 3, 5, 6, 7, 12, 17 and 23 never are. DS records a
 
 Under `GODEBUG=fips140=only`:
 
-- An NSEC3 denial is indeterminate, because NSEC3 hashes with SHA-1.
+- An NSEC3 denial is indeterminate, because NSEC3 hashes with SHA-1. So is an answer that rests on one, such as a wildcard's.
 - Ed448 is not checked, so a zone signed only with it is insecure.
 - The module refuses RSA keys of fewer than 2048 bits, so an answer signed only with such a key is bogus.
 

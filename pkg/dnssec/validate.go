@@ -309,8 +309,6 @@ func (s *validation) chain(ctx context.Context, anchor *anchor, cuts []zoneCut) 
 	return trust, nil
 }
 
-// trusted validates the keys of the zone the chain starts at: its key set is
-// signed by a trusted key.
 // wildcardNS reports whether the NS records msg holds at name are those of a
 // wildcard in the zone the last of cuts serves, by that zone's own proof: its
 // key signs them as a wildcard's, and it proves that name does not exist. A
@@ -318,7 +316,8 @@ func (s *validation) chain(ctx context.Context, anchor *anchor, cuts []zoneCut) 
 // section 2.2). Without the whole proof name stays a cut, so an answer that is
 // forged or replayed hides none. So it does where the proof opts out, for an
 // unsigned delegation may stand there; below it the answer is insecure, as the
-// wildcard's own would be. An error is one that ends the lookup.
+// wildcard's own would be. An error ends the lookup: what could not be checked,
+// for want of an answer or in a strict FIPS build, is not a proof that failed.
 func (s *validation) wildcardNS(ctx context.Context, anchor *anchor, cuts []zoneCut, name string, msg *dns.Msg) (bool, error) {
 	zone := cuts[len(cuts)-1].zone
 	// The zone's keys are asked for only when a signature claims to be its.
@@ -346,7 +345,7 @@ func (s *validation) wildcardNS(ctx context.Context, anchor *anchor, cuts []zone
 		return !optOut, err
 	}()
 	if err != nil {
-		if stopsLookup(err) {
+		if stopsLookup(err) || !errors.Is(err, ErrBogus) {
 			return false, err
 		}
 		return false, nil //nolint:nilerr // no proof: name stays a cut, and the chain to it says what is wrong
@@ -354,6 +353,8 @@ func (s *validation) wildcardNS(ctx context.Context, anchor *anchor, cuts []zone
 	return proven, nil
 }
 
+// trusted validates the keys of the zone the chain starts at: its key set is
+// signed by a trusted key.
 func (s *validation) trusted(ctx context.Context, anchor *anchor, cut zoneCut) (zoneTrust, error) {
 	if len(anchor.keys) == 0 {
 		return zoneTrust{}, fmt.Errorf("no trusted key for zone %s", cut.zone)
@@ -419,6 +420,15 @@ func (s *validation) delegated(ctx context.Context, parent zoneCut, keys []*dns.
 		return zoneTrust{}, err
 	}
 	if int(sig.Labels) != ownerLabels(child.zone) {
+		// A wildcard's DS records say nothing of a delegation. Where the
+		// proof with them opts out, an unsigned one may stand there.
+		optOut, err := newDenial(msg, parent.zone, keys, s.checks).noCloser(child.zone, lastLabels(child.zone, int(sig.Labels)))
+		if stopsLookup(err) {
+			return zoneTrust{}, err
+		}
+		if optOut {
+			return zoneTrust{}, nil
+		}
 		return zoneTrust{}, bogusf("the DS records of %s are expanded from a wildcard", child.zone)
 	}
 	var follow []dns.RR
