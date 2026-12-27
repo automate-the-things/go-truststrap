@@ -42,8 +42,8 @@ type ClientConfig struct {
 	BundlePath string
 
 	// Certificate is the client's own certificate and key. When set, the client
-	// uses the two-sided form and presents it to the server. Nil means the
-	// one-sided form.
+	// uses the two-sided form: it presents the certificate, and refuses a server
+	// that does not ask for it. Nil means the one-sided form.
 	Certificate *tls.Certificate
 
 	// KeyExchangeGroups are the key-exchange groups to offer. Empty means the
@@ -51,16 +51,24 @@ type ClientConfig struct {
 	KeyExchangeGroups []tls.CurveID
 }
 
-// tlsConfig builds the pinned configuration of the form cfg asks for.
-func (cfg *ClientConfig) tlsConfig() (*tls.Config, error) {
+// transport builds the pinned transport of the form cfg asks for.
+func (cfg *ClientConfig) transport() (*http.Transport, error) {
 	if cfg.Certificate == nil {
-		return NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
+		tlsConfig, err := NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Transport{TLSClientConfig: tlsConfig}, nil
 	}
-	return NewMutualClientTLSConfig(&MutualConfig{
+	dialer, err := NewMutualDialer(&MutualConfig{
 		Certificate:       *cfg.Certificate,
 		PeerPin:           cfg.SPKIPinSHA256,
 		KeyExchangeGroups: cfg.KeyExchangeGroups,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Transport{DialTLSContext: dialer.DialContext}, nil
 }
 
 // Client fetches CA bundles from a bootstrap server using SPKI-pinned TLS.
@@ -91,17 +99,15 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 		cfg.BundlePath = CABundlePath
 	}
 
-	tlsConfig, err := cfg.tlsConfig()
+	transport, err := cfg.transport()
 	if err != nil {
 		return nil, err
 	}
 
 	return &Client{
-		config: cfg,
-		httpClient: NewHTTPSClient(&http.Transport{
-			TLSClientConfig: tlsConfig,
-		}, cfg.ConnectTimeout),
-		logger: cfg.Logger.With("component", "spkipin_client"),
+		config:     cfg,
+		httpClient: NewHTTPSClient(transport, cfg.ConnectTimeout),
+		logger:     cfg.Logger.With("component", "spkipin_client"),
 	}, nil
 }
 

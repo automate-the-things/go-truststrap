@@ -23,6 +23,10 @@ var (
 	// ErrNoCertificates is returned when no certificates are presented during TLS verification.
 	ErrNoCertificates = errors.New("spkipin: no certificates presented")
 
+	// ErrClientCertificateNotRequested is returned to a client of the two-sided
+	// form when the server did not ask for its certificate.
+	ErrClientCertificateNotRequested = errors.New("spkipin: the server did not ask for the client certificate")
+
 	// ErrFetchFailed is returned when the CA bundle fetch request fails.
 	ErrFetchFailed = errors.New("spkipin: CA bundle fetch failed")
 

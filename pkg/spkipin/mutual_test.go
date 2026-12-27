@@ -45,9 +45,26 @@ type handshakeResult struct {
 	clientErr, serverErr error
 }
 
+// clientSide is the client of a handshake: a MutualDialer, or a oneSided.
+type clientSide interface {
+	Handshake(ctx context.Context, conn net.Conn) (*tls.Conn, error)
+}
+
+// oneSided is a client that has only a TLS configuration.
+type oneSided struct{ config *tls.Config }
+
+func (c oneSided) Handshake(ctx context.Context, raw net.Conn) (*tls.Conn, error) {
+	conn := tls.Client(raw, c.config)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 // runHandshake runs one TLS handshake over loopback TCP. The client reads once
 // after it, so that a refusal by the server reaches it.
-func runHandshake(t *testing.T, clientCfg, serverCfg *tls.Config) handshakeResult {
+func runHandshake(t *testing.T, client clientSide, serverCfg *tls.Config) handshakeResult {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -75,26 +92,26 @@ func runHandshake(t *testing.T, clientCfg, serverCfg *tls.Config) handshakeResul
 
 	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 	require.NoError(t, err)
-	conn := tls.Client(raw, clientCfg)
-	if res.clientErr = conn.HandshakeContext(ctx); res.clientErr == nil {
+	conn, err := client.Handshake(ctx, raw)
+	if res.clientErr = err; err == nil {
 		res.client = conn.ConnectionState()
 		_, res.clientErr = conn.Read(make([]byte, 1))
+		conn.Close()
 	}
-	conn.Close()
 	<-done
 	return res
 }
 
 // mutualPair builds both configurations of a two-sided session.
-func mutualPair(t *testing.T, client, server testPeer, clientPins, serverPins string, groups ...tls.CurveID) (*tls.Config, *tls.Config) {
+func mutualPair(t *testing.T, client, server testPeer, clientPins, serverPins string, groups ...tls.CurveID) (*MutualDialer, *tls.Config) {
 	t.Helper()
-	clientCfg, err := NewMutualClientTLSConfig(&MutualConfig{
+	dialer, err := NewMutualDialer(&MutualConfig{
 		Certificate: client.cert, PeerPin: clientPins, KeyExchangeGroups: groups})
 	require.NoError(t, err)
 	serverCfg, err := NewMutualServerTLSConfig(&MutualConfig{
 		Certificate: server.cert, PeerPin: serverPins, KeyExchangeGroups: groups})
 	require.NoError(t, err)
-	return clientCfg, serverCfg
+	return dialer, serverCfg
 }
 
 // hybridGroups are the hybrid post-quantum groups of the standard library.
@@ -129,13 +146,13 @@ func TestOneSided_GroupListIsHonoured(t *testing.T) {
 
 	defaultCfg, err := NewPinnedTLSConfig(server.pin)
 	require.NoError(t, err)
-	res := runHandshake(t, defaultCfg, serverCfg)
+	res := runHandshake(t, oneSided{defaultCfg}, serverCfg)
 	require.NoError(t, res.clientErr)
 	assert.Contains(t, hybridGroups, res.client.CurveID)
 
 	classicalCfg, err := NewPinnedTLSConfig(server.pin, tls.CurveP256)
 	require.NoError(t, err)
-	res = runHandshake(t, classicalCfg, serverCfg)
+	res = runHandshake(t, oneSided{classicalCfg}, serverCfg)
 	require.NoError(t, res.clientErr)
 	assert.Equal(t, tls.CurveP256, res.client.CurveID)
 }
@@ -168,9 +185,52 @@ func TestMutual_ServerRefusesClientWithoutCertificate(t *testing.T) {
 	clientCfg, err := NewPinnedTLSConfig(server.pin)
 	require.NoError(t, err)
 
-	res := runHandshake(t, clientCfg, serverCfg)
+	res := runHandshake(t, oneSided{clientCfg}, serverCfg)
 	require.ErrorIs(t, res.serverErr, ErrNoCertificates)
 	assert.Error(t, res.clientErr, "the client must read nothing")
+}
+
+// A server with the pinned key that never asks for the client's certificate runs
+// the one-sided form. Concurrent sessions of one dialer do not share the answer.
+func TestMutual_ClientRefusesServerThatDoesNotAsk(t *testing.T) {
+	client, server := newTestPeer(t), newTestPeer(t)
+	dialer, asking := mutualPair(t, client, server, server.pin, client.pin)
+	silent, err := NewServerTLSConfig(server.cert)
+	require.NoError(t, err)
+
+	for range 4 {
+		t.Run("sessions", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, runHandshake(t, dialer, asking).clientErr)
+			require.ErrorIs(t, runHandshake(t, dialer, silent).clientErr, ErrClientCertificateNotRequested)
+		})
+	}
+}
+
+func TestMutualDialer_DialContext(t *testing.T) {
+	client, server := newTestPeer(t), newTestPeer(t)
+	dialer, serverCfg := mutualPair(t, client, server, server.pin, client.pin)
+	names := make(chan string, 1)
+	serverCfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		names <- hello.ServerName
+		return nil, nil
+	}
+	url := startPinnedServer(t, serverCfg, func(http.ResponseWriter, *http.Request) {})
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(url, "https://"))
+	require.NoError(t, err)
+
+	conn, err := dialer.DialContext(t.Context(), "tcp4", net.JoinHostPort("localhost", port))
+	require.NoError(t, err)
+	assert.IsType(t, &tls.Conn{}, conn)
+	require.NoError(t, conn.Close())
+	assert.Equal(t, "localhost", <-names)
+
+	_, err = dialer.DialContext(t.Context(), "tcp", "no port")
+	require.Error(t, err)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = dialer.DialContext(ended, "tcp", net.JoinHostPort("127.0.0.1", port))
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // A pin that names a further certificate in the message names a key the peer
@@ -183,7 +243,7 @@ func TestPinOfAnotherCertificateDoesNotVerify(t *testing.T) {
 		require.NoError(t, err)
 		clientCfg, err := NewPinnedTLSConfig(other.pin)
 		require.NoError(t, err)
-		res := runHandshake(t, clientCfg, serverCfg)
+		res := runHandshake(t, oneSided{clientCfg}, serverCfg)
 		require.ErrorIs(t, res.clientErr, ErrSPKIPinMismatch)
 	})
 	t.Run("two-sided, client checks", func(t *testing.T) {
@@ -204,6 +264,9 @@ func TestTLS12PeerIsRefused(t *testing.T) {
 		cfg.MinVersion, cfg.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 		return cfg
 	}
+	oldDialer := func(d *MutualDialer) *MutualDialer {
+		return &MutualDialer{config: old(d.config.Clone()), cert: d.cert}
+	}
 	oneSidedClient := func() *tls.Config {
 		cfg, err := NewPinnedTLSConfig(server.pin)
 		require.NoError(t, err)
@@ -216,14 +279,17 @@ func TestTLS12PeerIsRefused(t *testing.T) {
 	}
 	mutualClient, mutualServer := mutualPair(t, client, server, server.pin, client.pin)
 
-	for name, pair := range map[string][2]*tls.Config{
-		"one-sided, client refuses": {oneSidedClient(), old(oneSidedServer())},
-		"one-sided, server refuses": {old(oneSidedClient()), oneSidedServer()},
+	for name, pair := range map[string]struct {
+		client clientSide
+		server *tls.Config
+	}{
+		"one-sided, client refuses": {oneSided{oneSidedClient()}, old(oneSidedServer())},
+		"one-sided, server refuses": {oneSided{old(oneSidedClient())}, oneSidedServer()},
 		"two-sided, client refuses": {mutualClient, old(mutualServer.Clone())},
-		"two-sided, server refuses": {old(mutualClient.Clone()), mutualServer},
+		"two-sided, server refuses": {oldDialer(mutualClient), mutualServer},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res := runHandshake(t, pair[0], pair[1])
+			res := runHandshake(t, pair.client, pair.server)
 			require.Error(t, res.clientErr)
 			require.ErrorContains(t, res.clientErr, "protocol version")
 			require.Error(t, res.serverErr)
@@ -260,8 +326,10 @@ func TestExporter_Unavailable(t *testing.T) {
 
 func TestMutualConfig_Invalid(t *testing.T) {
 	peer, other := newTestPeer(t), newTestPeer(t)
-	constructors := map[string]func(*MutualConfig) (*tls.Config, error){
-		"client": NewMutualClientTLSConfig, "server": NewMutualServerTLSConfig}
+	constructors := map[string]func(*MutualConfig) error{
+		"client": func(cfg *MutualConfig) error { _, err := NewMutualDialer(cfg); return err },
+		"server": func(cfg *MutualConfig) error { _, err := NewMutualServerTLSConfig(cfg); return err },
+	}
 	cases := map[string]struct {
 		cfg  *MutualConfig
 		want error
@@ -278,8 +346,7 @@ func TestMutualConfig_Invalid(t *testing.T) {
 	for role, build := range constructors {
 		for name, tc := range cases {
 			t.Run(role+"/"+name, func(t *testing.T) {
-				_, err := build(tc.cfg)
-				require.ErrorIs(t, err, tc.want)
+				require.ErrorIs(t, build(tc.cfg), tc.want)
 			})
 		}
 	}

@@ -119,13 +119,13 @@ Only the first certificate counts. `VerifySPKIPin` does not validate the format 
 
 ### TLS Configurations
 
-For your own connections, the package builds a `*tls.Config` for each role:
+For your own connections, the package has a constructor for each role. The two-sided client is a dialer, and the others are a `*tls.Config`:
 
 | Constructor | Role |
 |---|---|
 | `NewPinnedTLSConfig(pin, groups...)` | Client, one-sided |
 | `NewServerTLSConfig(cert, groups...)` | Server, one-sided. It asks for no client certificate |
-| `NewMutualClientTLSConfig(&MutualConfig{...})` | Client, two-sided |
+| `NewMutualDialer(&MutualConfig{...})` | Client, two-sided. It gives a `*MutualDialer` |
 | `NewMutualServerTLSConfig(&MutualConfig{...})` | Server, two-sided |
 
 ```go
@@ -135,11 +135,21 @@ serverConfig, err := spkipin.NewMutualServerTLSConfig(&spkipin.MutualConfig{
 })
 ```
 
-`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL.
+```go
+dialer, err := spkipin.NewMutualDialer(&spkipin.MutualConfig{
+    Certificate: clientCert,
+    PeerPin:     serverPinHex,
+})
+conn, err := dialer.DialContext(ctx, "tcp", "kms.example.com:8443")
+```
+
+A server that has the pinned key but does not ask for the client's certificate runs the one-sided form. The dialer refuses it with `ErrClientCertificateNotRequested` and closes the connection. A `*tls.Config` cannot make this check, so the dialer performs the handshake itself: `DialContext` opens the connection, and `Handshake` runs over one you have.
+
+`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead.
 
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 
-All four require TLS 1.3 and disable session tickets. Those that check a pin do it in `VerifyConnection`, and the client ones also set `InsecureSkipVerify`. If you modify a configuration, keep those settings.
+All four require TLS 1.3 and disable session tickets. The configurations that check a pin do it in `VerifyConnection`, and the client one also sets `InsecureSkipVerify`. If you modify a configuration, keep those settings.
 
 A client that the server refuses gets the error from its first read, not from `Handshake`; see [architecture](architecture.md#when-a-refused-client-finds-out).
 
@@ -162,6 +172,7 @@ Errors in `pkg/spkipin`:
 | `ErrNoCertificates` | The peer presented no certificate. |
 | `ErrSPKIPinMismatch` | The peer's key is not the pin. The error is a `*PinMismatchError`, which holds both pins. |
 | `ErrInvalidCertificate` | This side's own certificate cannot be used, or its private key does not belong to it. |
+| `ErrClientCertificateNotRequested` | The client has a certificate, and the server did not ask for it. Nothing was sent. |
 | `ErrFetchFailed` | `ServerURL` is empty, or the fetch fails. The cause is wrapped. |
 | `ErrInsecureURL` | The URL, or the target of a redirect, is not `https://`. Nothing was sent. |
 | `*ServerError` | The status is not 200. It holds the status code and the start of the server's message. |
@@ -183,6 +194,7 @@ val config = SPKIConfig(
 )
 ```
 
-- `PinnedTls.spkiPin` computes a pin, and `PinnedTls.socketFactory` gives a pinned socket factory for your own connections.
+- `PinnedTls.spkiPin` computes a pin, and `PinnedTls.socketFactory` gives a one-sided pinned socket factory for your own connections. `PinnedTls.connect` opens a two-sided session.
+- With an identity, a server that does not ask for the client's certificate is refused with a `ClientCertificateNotRequestedException`.
 - `TlsExporter.channelBinding` returns the RFC 9266 value. The platform must offer it: Java 25 or later, or Android API level 31 or later. Elsewhere it throws `ExporterUnavailableException`.
 - It accepts `https://` URLs and TLS 1.3 only.

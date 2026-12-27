@@ -141,7 +141,7 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         }
 
         val pinned = PinnedTls.socketFactory(spkiConfig.spkiPinSha256, spkiConfig.clientIdentity)
-        val body = httpGet(bootstrapUrl(spkiConfig.serverUrl), pinned)
+        val body = httpGet(bootstrapUrl(spkiConfig.serverUrl), pinned, spkiConfig.clientIdentity != null)
 
         val certificates = parsePEMCertificates(body)
         if (certificates.isEmpty()) {
@@ -185,9 +185,10 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
 
     /**
      * Fetches [url] over TLS 1.3. The server is verified by [pinned] when it is
-     * given, and by the system trust store otherwise.
+     * given, and by the system trust store otherwise. With [twoSided] it also
+     * fails if the server did not take the client's certificate.
      */
-    private fun httpGet(url: URL, pinned: SSLSocketFactory? = null): ByteArray {
+    private fun httpGet(url: URL, pinned: SSLSocketFactory? = null, twoSided: Boolean = false): ByteArray {
         requireTls13Property()
         val connection = url.openConnection() as HttpsURLConnection
 
@@ -203,7 +204,14 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
         }
 
         try {
+            if (twoSided) {
+                // Before the request is sent.
+                connection.connect()
+                PinnedTls.requirePresented(connection.localCertificates)
+            }
             val responseCode = connection.responseCode
+            // A redirect or a retry may have opened another connection.
+            if (twoSided) PinnedTls.requirePresented(connection.localCertificates)
             if (responseCode != HttpURLConnection.HTTP_OK) {
                 val message = connection.errorStream?.use { String(readUpTo(it, MAX_ERROR_SIZE), Charsets.UTF_8).trim() }
                 throw DirectException(message?.ifEmpty { null } ?: "Server returned error", responseCode)

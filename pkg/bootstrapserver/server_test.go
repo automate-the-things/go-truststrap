@@ -124,6 +124,21 @@ func TestServer_TwoSidedServesNobodyElse(t *testing.T) {
 	assert.Zero(t, provider.calls.Load(), "a refused client must not reach the bundle")
 }
 
+// The server has the pinned key but runs the one-sided form, so a two-sided
+// client must not take its bundle.
+func TestServer_TwoSidedClientRefusesOneSidedServer(t *testing.T) {
+	server, client := newPeer(t), newPeer(t)
+	provider := &countingProvider{staticProvider: staticProvider{bundle: certificatePEM(testCA)}}
+	cfg := testConfig(server)
+	cfg.BundleProvider = provider
+
+	got, err := fetchPinned(t, startServer(t, cfg), server.pin, &client.cert, nil)
+	require.ErrorIs(t, err, spkipin.ErrClientCertificateNotRequested)
+	require.ErrorIs(t, err, truststrap.ErrFetchFailed)
+	assert.Empty(t, got)
+	assert.Zero(t, provider.calls.Load(), "the client must send no request")
+}
+
 func TestServer_ClientRefusesAnotherServerKey(t *testing.T) {
 	srv := startServer(t, testConfig(newPeer(t)))
 	_, err := fetchPinned(t, srv, newPeer(t).pin, nil, nil)
@@ -137,9 +152,9 @@ func TestServer_RefusesTLS12(t *testing.T) {
 
 	for name, cfg := range map[string]*Config{"one-sided": testConfig(server), "two-sided": mutual} {
 		t.Run(name, func(t *testing.T) {
-			tlsConfig, err := spkipin.NewMutualClientTLSConfig(&spkipin.MutualConfig{
-				Certificate: client.cert, PeerPin: server.pin})
+			tlsConfig, err := spkipin.NewPinnedTLSConfig(server.pin)
 			require.NoError(t, err)
+			tlsConfig.Certificates = []tls.Certificate{client.cert}
 			tlsConfig.MinVersion, tlsConfig.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 
 			dialer := &tls.Dialer{Config: tlsConfig}

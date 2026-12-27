@@ -36,6 +36,14 @@ data class MethodAttemptError(val method: BootstrapMethod, val error: Throwable)
 class ConfigException(val reason: String, cause: Throwable? = null) :
     TrustStrapException("Invalid bootstrap configuration: $reason", cause)
 
+/**
+ * The client has an identity, and the server did not take its certificate: it
+ * did not ask for one, or for none the platform can sign with. The server's key
+ * is the pinned one, but the session is not two-sided.
+ */
+class ClientCertificateNotRequestedException :
+    TrustStrapException("the server did not ask for the client certificate")
+
 /** The session has no exporter value: it is not TLS 1.3, or the platform cannot compute one. */
 class ExporterUnavailableException(val reason: String, cause: Throwable? = null) :
     TrustStrapException("TLS exporter unavailable: $reason", cause)

@@ -21,9 +21,11 @@
   verify it by a pin, by a DANE record or by their trust store.
 - **Two-sided SPKI pinning** (#137): each side presents a certificate and checks
   the other side's key inside the handshake. In Go, set `SPKIConfig.Certificate`,
-  or use `spkipin.NewMutualClientTLSConfig` and `NewMutualServerTLSConfig`. On the
-  command line, use `serve --client-pin`, and `--client-cert` with `--client-key`
-  on `fetch` and `spki fetch`.
+  or use `spkipin.NewMutualDialer` and `NewMutualServerTLSConfig`. On the command
+  line, use `serve --client-pin`, and `--client-cert` with `--client-key` on
+  `fetch` and `spki fetch`. A client refuses a server that does not ask for its
+  certificate, with `spkipin.ErrClientCertificateNotRequested` in Go and a
+  `ClientCertificateNotRequestedException` in Kotlin.
 - **`spkipin.Exporter`**: the `tls-exporter` channel binding of a session
   (RFC 9266) (#137).
 - `KeyExchangeGroups` for the pinned client and the server. The default is the

@@ -7,10 +7,12 @@
  */
 package com.automatethethings.truststrap
 
+import com.automatethethings.truststrap.error.ClientCertificateNotRequestedException
 import com.automatethethings.truststrap.error.ConfigException
 import com.automatethethings.truststrap.error.SPKIException
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
@@ -18,6 +20,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.cert.Certificate
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -113,6 +116,8 @@ object PinnedTls {
     /** The length of a pin in hex digits. */
     private const val PIN_HEX_LENGTH = 64
 
+    private const val DEFAULT_TIMEOUT_MILLIS = 10_000
+
     /** Returns the SPKI pin of a certificate as lowercase hex. */
     fun spkiPin(certificate: X509Certificate): String =
         MessageDigest.getInstance(PIN_HASH).digest(certificate.publicKey.encoded)
@@ -120,16 +125,70 @@ object PinnedTls {
 
     /**
      * Returns a factory of TLS 1.3 client sockets that accept only the server
-     * whose key has the pin [serverPin]. With an [identity] the session is
-     * two-sided: the client presents it when the server asks for one.
+     * whose key has the pin [serverPin]. This is the one-sided form; [connect]
+     * is the two-sided one.
      *
      * A server with another key fails the handshake, and the cause of the
      * `SSLException` is an [SPKIException].
      *
+     * @throws ConfigException If the pin is not 64 hex digits.
+     */
+    fun socketFactory(serverPin: String): SSLSocketFactory = socketFactory(serverPin, null)
+
+    /**
+     * Opens a two-sided session: the server's key has the pin [serverPin], and
+     * the server asked for the client's certificate and got the one of
+     * [identity]. The handshake is complete when this returns.
+     *
+     * In TLS 1.3 a client finishes its handshake before the server has checked
+     * the client's certificate, so a client the server refuses learns it from
+     * the first read.
+     *
+     * @param timeoutMillis Bounds the connect and each read of the handshake,
+     * and stays the read timeout of the socket. Zero means no limit.
      * @throws ConfigException If the pin is not 64 hex digits, or the platform
      * cannot use the identity.
+     * @throws ClientCertificateNotRequestedException If the server did not take
+     * the client's certificate. The socket is closed.
+     * @throws java.io.IOException If the connection or the handshake fails. With
+     * another server key, its cause is an [SPKIException].
      */
-    fun socketFactory(serverPin: String, identity: ClientIdentity? = null): SSLSocketFactory {
+    fun connect(
+        host: String,
+        port: Int,
+        serverPin: String,
+        identity: ClientIdentity,
+        timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS
+    ): SSLSocket {
+        val factory = socketFactory(serverPin, identity)
+        val raw = Socket()
+        try {
+            raw.connect(InetSocketAddress(host, port), timeoutMillis)
+            raw.soTimeout = timeoutMillis
+            val socket = factory.createSocket(raw, host, port, true) as SSLSocket
+            socket.startHandshake()
+            requirePresented(socket.session.localCertificates)
+            return socket
+        } catch (e: Exception) {
+            raw.close()
+            throw e
+        }
+    }
+
+    /**
+     * Checks the certificates this side sent in a finished handshake. There are
+     * none when the server did not ask, and then the session is one-sided.
+     */
+    internal fun requirePresented(sent: Array<out Certificate>?) {
+        if (sent.isNullOrEmpty()) throw ClientCertificateNotRequestedException()
+    }
+
+    /**
+     * As the public function, and with an [identity] the sockets present it if
+     * the server asks. The caller must then pass what was sent to
+     * [requirePresented].
+     */
+    internal fun socketFactory(serverPin: String, identity: ClientIdentity?): SSLSocketFactory {
         val pin = normalizePin(serverPin)
         try {
             val context = SSLContext.getInstance("TLSv1.3")
