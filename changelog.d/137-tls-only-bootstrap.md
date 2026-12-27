@@ -38,7 +38,8 @@
 
 - **`truststrap serve` speaks TLS 1.3 on port 8443**, not Noise on 8445 (#137). It
   takes `--cert-file` and a PEM PKCS#8 `--key-file`, whose default is now
-  `truststrap-tls.key`; it makes both files if neither exists. An old Noise key
+  `truststrap-tls.key`; it makes both files if neither exists, and a start that fails leaves neither.
+  An old Noise key
   file is not usable. The systemd environment file gains `TRUSTSTRAP_CERT_FILE`,
   and its `TRUSTSTRAP_KEY_FILE` and `TRUSTSTRAP_LISTEN` values change: update the
   unit and the file together.
