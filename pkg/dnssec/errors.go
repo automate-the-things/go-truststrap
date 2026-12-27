@@ -46,10 +46,11 @@ func (e *LimitError) Error() string {
 }
 
 // stopsLookup reports whether err ends the whole lookup rather than one
-// server's attempt: a limit reached, or the lookup's context done.
+// server's attempt or one proof: a limit reached, the lookup's context done, or
+// an NSEC3 proof a strict FIPS build cannot check.
 func stopsLookup(err error) bool {
 	var le *LimitError
-	return errors.As(err, &le) || errors.Is(err, errLookupDone)
+	return errors.As(err, &le) || errors.Is(err, errLookupDone) || errors.Is(err, errNSEC3Strict)
 }
 
 // errLookupDone marks a query or a check not made because the lookup's context
