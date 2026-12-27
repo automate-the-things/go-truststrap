@@ -439,16 +439,19 @@ check-insecure-tls: ## Enforce InsecureSkipVerify allowlist (fails on unapproved
 # major so a stale distro package fails loudly instead of half-building.
 GRADLE ?= gradle
 GRADLE_MIN_MAJOR := 9
-# GRADLE_FLAGS=-PtestJavaVersion=25 tests on a Java that has the TLS exporter.
+# The tests run on Java 25, the first with a TLS exporter, and again on Java 17,
+# the oldest supported. Gradle finds both JDKs among the host's; add
+# GRADLE_FLAGS=-Porg.gradle.java.installations.paths=<jdk>,<jdk> for others.
 GRADLE_FLAGS ?=
 
-test-sdk-kotlin: build-cli ## Build the Kotlin SDK and test it against the Go server (Gradle >= 9)
+test-sdk-kotlin: build-cli ## Build the Kotlin SDK and test it against the Go library (Gradle >= 9, JDK 17 and 25)
 	@command -v $(GRADLE) >/dev/null 2>&1 || { \
-		printf "$(RED)$(GRADLE) not found: install Gradle $(GRADLE_MIN_MAJOR)+ and a JDK 17+$(NC)\n"; exit 1; }
+		printf "$(RED)$(GRADLE) not found: install Gradle $(GRADLE_MIN_MAJOR)+, JDK 17 and JDK 25$(NC)\n"; exit 1; }
 	@major=$$($(GRADLE) --version 2>/dev/null | awk '/^Gradle /{split($$2, v, "."); print v[1]; exit}'); \
 	if [ -z "$$major" ] || [ "$$major" -lt $(GRADLE_MIN_MAJOR) ]; then \
 		printf "$(RED)Gradle $(GRADLE_MIN_MAJOR)+ required, found '%s'$(NC)\n" "$$major"; exit 1; \
 	fi
+	@$(GO_ENV) $(GO) build -o $(BUILD_DIR)/exporter-peer ./internal/cmd/exporter-peer
 	@$(GRADLE) --project-dir sdk/kotlin --no-daemon $(GRADLE_FLAGS) test
 
 # The public-releasability gate (docs/public-releasability/engineering.md). `make

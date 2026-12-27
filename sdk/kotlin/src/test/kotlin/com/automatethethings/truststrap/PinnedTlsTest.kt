@@ -12,7 +12,6 @@ import com.automatethethings.truststrap.config.SPKIConfig
 import com.automatethethings.truststrap.config.TrustStrapConfig
 import com.automatethethings.truststrap.error.ConfigException
 import com.automatethethings.truststrap.error.DirectException
-import com.automatethethings.truststrap.error.ExporterUnavailableException
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
@@ -23,13 +22,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLServerSocket
-import javax.net.ssl.SSLSocket
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -130,38 +123,5 @@ class PinnedTlsTest {
             ClientIdentity.fromPem(server.certificatePem, TestIdentity.pem("PRIVATE KEY", ByteArray(3)))
         }
         assertThrows<ConfigException> { ClientIdentity(emptyList(), server.key) }
-    }
-
-    /** Opens one pinned session and gives both of its ends to [run]. */
-    private fun <T> session(run: (SSLSocket, SSLSocket) -> T): T {
-        val listener = server.serverContext().serverSocketFactory.createServerSocket(0, 1, loopback) as SSLServerSocket
-        listener.use {
-            val accepted = CompletableFuture.supplyAsync {
-                (listener.accept() as SSLSocket).apply { startHandshake() }
-            }
-            val factory = PinnedTls.socketFactory(PinnedTls.spkiPin(server.certificate))
-            (factory.createSocket(loopback, listener.localPort) as SSLSocket).use { near ->
-                near.startHandshake()
-                assertEquals("TLSv1.3", near.session.protocol)
-                return accepted.get(20, TimeUnit.SECONDS).use { far -> run(near, far) }
-            }
-        }
-    }
-
-    @Test
-    fun `the exporter is equal on both ends and differs between sessions`() {
-        if (Runtime.version().feature() < 25) {
-            session { near, _ -> assertThrows<ExporterUnavailableException> { TlsExporter.channelBinding(near) } }
-            return
-        }
-        val values = List(2) {
-            session { near, far ->
-                val value = TlsExporter.channelBinding(near)
-                assertEquals(TlsExporter.SIZE, value.size)
-                assertContentEquals(value, TlsExporter.channelBinding(far))
-                value
-            }
-        }
-        assertFalse(values[0].contentEquals(values[1]))
     }
 }

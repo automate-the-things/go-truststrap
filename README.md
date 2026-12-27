@@ -427,7 +427,7 @@ assets/                      logo.svg, the project logo
 | `make test` | Runs all unit tests |
 | `make test-fips` | Runs the build and unit tests in FIPS 140-3 only mode |
 | `make integration-test` | Runs the integration suite in a container; needs Docker |
-| `make test-sdk-kotlin` | Builds the CLI, then builds and tests the Kotlin SDK against it with the host's Gradle (>= 9) |
+| `make test-sdk-kotlin` | Builds the CLI, then builds and tests the Kotlin SDK against the Go code on Java 25 and Java 17; needs Gradle >= 9 and both JDKs |
 | `make coverage` | Fails if a library package is below 90% coverage |
 | `make lint` | Runs golangci-lint and actionlint; needs shellcheck |
 | `make security` | Runs gosec, govulncheck, `go mod verify` and trivy |

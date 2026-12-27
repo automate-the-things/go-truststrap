@@ -127,5 +127,5 @@ A forbidden file has no waiver. Remove it from the index with `git rm --cached`.
 | Test the release-alpha recipe | `make test-release-alpha`, which tests `internal/releasealpha` |
 | Upload a Gitea release | `go run ./internal/cmd/gitea-release`, from `internal/gitearelease` |
 | Integration test fixtures | `test/integration/fixtures_test.go` |
-| Test the Kotlin SDK | `make test-sdk-kotlin`, with Gradle 9 or later on the host |
+| Test the Kotlin SDK | `make test-sdk-kotlin`, with Gradle 9 or later, JDK 17 and JDK 25 on the host |
 | Init script | None. `truststrap serve` runs in the foreground under any supervisor. See [Hosts without systemd](../bootstrap-server/user.md#hosts-without-systemd) |
