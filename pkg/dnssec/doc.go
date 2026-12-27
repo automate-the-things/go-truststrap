@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package dnssec is the DNSSEC-validating resolver, meant for every DNS lookup
 // that decides trust.

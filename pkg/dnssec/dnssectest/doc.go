@@ -1,5 +1,5 @@
 // Copyright 2026 Jeremy Hahn
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 // Package dnssectest is a test zone tree for a DNSSEC-validating resolver:
 // authoritative servers on loopback with a test root and zones that are signed,
