@@ -1,6 +1,6 @@
 # Embedded bootstrap: engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [documentation index](../README.md). Code: `pkg/truststrap/embedded.go`.
@@ -68,7 +68,7 @@ The client applies the filters itself. Both must match when both are set.
 
 The self-signature check is `CheckSignatureFrom` of `crypto/x509`. It rejects SHA-1 signatures, and certificates whose key usage does not allow certificate signing. A self-signed CA certificate of either kind counts as `intermediate`.
 
-`Algorithm` is the public key algorithm: `RSA`, `ECDSA`, `Ed25519` or `DSA`. It is case-sensitive. An unknown value in either field matches nothing.
+`Algorithm` is the public key algorithm, in any case: `RSA`, `ECDSA`, `Ed25519`, `DSA` or `ML-DSA`. An unknown value in either field is an error.
 
 ## Response
 
@@ -82,6 +82,7 @@ The self-signature check is `CheckSignatureFrom` of `crypto/x509`. It rejects SH
 |---|---|
 | `ErrBundlerNil` | The provider is nil. |
 | `ErrFetchFailed` | The provider returned an error, or a `CERTIFICATE` block did not parse. The cause is wrapped. |
+| `*UnknownFilterError` | A filter has an unknown value. It holds the filter's name and the value, and matches `ErrFetchFailed`. |
 
 One malformed certificate fails the whole call. DANE, SPKI pinning, Direct HTTPS and TOFU skip it instead.
 

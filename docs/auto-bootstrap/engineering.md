@@ -1,6 +1,6 @@
 # AutoBootstrapper: engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [architecture.md](architecture.md), [cli.md](cli.md). Code: `pkg/truststrap/auto.go`, `pkg/truststrap/method.go`.
@@ -12,8 +12,8 @@ Only methods with a non-nil configuration are attempted:
 ```go
 type AutoConfig struct {
     // MethodOrder overrides the priority order. Default: DefaultMethodOrder.
-    // Each element is one of MethodDANE, MethodNoise, MethodSPKI,
-    // MethodDirect, MethodTOFU ("dane", "noise", "spki", "direct", "tofu").
+    // Each element is one of MethodDANE, MethodSPKI, MethodDirect,
+    // MethodTOFU ("dane", "spki", "direct", "tofu").
     MethodOrder []Method
 
     // PerMethodTimeout bounds each attempt. Default: 15s.
@@ -21,7 +21,6 @@ type AutoConfig struct {
 
     // Method configurations (nil = skip)
     DANE   *DANEConfig
-    Noise  *NoiseConfig
     SPKI   *SPKIConfig
     Direct *DirectConfig
 
@@ -33,13 +32,13 @@ type AutoConfig struct {
 }
 ```
 
-- `DefaultMethodOrder` is `MethodDANE`, `MethodNoise`, `MethodSPKI`, `MethodDirect`. `MethodTOFU` is not in it.
+- `DefaultMethodOrder` is `MethodDANE`, `MethodSPKI`, `MethodDirect`. `MethodTOFU` is not in it.
 - A name in `MethodOrder` that is unknown or has no configuration is skipped with a debug log entry.
 - `PerMethodTimeout` does not extend a method's own timeouts. For example, the SPKI and Direct requests end after their `ConnectTimeout` (default 10s) even when `PerMethodTimeout` is longer.
 - `DANEConfig` needs `DNSServer` or `Resolver`. With neither, the DANE attempt fails with `ErrDNSLookupFailed` and the next method runs.
 - `TOFUConfig` requires `ServerURL` and `PinStore`. `ConfirmFunc` is optional; without it, a new pin is accepted automatically and logged as a warning.
 
-The Noise arm is the same `NoiseConfig` the standalone bootstrapper takes, so it inherits that method's suite selection: pin `ServerP256StaticKey` and the arm offers the approved `TSBOOT1_P256_AESGCM_SHA256` suite wherever X25519 is unavailable, instead of failing the attempt. See [Noise engineering](../noise/engineering.md) and [FIPS 140-3 mode](../fips/architecture.md).
+The SPKI arm is the same `SPKIConfig` the standalone bootstrapper takes. Set its `Certificate` for the two-sided form. See [SPKI engineering](../spki-pinning/engineering.md#the-two-sided-form).
 
 ## Go API
 
@@ -55,10 +54,6 @@ resp, err := truststrap.AutoFetch(ctx, &truststrap.AutoConfig{
         // Hostname and Port for the TLSA lookup are taken from ServerURL.
         ServerURL: "https://kms.example.com:8443",
         DNSServer: "192.0.2.53:53", // DNSServer or Resolver is needed
-    },
-    Noise: &truststrap.NoiseConfig{
-        ServerAddr:      "kms.example.com:8445",
-        ServerStaticKey: serverPubKeyHex, // hex-encoded 32-byte key
     },
     SPKI: &truststrap.SPKIConfig{
         ServerURL:     "https://kms.example.com:8443",
@@ -83,9 +78,9 @@ fmt.Printf("Fetched %d bytes via auto-bootstrap\n", len(resp.BundlePEM))
 
 ```go
 resp, err := truststrap.AutoFetch(ctx, &truststrap.AutoConfig{
-    Noise:       noiseConfig, // *truststrap.NoiseConfig
-    SPKI:        spkiConfig,  // *truststrap.SPKIConfig
-    MethodOrder: []truststrap.Method{truststrap.MethodSPKI, truststrap.MethodNoise}, // Try SPKI first
+    DANE:        daneConfig, // *truststrap.DANEConfig
+    SPKI:        spkiConfig, // *truststrap.SPKIConfig
+    MethodOrder: []truststrap.Method{truststrap.MethodSPKI, truststrap.MethodDANE}, // Try SPKI first
 })
 ```
 

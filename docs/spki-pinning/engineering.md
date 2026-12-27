@@ -1,6 +1,6 @@
 # SPKI pinning bootstrap: engineering
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Related: [architecture.md](architecture.md), [cli.md](cli.md), [user.md](user.md). Code: `pkg/spkipin`, `pkg/truststrap/spki.go`.
@@ -18,6 +18,9 @@ type SPKIConfig struct {
     ConnectTimeout time.Duration // Timeout for the whole HTTP request. Default: 10s
     Logger         *slog.Logger  // Default: slog.Default()
     BundlePath     string        // API path. Default: spkipin.CABundlePath ("/v1/ca/bootstrap")
+
+    Certificate       *tls.Certificate // The client's own certificate and key. Set: two-sided form. Nil: one-sided.
+    KeyExchangeGroups []tls.CurveID    // Default: the standard library's, hybrid post-quantum groups first
 }
 ```
 
@@ -71,13 +74,31 @@ bundle, err = client.FetchCABundle(ctx, "root", "ECDSA")
 
 The client returns the body without parsing it.
 
+### The Two-Sided Form
+
+Set `Certificate` in either configuration. It is a `tls.Certificate`, whose `PrivateKey` is any `crypto.Signer`, so the key may stay in hardware or in locked memory:
+
+```go
+clientCert, err := tls.LoadX509KeyPair("client.crt", "client.key")
+if err != nil {
+    return err
+}
+bootstrapper, err := truststrap.NewSPKIBootstrapper(&truststrap.SPKIConfig{
+    ServerURL:     "https://kms.example.com:8443",
+    SPKIPinSHA256: serverPinHex,
+    Certificate:   &clientCert,
+})
+```
+
+On the server, set `ClientPin` in [`bootstrapserver.Config`](../bootstrap-server/engineering.md#running-the-server).
+
 ### Filter Parameters
 
 **Store type**: `"root"`, `"intermediate"`, `"leaf"`, `"end-entity"`, or `""` (all)
 
-**Algorithm**: `"RSA"`, `"ECDSA"`, `"Ed25519"`, `"DSA"`, or `""` (all)
+**Algorithm**: `"RSA"`, `"ECDSA"`, `"Ed25519"`, `"DSA"`, `"ML-DSA"`, or `""` (all)
 
-Non-empty values are sent as the query parameters `store_type` and `algorithm`. The server applies them; the client neither validates the values nor filters the response.
+Non-empty values are sent as the query parameters `store_type` and `algorithm`. The server applies them; the client neither validates the values nor filters the response. This project's server ignores case, and answers an unknown value or a filter that matches nothing with an error status, which the client returns as a `*ServerError`.
 
 ### Computing a Pin
 
@@ -90,20 +111,43 @@ fmt.Println(pin) // 64-char hex string
 ### Verifying a Pin
 
 ```go
-// Check certificates against an expected pin
+// certs is the list the peer presented, its own certificate first.
 err := spkipin.VerifySPKIPin(certs, expectedPin)
 ```
 
-`VerifySPKIPin` does not validate the format of the pin. `NewPinnedTLSConfig` and `NewClient` do.
+Only the first certificate counts. `VerifySPKIPin` does not validate the format of the pin. The constructors do.
 
-### Creating a Pinned TLS Config
+### TLS Configurations
+
+For your own connections, the package builds a `*tls.Config` for each role:
+
+| Constructor | Role |
+|---|---|
+| `NewPinnedTLSConfig(pin, groups...)` | Client, one-sided |
+| `NewServerTLSConfig(cert, groups...)` | Server, one-sided. It asks for no client certificate |
+| `NewMutualClientTLSConfig(&MutualConfig{...})` | Client, two-sided |
+| `NewMutualServerTLSConfig(&MutualConfig{...})` | Server, two-sided |
 
 ```go
-// Create a *tls.Config that checks the SPKI pin instead of a CA chain
-tlsConfig, err := spkipin.NewPinnedTLSConfig(pinHex)
+serverConfig, err := spkipin.NewMutualServerTLSConfig(&spkipin.MutualConfig{
+    Certificate: serverCert,
+    PeerPin:     clientPinHex,
+})
 ```
 
-The configuration sets `InsecureSkipVerify`, does the pin check in `VerifyConnection`, disables session tickets and requires TLS 1.2 or later. If you modify it, keep those settings.
+`groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
+
+All four require TLS 1.3 and disable session tickets. Those that check a pin do it in `VerifyConnection`, and the client ones also set `InsecureSkipVerify`. If you modify a configuration, keep those settings.
+
+A client that the server refuses gets the error from its first read, not from `Handshake`; see [architecture](architecture.md#when-a-refused-client-finds-out).
+
+### Binding Data to a Session
+
+```go
+value, err := spkipin.Exporter(conn.ConnectionState()) // conn is a *tls.Conn
+```
+
+`Exporter` returns the 32-byte (`ExporterSize`) `tls-exporter` value of RFC 9266. It is equal on both ends of one session and differs between sessions. The handshake must be complete.
 
 ## Errors
 
@@ -113,9 +157,29 @@ Errors in `pkg/spkipin`:
 |---|---|
 | `ErrNoPinConfigured` | The pin is empty, or `NewClient` gets a nil configuration. |
 | `ErrInvalidPinFormat` | The pin is not 64 hex characters. |
-| `ErrNoCertificates` | There are no certificates to check. |
-| `ErrSPKIPinMismatch` | The pin check fails. |
-| `ErrFetchFailed` | `ServerURL` is empty, the request fails, or the status is not 200. |
+| `ErrNoCertificates` | The peer presented no certificate. |
+| `ErrSPKIPinMismatch` | The peer's key is not the pin. The error is a `*PinMismatchError`, which holds both pins. |
+| `ErrInvalidCertificate` | This side's own certificate cannot be used, or its private key does not belong to it. |
+| `ErrFetchFailed` | `ServerURL` is empty, or the fetch fails. The cause is wrapped. |
+| `*ServerError` | The status is not 200. It holds the status code and the start of the server's message. |
 | `ErrEmptyResponse` | The response body is empty. |
+| `ErrResponseTooLarge` | The response body is over `MaxResponseSize`. |
+| `ErrExporterUnavailable` | The session is not a complete TLS 1.3 session. |
 
 `SPKIBootstrapper` wraps these: construction errors match `truststrap.ErrInvalidConfig`, and fetch errors match `truststrap.ErrFetchFailed`.
+
+## Kotlin SDK
+
+The SDK in `sdk/kotlin` has the same two forms. Set `clientIdentity` for the two-sided one:
+
+```kotlin
+val config = SPKIConfig(
+    serverUrl = "https://kms.example.com:8443",
+    spkiPinSha256 = serverPinHex,
+    clientIdentity = ClientIdentity.fromPem(certificatePem, privateKeyPem),
+)
+```
+
+- `PinnedTls.spkiPin` computes a pin, and `PinnedTls.socketFactory` gives a pinned socket factory for your own connections.
+- `TlsExporter.channelBinding` returns the RFC 9266 value. The platform must offer it: Java 25 or later, or Android API level 31 or later. Elsewhere it throws `ExporterUnavailableException`.
+- It accepts `https://` URLs and TLS 1.3 only.
