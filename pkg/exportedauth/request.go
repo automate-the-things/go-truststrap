@@ -97,6 +97,8 @@ func (r *Request) Context() []byte { return slices.Clone(r.context) }
 // ErrPeerDeclined or ErrCertificateRejected, every other call for this request
 // returns ErrAlreadyAnswered. An authenticator refused for another reason is not
 // an answer, and the request stays open.
+//
+// The Identity does not refer to authenticator, which the caller may reuse.
 func (r *Request) Verify(authenticator []byte, validate ValidateFunc) (*Identity, error) {
 	if validate == nil {
 		return nil, ErrNoValidator
@@ -177,11 +179,13 @@ func (c *Connection) emptyFinished(role Role, request, context []byte) ([]byte, 
 }
 
 // parseChain parses the certificates and checks that the key of the first one may
-// sign.
+// sign. The result does not refer to der.
 func parseChain(der [][]byte) ([]*x509.Certificate, error) {
 	chain := make([]*x509.Certificate, 0, len(der))
 	for _, data := range der {
-		certificate, err := x509.ParseCertificate(data)
+		// An x509.Certificate refers to the bytes it is parsed from, and der can
+		// be part of a buffer that the application reuses.
+		certificate, err := x509.ParseCertificate(slices.Clone(data))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidCertificate, err)
 		}

@@ -677,6 +677,39 @@ func TestVerify_Callback(t *testing.T) {
 	require.ErrorIs(t, err, ErrAlreadyAnswered)
 }
 
+// The caller may reuse its receive buffer after Verify: the identity, and what the
+// callback kept, do not refer to it.
+func TestVerify_IdentityDoesNotReferToInput(t *testing.T) {
+	id := newIdentity(t, p256)
+	issuer := newIdentity(t, p256)
+	sent := [][]byte{id.chain[0], issuer.chain[0]}
+	client, server := pair(t, id, p256)
+	req, peerReq := request(t, client, server)
+	auth, err := peerReq.Authenticate(sent, id.signer)
+	require.NoError(t, err)
+
+	var validated []*x509.Certificate
+	got, err := req.Verify(auth, func(chain []*x509.Certificate) error {
+		validated = chain
+		return nil
+	})
+	require.NoError(t, err)
+	for i := range auth {
+		auth[i] = 0xff
+	}
+
+	for _, chain := range [][]*x509.Certificate{got.Chain, validated} {
+		require.Len(t, chain, len(sent))
+		for i, der := range sent {
+			want, err := x509.ParseCertificate(der)
+			require.NoError(t, err)
+			assert.Equal(t, der, chain[i].Raw)
+			assert.Equal(t, want.RawSubjectPublicKeyInfo, chain[i].RawSubjectPublicKeyInfo)
+			assert.Equal(t, want, chain[i])
+		}
+	}
+}
+
 func TestDecline(t *testing.T) {
 	client, server := pair(t, newIdentity(t, p256), p256)
 	for _, ends := range [][2]*Connection{{client, server}, {server, client}} {
