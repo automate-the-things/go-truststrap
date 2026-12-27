@@ -197,7 +197,7 @@ func (h *bundleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", contentTypePEMCertChain)
 	w.Header().Set("Content-Length", strconv.Itoa(len(bundle)))
-	if _, err := w.Write(bundle); err != nil {
+	if _, err := w.Write(bundle); err != nil { //#nosec G705 -- PEM made from parsed certificates, sent as PEM
 		h.logger.Warn("sending the CA bundle failed", "remote", r.RemoteAddr, "error", err)
 		return
 	}
