@@ -94,7 +94,7 @@ func (n *testNet) serve(ip string, h dns.Handler) {
 
 // testRoot returns a set that holds only a root served at ip, with keys.
 func testRoot(ip string, keys ...dns.RR) *AnchorSet {
-	servers := []nameServer{{name: "a.root.test.", addrs: []netip.Addr{netip.MustParseAddr(ip)}}}
+	servers := []nameServer{{name: "a.root.test.", addrs: []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr(ip), 0)}}}
 	return &AnchorSet{byName: map[string]*anchor{".": {zone: ".", keys: keys, servers: servers}}}
 }
 

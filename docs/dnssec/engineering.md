@@ -25,6 +25,7 @@
 
 - A named key is a DNSKEY record, or a DS record with a SHA-256 or SHA-384 digest. The chain for its name and every name under it starts there, and the longest name wins.
 - A named key with servers starts the lookup at those servers and never falls back to the root. One without servers is found from the nearest name above it that has servers.
+- Each server of a named key has a port, because the server of an internal zone may share its host with a resolver that holds port 53. Port 0 stands for 53. A server a referral names is asked on port 53.
 - The DS records of a zone are its parent's, so a question for them starts at the parent's key.
 - A DS record of number 254 says which algorithm it is only by the key it matches. The zone is insecure when each of its named keys that may be checked matches a key of an algorithm that is not checked, and bogus when none is checked and one matches no key. The DS records of a delegation are read the same way.
 - A key named for a name that is not a zone makes the answers at and under it bogus.

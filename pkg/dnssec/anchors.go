@@ -26,8 +26,11 @@ type Anchor struct {
 	// Servers are the addresses of the zone's servers, for a zone that is
 	// not reached from the root. When given, a lookup at or under Name
 	// starts at them and asks no server above them. When empty, the zone is
-	// found from the nearest name above it that has servers.
-	Servers []netip.Addr
+	// found from the nearest name above it that has servers. An internal
+	// zone's server may share its host with a resolver that holds port 53, so
+	// each has a port; 0 stands for 53. A referral carries no port, so a
+	// server it names is asked on 53.
+	Servers []netip.AddrPort
 }
 
 // AnchorError is an anchor, or a set of them, that cannot be used. A caller
@@ -122,12 +125,18 @@ func (in Anchor) checked() (*anchor, error) {
 	if !usable {
 		return nil, fmt.Errorf("no key can be used: %w", errUncheckedAlgorithm)
 	}
-	for _, ip := range in.Servers {
+	for _, server := range in.Servers {
+		ip := server.Addr().Unmap()
 		if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() {
-			return nil, fmt.Errorf("server address %q cannot be asked", ip)
+			return nil, fmt.Errorf("server address %q cannot be asked", server)
 		}
+		server = netip.AddrPortFrom(ip, server.Port())
 		// The address stands for the server's name, which nobody gave.
-		a.servers = append(a.servers, nameServer{name: ip.String(), addrs: []netip.Addr{ip.Unmap()}})
+		name := server.String()
+		if server.Port() == 0 {
+			name = ip.String()
+		}
+		a.servers = append(a.servers, nameServer{name: name, addrs: []netip.AddrPort{server}})
 	}
 	return a, nil
 }

@@ -50,8 +50,11 @@ func rootAnchor() *anchor {
 	}
 	for _, s := range rootServers {
 		a.servers = append(a.servers, nameServer{
-			name:  s[0],
-			addrs: []netip.Addr{netip.MustParseAddr(s[1]), netip.MustParseAddr(s[2])},
+			name: s[0],
+			addrs: []netip.AddrPort{
+				netip.AddrPortFrom(netip.MustParseAddr(s[1]), 0),
+				netip.AddrPortFrom(netip.MustParseAddr(s[2]), 0),
+			},
 		})
 	}
 	return a

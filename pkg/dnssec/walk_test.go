@@ -583,7 +583,7 @@ func TestReferralServersReadClassINOnly(t *testing.T) {
 	}
 	servers := referralServers(msg, "example.", "child.example.")
 	if len(servers) != 1 || servers[0].name != "ns.child.example." ||
-		len(servers[0].addrs) != 1 || servers[0].addrs[0].String() != "192.0.2.1" {
+		len(servers[0].addrs) != 1 || servers[0].addrs[0].Addr().String() != "192.0.2.1" {
 		t.Fatalf("servers %+v, want ns.child.example. at 192.0.2.1 only", servers)
 	}
 	if got := referralZone(&dns.Msg{Ns: msg.Ns[1:]}, "example.", "www.child.example."); got != "" {
