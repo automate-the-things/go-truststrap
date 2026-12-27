@@ -68,9 +68,10 @@ type Identity struct {
 // for the signature schemes of the Config. The context counts towards MaxContexts,
 // also if the peer never answers.
 //
-// It returns ErrInvalidServerName if the server name is not a DNS host name or the
-// local endpoint is a server, and ErrTooManyRequests if the Connection has used
-// MaxContexts contexts.
+// It returns ErrInvalidServerName if opts has a server name and that name is not a
+// DNS host name or the local endpoint is a server. A server can make a request
+// without a server name. After that check, it returns ErrTooManyRequests if the
+// Connection has used MaxContexts contexts.
 func (c *Connection) NewRequest(opts RequestOptions) (*Request, error) {
 	// RFC 9261 section 4: the context is unique on the connection and
 	// unpredictable to the peer.
@@ -109,16 +110,17 @@ func (r *Request) Context() []byte { return slices.Clone(r.context) }
 //
 // The first authentic answer is the only one. It gives an Identity,
 // ErrPeerDeclined or ErrCertificateRejected, and every later call for this request
-// returns ErrAlreadyAnswered. So does a concurrent call with another authentic
-// answer. The request is closed before validate is called.
+// that passes validate returns ErrAlreadyAnswered, whatever the authenticator is.
+// So does a concurrent call with another authentic answer. The request is closed
+// before validate is called.
 //
 // An authenticator refused for another reason is not an answer, and the request
-// stays open. The reasons are ErrMessageTooLarge, ErrMalformedMessage,
-// ErrContextMismatch, ErrSchemeNotAllowed, ErrFinishedMismatch,
-// ErrInvalidCertificate and ErrInvalidSignature.
+// stays open. The reasons, in the order of the checks, are ErrMessageTooLarge,
+// ErrMalformedMessage, ErrContextMismatch, ErrSchemeNotAllowed,
+// ErrFinishedMismatch, ErrInvalidCertificate and ErrInvalidSignature.
 //
 // The caller must pass validate: without it, Verify checks nothing and returns
-// ErrNoValidator.
+// ErrNoValidator, also if the request already had its answer.
 //
 // The Identity does not refer to authenticator, which the caller may reuse.
 func (r *Request) Verify(authenticator []byte, validate ValidateFunc) (*Identity, error) {
@@ -230,8 +232,8 @@ func parseChain(der [][]byte) ([]*x509.Certificate, error) {
 // 9261 section 7.2). An empty authenticator carries none, and the result is then
 // nil, without an error.
 //
-// Only the encoding and the size are checked, with ErrMalformedMessage and
-// ErrMessageTooLarge. Use the context to choose the Request, and trust nothing
+// Only the size and then the encoding are checked, with ErrMessageTooLarge and
+// ErrMalformedMessage. Use the context to choose the Request, and trust nothing
 // before Request.Verify.
 func AuthenticatorContext(authenticator []byte) ([]byte, error) {
 	m, err := parseAuthenticator(authenticator)

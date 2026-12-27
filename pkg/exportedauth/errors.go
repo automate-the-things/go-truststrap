@@ -35,12 +35,14 @@ var (
 	ErrNoExporter = errors.New("exportedauth: connection gives no exporter")
 
 	// ErrInvalidServerName is returned when a request is made with a server
-	// name that is not a DNS host name, or by a server.
+	// name that is not a DNS host name, or when a server makes a request with
+	// any server name.
 	ErrInvalidServerName = errors.New("exportedauth: invalid server name")
 
 	// ErrContextReused is returned when a request context was already used on
-	// this connection: the peer's request has its answer, or its context is
-	// that of a request of the local endpoint.
+	// this connection: the peer's request has its answer or is being answered
+	// by another call, or its context is that of a request of the local
+	// endpoint.
 	ErrContextReused = errors.New("exportedauth: request context already used on this connection")
 
 	// ErrTooManyRequests is returned when a connection has used MaxContexts
@@ -73,7 +75,8 @@ var (
 	ErrNoSigner = errors.New("exportedauth: no signer")
 
 	// ErrKeyMismatch is returned when the private key is not the key of the
-	// end-entity certificate.
+	// end-entity certificate, or that certificate has a key of a type that Go
+	// does not know.
 	ErrKeyMismatch = errors.New("exportedauth: signer does not match the certificate")
 
 	// ErrNoCommonScheme is returned when no signature scheme is in the caller's
