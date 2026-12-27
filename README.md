@@ -424,6 +424,7 @@ make/                        Makefile fragments
 
 internal/                    Repository tooling; not importable by consumers
   labstrings/                Public-releasability gate, run by make test
+  fipsgate/                  Tests for the test-fips target
   releasealpha/              Tests for the vendored release-alpha recipe
   gitearelease/              Publishes a release and its assets to Gitea
   cmd/gitea-release/         The release workflow's entry point for it
@@ -473,4 +474,5 @@ assets/                      logo.svg, the project logo
 
 ## License
 
-[MIT](LICENSE)
+Copyright 2026 Jeremy Hahn. Licensed under the Apache License, Version 2.0.
+See [LICENSE](LICENSE).
