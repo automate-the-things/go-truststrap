@@ -23,7 +23,8 @@ import (
 	"time"
 )
 
-// Fixed values the generated fixtures and the tests agree on.
+// Fixed values of the generated fixtures. The host name and the ports reach the
+// tests through metadata.env.
 const (
 	fixtureHostname  = "example.com"
 	fixtureDNSPort   = "1053"
@@ -32,22 +33,22 @@ const (
 )
 
 // generateFixtures writes the suite's PKI, Noise key, CoreDNS zone and
-// metadata into dir. It replaced testdata/gen.sh in #75, when this repository
-// stopped carrying shell scripts, and produces the same set of files:
+// metadata into dir. cli is the path of the truststrap binary under test. The
+// files are:
 //
 //	ca.pem, ca.key          self-signed root CA (RSA 4096)
 //	server.pem, server.key  server certificate signed by the CA (RSA 2048),
 //	                        SAN example.com, localhost, 127.0.0.1
-//	noise-static.key        Noise static key, written by the CLI under test
-//	db.example.com          zone with the DANE-EE / DANE-TA TLSA records
+//	noise-static.key        Noise static private key, written by the CLI under test
+//	db.example.com          zone with the DANE-EE and DANE-TA TLSA records, not signed
 //	Corefile                CoreDNS configuration serving that zone
-//	metadata.env            the values the tests assert against
+//	metadata.env            the values that loadMetadata reads for the tests
 //
-// Test key material is generated on every run and never committed
-// (security-review.md section 3). The SPKI pin and the TLSA hashes are
-// computed here in Go rather than read back from the CLI, so the tests that
-// compare the CLI's output against metadata.env check it against an
-// independent computation. openssl is no longer needed.
+// Every run generates new keys, and none is committed. The SPKI pin and the TLSA
+// hashes are computed here with the Go standard library and not taken from the
+// CLI, so the tests that compare the CLI's output with them check it against an
+// independent computation. The Noise public key does come from the CLI (`noise
+// show`).
 func generateFixtures(dir, cli string) error {
 	now := time.Now()
 
@@ -117,7 +118,7 @@ func generateFixtures(dir, cli string) error {
 	}
 
 	// The Noise static key is written by the CLI under test, in whatever
-	// format it reads back; the public half is what `noise show` reports.
+	// format it reads back. The public key is the one that `noise show` prints.
 	noiseKey := filepath.Join(dir, "noise-static.key")
 	if out, err := exec.Command(cli, "noise", "generate", "--output", noiseKey).CombinedOutput(); err != nil {
 		return fmt.Errorf("truststrap noise generate: %w\n%s", err, out)
@@ -189,13 +190,14 @@ _8445._tcp  IN  TLSA  2 1 1 %[3]s
 }
 
 // spkiSHA256 is the lowercase hex SHA-256 of a certificate's
-// SubjectPublicKeyInfo -- the TLSA 1 1 digest and the SPKI pin.
+// SubjectPublicKeyInfo: the data of a TLSA record with selector 1 and matching
+// type 1, and also the SPKI pin.
 func spkiSHA256(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(sum[:])
 }
 
-// serial is a random positive 128-bit certificate serial number.
+// serial returns a random certificate serial number from 1 to 2^128.
 func serial() *big.Int {
 	n, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
@@ -204,8 +206,8 @@ func serial() *big.Int {
 	return n.Add(n, big.NewInt(1))
 }
 
-// fieldAfter returns the first whitespace-delimited token after prefix on the
-// first line that contains it.
+// fieldAfter returns the first whitespace-delimited token after prefix, from the
+// first line that has one. It returns "" if no line does.
 func fieldAfter(output, prefix string) string {
 	for _, line := range strings.Split(output, "\n") {
 		if _, rest, ok := strings.Cut(line, prefix); ok {
