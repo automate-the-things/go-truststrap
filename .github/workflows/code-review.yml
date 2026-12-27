@@ -2608,6 +2608,8 @@ jobs:
           LIB
           # shellcheck source=/dev/null
           . "$WORK/lib.sh"
+          # LOCAL: the job token's header file never outlives this step, however it ends.
+          trap 'rm -f "$WORK/gha.hdr"' EXIT
 
           # THE CONTAINER IS THE BOUNDARY, and a Docker socket is a way out of
           # it. Checked before the token is read.
@@ -3272,8 +3274,11 @@ jobs:
           # v5.17.0 B3 (owner ruling 1856: frontier calls once per head on a ...
           # (more: CHANGELOG-code-review.md)
           if [ "$FORGE" = github ]; then
+            # LOCAL: the twin wait removed the header file gha reads; written again for this lookup.
+            ( umask 077; printf 'Authorization: Bearer %s\n' "$ACTIONS_TOKEN" > "$WORK/gha.hdr" )
             gha "/commits/$EVENT_SHA/check-runs?check_name=CI%20Gate&filter=latest&per_page=100" > "$WORK/ci.json" ||
               die "cannot read CI Gate on $EVENT_SHA"
+            rm -f "$WORK/gha.hdr"  # LOCAL
             ci=$(ci_gate_state < "$WORK/ci.json") || die "cannot read CI Gate on $EVENT_SHA"
             case "$ci" in
               success) ;;
@@ -5906,6 +5911,7 @@ jobs:
       contents: read
       # v5.12.7: write, for the re-run of a newer twin's gate only.
       actions: write
+      checks: read  # LOCAL: the gate reads CI Gate's check runs on the head
       pull-requests: read
       statuses: write  # v5.21.0: the commit status Code Review (CR_STATUS_SH)
     env:
