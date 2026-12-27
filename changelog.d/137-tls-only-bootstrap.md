@@ -31,7 +31,6 @@
   (RFC 9266) (#137).
 - `KeyExchangeGroups` for the pinned client and the server. The default is the
   standard library's, hybrid post-quantum groups first (#137).
-- The `ML-DSA` value of the algorithm filter (#137).
 - **Kotlin SDK**: two-sided pinning with `ClientIdentity`, `PinnedTls` for your own
   connections, and `TlsExporter` where the platform has an exporter (#137).
 
@@ -56,8 +55,6 @@
 - **The default method order is DANE, SPKI, direct** (#137).
 - **A bundle over 1 MiB is an error** (#137). It was cut at the limit without
   notice.
-- **The embedded method's filters** ignore case for the algorithm too, and an
-  unknown value is an `UnknownFilterError` where it matched nothing (#137).
 - **Kotlin SDK** (#137): the Noise method is gone, only `https` URLs are accepted,
   and the DANE method refuses with a `DANEException` until the SDK has a resolver.
 

@@ -52,7 +52,7 @@ fmt.Printf("Fetched %d bytes\n", len(resp.BundlePEM))
 ```go
 type CABundleRequest struct {
     StoreType string // "root", "intermediate", "leaf", "end-entity", or ""
-    Algorithm string // "RSA", "ECDSA", "Ed25519", "DSA", "ML-DSA", or ""
+    Algorithm string // "RSA", "ECDSA", "Ed25519", "DSA", or ""
 }
 ```
 

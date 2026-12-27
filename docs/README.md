@@ -39,7 +39,7 @@ The `CABundleRequest` supports optional filtering. A nil request, or an empty fi
 ```go
 type CABundleRequest struct {
     StoreType string  // "root", "intermediate", "leaf", "end-entity", or ""
-    Algorithm string  // "RSA", "ECDSA", "Ed25519", "DSA", "ML-DSA", or ""
+    Algorithm string  // "RSA", "ECDSA", "Ed25519", "DSA", or ""
 }
 ```
 
