@@ -7,11 +7,12 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/spkipin"
 )
 
 func TestNewDirectBootstrapper_Success(t *testing.T) {
@@ -377,9 +378,12 @@ func TestDirectBootstrapper_FetchCABundle_NotFoundPath(t *testing.T) {
 		t.Errorf("FetchCABundle() error = %v, want %v", err, ErrDirectFetchFailed)
 	}
 
-	expectedMsg := fmt.Sprintf("%s: server returned 404", ErrDirectFetchFailed)
-	if err.Error() != expectedMsg {
-		t.Errorf("error message = %q, want %q", err.Error(), expectedMsg)
+	var serverErr *spkipin.ServerError
+	if !errors.As(err, &serverErr) {
+		t.Fatalf("FetchCABundle() error = %v, want a *spkipin.ServerError", err)
+	}
+	if serverErr.StatusCode != http.StatusNotFound || serverErr.Message != "not found" {
+		t.Errorf("server error = %d %q, want 404 %q", serverErr.StatusCode, serverErr.Message, "not found")
 	}
 }
 
