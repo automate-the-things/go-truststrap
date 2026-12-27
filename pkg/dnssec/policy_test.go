@@ -5,55 +5,44 @@ package dnssec
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // dualTree returns a test tree whose zone signed. is signed with Ed25519 and
-// with ML-DSA-65, and a function that makes the zone's servers leave out the
-// signatures of one number, 0 for none.
-func dualTree(t *testing.T) (*signedTree, func(drop uint8)) {
+// with ML-DSA-65.
+func dualTree(t *testing.T) *signedTree {
 	t.Helper()
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
-	z := tr.zones["signed."]
+	z := tr.Zones["signed."]
 	second := newTestKey(t, "signed.", algByName(t, "ML-DSA-65"))
-	tr.change(func() {
-		z.keys = append(z.keys, second)
-		z.rrs = append(z.rrs, second.dnskey)
+	tr.Change(func() {
+		z.Keys = append(z.Keys, second)
+		z.RRs = append(z.RRs, second.DNSKEY)
 	})
-	return tr, func(drop uint8) {
-		tr.change(func() {
-			z.edit = func(q dns.Question, m *dns.Msg) {
-				if q.Qtype == dns.TypeDNSKEY {
-					return
-				}
-				gone := func(rr dns.RR) bool {
-					sig, ok := rr.(*dns.RRSIG)
-					return ok && sig.Algorithm == drop
-				}
-				m.Answer, m.Ns = slices.DeleteFunc(m.Answer, gone), slices.DeleteFunc(m.Ns, gone)
-			}
-		})
-	}
+	return tr
 }
 
 // Under a policy of two algorithms an answer, or a denial, is secure with a
 // valid signature of each and bogus with one; without a policy one is enough.
 func TestPolicyRequiresEveryAlgorithm(t *testing.T) {
-	tr, drop := dualTree(t)
-	root := testRoot("127.0.0.2", tr.rootKey.dnskey)
+	tr := dualTree(t)
+	z := tr.Zones["signed."]
+	omit := func(k *dnssectest.Key) { tr.Change(func() { z.Omit = k }) }
+	root := testRoot("127.0.0.2", tr.Root.Keys[0].DNSKEY)
 	both := []string{"Ed25519", "ML-DSA-65"}
 	with := tr.resolver(root, Policy{Name: "Signed.", Algorithms: both})
 	without := tr.resolver(root, Policy{Name: "other.", Algorithms: both})
 	names := map[string]Status{"www.signed.": Secure, "x.wild.signed.": Secure, "alias.signed.": Secure, "none.signed.": SecureDenial}
 	for name, want := range names {
-		drop(0)
+		omit(nil)
 		wantStatus(t, with, name, dns.TypeA, want)
-		for _, number := range []uint8{dns.ED25519, algPrivateOID} {
-			drop(number)
+		for _, k := range z.Keys {
+			omit(k)
 			wantStatus(t, without, name, dns.TypeA, want)
 			res := wantStatus(t, with, name, dns.TypeA, Bogus)
 			if !errors.Is(res.Err, ErrBogus) || !strings.Contains(res.Err.Error(), "required") {
@@ -66,13 +55,13 @@ func TestPolicyRequiresEveryAlgorithm(t *testing.T) {
 // The longest policy applies alone. The policy of the name asked holds for the
 // target of a CNAME record too, and no insecure answer meets a policy.
 func TestPolicyScope(t *testing.T) {
-	tr, _ := dualTree(t)
-	tr.change(func() {
-		z := tr.zones["signed."]
-		z.rrs = append(z.rrs, newTestZone(t, "signed.", "out.signed. 60 IN CNAME www.hashed.").rrs...)
+	tr := dualTree(t)
+	tr.Change(func() {
+		z := tr.Zones["signed."]
+		z.RRs = append(z.RRs, dnssectest.NewZone(t, "signed.", "out.signed. 60 IN CNAME www.hashed.").RRs...)
 	})
 	both := []string{"Ed25519", "ML-DSA-65"}
-	v := tr.resolver(testRoot("127.0.0.2", tr.rootKey.dnskey),
+	v := tr.resolver(testRoot("127.0.0.2", tr.Root.Keys[0].DNSKEY),
 		Policy{Name: "signed.", Algorithms: both},
 		Policy{Name: "sub.signed.", Algorithms: []string{"Ed25519"}},
 		Policy{Name: "unsigned.", Algorithms: []string{"Ed25519"}})

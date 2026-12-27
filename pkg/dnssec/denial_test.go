@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // The order of names is that of RFC 4034, section 6.1, its own example.
@@ -32,7 +34,7 @@ func TestCompareNames(t *testing.T) {
 // NSEC records that do not speak for the name, or the type, prove nothing.
 func TestNSECProofs(t *testing.T) {
 	d := &denial{zone: "example."}
-	for _, rr := range testRRs(t,
+	for _, rr := range dnssectest.RRs(t,
 		"example. 300 IN NSEC a.example. NS SOA RRSIG NSEC DNSKEY",
 		"a.example. 300 IN NSEC x.ent.example. A RRSIG NSEC",
 		"x.ent.example. 300 IN NSEC moved.example. A RRSIG NSEC",
@@ -93,15 +95,15 @@ func TestNSECProofs(t *testing.T) {
 func TestNSEC3Proofs(t *testing.T) {
 	const zone = "example."
 	k := newTestKey(t, zone, algByName(t, "Ed25519"))
-	z := newSignedZone(t, zone, []*testKey{k},
+	z := dnssectest.NewSignedZone(t, zone, []*dnssectest.Key{k},
 		"a.example. 3600 IN A 192.0.2.1",
 		"*.wild.example. 3600 IN A 192.0.2.1",
 		"moved.example. 3600 IN DNAME a.example.",
 		"sub.example. 3600 IN NS ns.sub.example.",
 		"plain.example. 3600 IN NS ns.plain.example.",
 		"d.gap.example. 3600 IN NS ns.plain.example.")
-	z.delegate("sub.example.", dns.SHA256, k)
-	z.hashed = true
+	z.Delegate("sub.example.", dns.SHA256, k)
+	z.Hashed = true
 	nameError := func(d *denial, name string) error { _, err := d.nameError(name); return err }
 	noData := func(d *denial, name string) error {
 		optOut, err := d.noData(name, dns.TypeA)
@@ -138,10 +140,10 @@ func TestNSEC3Proofs(t *testing.T) {
 		{"a delegation at a missing name", unsigned, "new.example.", false,
 			[]string{zone, "new.example."}, "does not opt out"},
 	} {
-		z.optOut = tc.optOut
+		z.OptOut = tc.optOut
 		d := &denial{zone: zone, c: checks{st: &lookupState{ctx: t.Context()}}}
 		for _, n := range tc.from {
-			d.nsec3 = append(d.nsec3, z.denialAt(n)[0].(*dns.NSEC3))
+			d.nsec3 = append(d.nsec3, z.DenialAt(n)[0].(*dns.NSEC3))
 		}
 		// A strict FIPS build proves nothing with NSEC3
 		// (TestValidatorStrictFIPS), so the proofs run outside it.
@@ -163,14 +165,14 @@ func TestNSEC3Proofs(t *testing.T) {
 // ones listed opt out.
 func TestNSEC3OptOutOfOneRecord(t *testing.T) {
 	const zone = "example."
-	z := newSignedZone(t, zone, []*testKey{newTestKey(t, zone, algByName(t, "Ed25519"))},
+	z := dnssectest.NewSignedZone(t, zone, []*dnssectest.Key{newTestKey(t, zone, algByName(t, "Ed25519"))},
 		"a.example. 3600 IN A 192.0.2.1",
 		"b.example. 3600 IN A 192.0.2.1",
 		"c.example. 3600 IN A 192.0.2.1",
 		"*.wild.example. 3600 IN A 192.0.2.1",
 		"plain.example. 3600 IN NS ns.plain.example.")
-	z.hashed = true
-	record := func(name string) *dns.NSEC3 { return z.denialAt(name)[0].(*dns.NSEC3) }
+	z.Hashed = true
+	record := func(name string) *dns.NSEC3 { return z.DenialAt(name)[0].(*dns.NSEC3) }
 	// missing returns a name directly under above, which does not exist, that
 	// a record other than those for names covers.
 	missing := func(above string, names ...string) string {
@@ -242,16 +244,16 @@ func TestNSEC3OptOutOfOneRecord(t *testing.T) {
 func TestDenialStopsAtTheTimeLimit(t *testing.T) {
 	const zone = "example."
 	k := newTestKey(t, zone, algByName(t, "Ed25519"))
-	z := newSignedZone(t, zone, []*testKey{k})
-	z.hashed = true
+	z := dnssectest.NewSignedZone(t, zone, []*dnssectest.Key{k})
+	z.Hashed = true
 	ctx, cancel := context.WithTimeoutCause(t.Context(), 0, &LimitError{Limit: limitTime})
 	defer cancel()
 	st := &lookupState{ctx: ctx}
 	c := checks{st: st, at: time.Now()}
-	rrs := z.denialAt("new.example.")
+	rrs := z.DenialAt("new.example.")
 	for what, d := range map[string]*denial{
 		"hashing":    {zone: zone, c: c, nsec3: []*dns.NSEC3{rrs[0].(*dns.NSEC3)}},
-		"signatures": newDenial(&dns.Msg{Ns: rrs}, zone, []*dns.DNSKEY{k.dnskey}, c),
+		"signatures": newDenial(&dns.Msg{Ns: rrs}, zone, []*dns.DNSKEY{k.DNSKEY}, c),
 	} {
 		var err error
 		fips140.WithoutEnforcement(func() { _, err = d.nameError("new.example.") })
@@ -270,13 +272,13 @@ func TestDenialStopsAtTheTimeLimit(t *testing.T) {
 func TestNewDenialSkips(t *testing.T) {
 	now := time.Now()
 	k := newTestKey(t, "example.", algByName(t, "Ed25519"))
-	z := newSignedZone(t, "example.", []*testKey{k}, "www.example. 3600 IN A 192.0.2.1")
-	z.hashed = true
+	z := dnssectest.NewSignedZone(t, "example.", []*dnssectest.Key{k}, "www.example. 3600 IN A 192.0.2.1")
+	z.Hashed = true
 	take := func(change func(*dns.NSEC3)) int {
-		rr := z.denialAt("example.")[0].(*dns.NSEC3)
+		rr := z.DenialAt("example.")[0].(*dns.NSEC3)
 		change(rr)
-		msg := &dns.Msg{Ns: z.signed([]dns.RR{rr}, rr.Hdr.Name)}
-		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{ctx: t.Context()}, at: now}).nsec3)
+		msg := &dns.Msg{Ns: z.Signed([]dns.RR{rr}, rr.Hdr.Name)}
+		return len(newDenial(msg, "example.", []*dns.DNSKEY{k.DNSKEY}, checks{st: &lookupState{ctx: t.Context()}, at: now}).nsec3)
 	}
 	if take(func(*dns.NSEC3) {}) != 1 {
 		t.Fatal("a good record was not taken")
@@ -290,8 +292,8 @@ func TestNewDenialSkips(t *testing.T) {
 			t.Errorf("%s: the record was taken", what)
 		}
 	}
-	msg := &dns.Msg{Ns: z.signed(testRRs(t, "*.example. 300 IN NSEC example. A"), "x.example.")}
-	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.dnskey}, checks{st: &lookupState{ctx: t.Context()}, at: now}); len(d.nsec) != 0 || d.skipped == nil {
+	msg := &dns.Msg{Ns: z.Signed(dnssectest.RRs(t, "*.example. 300 IN NSEC example. A"), "x.example.")}
+	if d := newDenial(msg, "example.", []*dns.DNSKEY{k.DNSKEY}, checks{st: &lookupState{ctx: t.Context()}, at: now}); len(d.nsec) != 0 || d.skipped == nil {
 		t.Error("a record expanded from a wildcard was taken")
 	}
 }

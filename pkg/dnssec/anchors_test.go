@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/miekg/dns"
+
+	"github.com/jeremyhahn/go-truststrap/pkg/dnssec/dnssectest"
 )
 
 // deadIP is a loopback address no test server listens on.
@@ -69,9 +71,9 @@ func TestRootAnchors(t *testing.T) {
 func TestNamedKeyWithRootUnreachable(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	tr := newSignedTree(t, ed)
-	key := tr.zones["signed."].keys[0].dnskey
-	for _, rr := range []dns.RR{key, toDS(key, dns.SHA256), toDS(key, dns.SHA384)} {
-		v := tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, deadIP), named("Signed.", rr, "127.0.0.3")))
+	key := tr.Zones["signed."].Keys[0].DNSKEY
+	for _, rr := range []dns.RR{key, dnssectest.DS(key, dns.SHA256), dnssectest.DS(key, dns.SHA384)} {
+		v := tr.resolver(anchorSet(t, named(".", tr.Root.Keys[0].DNSKEY, deadIP), named("Signed.", rr, "127.0.0.3")))
 		wantStatus(t, v, "www.signed.", dns.TypeA, Secure)
 		wantStatus(t, v, "signed.", dns.TypeSOA, Secure)
 		wantStatus(t, v, "www.sub.signed.", dns.TypeA, Secure)
@@ -85,10 +87,10 @@ func TestNamedKeyWithRootUnreachable(t *testing.T) {
 // that it serves too, whatever port other servers are asked on.
 func TestNamedKeyServerPort(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
-	at := named("signed.", tr.zones["signed."].keys[0].dnskey)
+	at := named("signed.", tr.Zones["signed."].Keys[0].DNSKEY)
 	for _, ip := range []string{"127.0.0.3", "::ffff:127.0.0.3"} {
-		at.Servers = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr(ip), uint16(tr.net.port))}
-		v := tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, deadIP), at))
+		at.Servers = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr(ip), tr.Net.Port)}
+		v := tr.resolver(anchorSet(t, named(".", tr.Root.Keys[0].DNSKEY, deadIP), at))
 		v.walker.port = 1 // nothing listens there
 		wantStatus(t, v, "www.signed.", dns.TypeA, Secure)
 		wantStatus(t, v, "www.sub.signed.", dns.TypeA, Secure)
@@ -105,11 +107,11 @@ func TestNamedDSOfAnUncheckedAlgorithm(t *testing.T) {
 	tr := newSignedTree(t, ed)
 	odd, second := newTestKey(t, "odd.", &other), newTestKey(t, "odd.", ed)
 	z := addZone(t, tr, "odd.", dns.SHA256, odd)
-	ds := func(k *testKey) dns.RR { return toDS(k.dnskey, dns.SHA256) }
+	ds := func(k *dnssectest.Key) dns.RR { return dnssectest.DS(k.DNSKEY, dns.SHA256) }
 	resolver := func(policies []Policy, keys ...dns.RR) *Resolver {
 		a := named("odd.", nil, "127.0.0.3")
 		a.Keys = keys
-		return tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, deadIP), a), policies...)
+		return tr.resolver(anchorSet(t, named(".", tr.Root.Keys[0].DNSKEY, deadIP), a), policies...)
 	}
 	both := func(v *Resolver, want Status) {
 		t.Helper()
@@ -121,20 +123,20 @@ func TestNamedDSOfAnUncheckedAlgorithm(t *testing.T) {
 	}
 	absent, absentEd := newTestKey(t, "odd.", &other), newTestKey(t, "odd.", ed)
 	both(resolver(nil, ds(odd)), Insecure)
-	both(resolver(nil, ds(odd), toDS(odd.dnskey, dns.SHA384)), Insecure)
-	both(resolver(nil, ds(odd), odd.dnskey), Insecure)
+	both(resolver(nil, ds(odd), dnssectest.DS(odd.DNSKEY, dns.SHA384)), Insecure)
+	both(resolver(nil, ds(odd), odd.DNSKEY), Insecure)
 	both(resolver(nil, ds(absent)), Bogus)
 	both(resolver(nil, ds(odd), ds(absent)), Bogus)
 	both(resolver(nil, ds(odd), ds(absentEd)), Bogus)
-	both(resolver(nil, ds(odd), absentEd.dnskey), Bogus)
+	both(resolver(nil, ds(odd), absentEd.DNSKEY), Bogus)
 	both(resolver([]Policy{{Name: "odd.", Algorithms: []string{ed.name}}}, ds(odd)), Bogus)
 
-	tr.change(func() { z.keys, z.rrs = append(z.keys, second), append(z.rrs, second.dnskey) })
+	tr.Change(func() { z.Keys, z.RRs = append(z.Keys, second), append(z.RRs, second.DNSKEY) })
 	both(resolver(nil, ds(odd)), Insecure)
 	both(resolver(nil, ds(odd), ds(second)), Secure)
-	both(resolver(nil, ds(odd), second.dnskey), Secure)
+	both(resolver(nil, ds(odd), second.DNSKEY), Secure)
 	// A key set without the key that can be checked is not a way around it.
-	tr.change(func() { z.keys, z.rrs = z.keys[:1], z.rrs[:len(z.rrs)-1] })
+	tr.Change(func() { z.Keys, z.RRs = z.Keys[:1], z.RRs[:len(z.RRs)-1] })
 	both(resolver(nil, ds(odd), ds(second)), Bogus)
 }
 
@@ -143,9 +145,9 @@ func TestNamedDSOfAnUncheckedAlgorithm(t *testing.T) {
 func TestLongestNamedKeyWins(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	tr := newSignedTree(t, ed)
-	good := func(zone string) dns.RR { return tr.zones[zone].keys[0].dnskey }
-	bad := func(zone string) dns.RR { return newTestKey(t, zone, ed).dnskey }
-	root := named(".", tr.rootKey.dnskey, "127.0.0.2")
+	good := func(zone string) dns.RR { return tr.Zones[zone].Keys[0].DNSKEY }
+	bad := func(zone string) dns.RR { return newTestKey(t, zone, ed).DNSKEY }
+	root := named(".", tr.Root.Keys[0].DNSKEY, "127.0.0.2")
 	for _, tc := range []struct {
 		name       string
 		signed     Anchor
@@ -169,14 +171,14 @@ func TestLongestNamedKeyWins(t *testing.T) {
 // not when they are dead. A key named for a name that is no zone is bogus.
 func TestNamedKeyAsksOnlyItsServers(t *testing.T) {
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
-	key := tr.zones["signed."].keys[0].dnskey
-	root := &counted{h: rcodeOnly(dns.RcodeServerFailure)}
-	n := newTestNet(t, "127.0.0.4", "127.0.0.5")
-	n.serve("127.0.0.4", root)
-	n.serve("127.0.0.5", tr.locked(signedZones{tr.zones["signed."], tr.zones["sub.signed."]}))
+	key := tr.Zones["signed."].Keys[0].DNSKEY
+	root := &counted{h: dnssectest.Rcode(dns.RcodeServerFailure)}
+	n := dnssectest.NewNet(t, "127.0.0.4", "127.0.0.5")
+	n.Serve("127.0.0.4", root)
+	n.Serve("127.0.0.5", tr.Locked(dnssectest.SignedZones{tr.Zones["signed."], tr.Zones["sub.signed."]}))
 	at := func(ip string) *Resolver {
-		v := tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, "127.0.0.4"), named("signed.", key, ip)))
-		v.walker.port = uint16(n.port)
+		v := tr.resolver(anchorSet(t, named(".", tr.Root.Keys[0].DNSKEY, "127.0.0.4"), named("signed.", key, ip)))
+		v.walker.port = n.Port
 		return v
 	}
 	wantStatus(t, at("127.0.0.5"), "www.sub.signed.", dns.TypeA, Secure)
@@ -186,7 +188,7 @@ func TestNamedKeyAsksOnlyItsServers(t *testing.T) {
 	}
 	other := dns.Copy(key)
 	other.Header().Name = "www.signed."
-	v := tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, "127.0.0.2"), named("www.signed.", other)))
+	v := tr.resolver(anchorSet(t, named(".", tr.Root.Keys[0].DNSKEY, "127.0.0.2"), named("www.signed.", other)))
 	wantStatus(t, v, "www.signed.", dns.TypeA, Bogus)
 }
 
@@ -194,8 +196,8 @@ func TestNamedKeyAsksOnlyItsServers(t *testing.T) {
 func TestSetAnchorsWhileLookupsRun(t *testing.T) {
 	ed := algByName(t, "Ed25519")
 	tr := newSignedTree(t, ed)
-	good := testRoot("127.0.0.2", tr.rootKey.dnskey)
-	bad := testRoot("127.0.0.2", newTestKey(t, ".", ed).dnskey)
+	good := testRoot("127.0.0.2", tr.Root.Keys[0].DNSKEY)
+	bad := testRoot("127.0.0.2", newTestKey(t, ".", ed).DNSKEY)
 	v := tr.resolver(good)
 	var wg sync.WaitGroup
 	for range 4 {
@@ -232,7 +234,7 @@ func TestSetAnchorsWhileLookupsRun(t *testing.T) {
 // A malformed or empty set is an *AnchorError, and no resolver runs with it.
 func TestAnchorErrors(t *testing.T) {
 	ed := algByName(t, "Ed25519")
-	key := newTestKey(t, "corp.", ed).dnskey
+	key := newTestKey(t, "corp.", ed).DNSKEY
 	edit := func(f func(k *dns.DNSKEY)) dns.RR {
 		k := dns.Copy(key).(*dns.DNSKEY)
 		f(k)
@@ -288,7 +290,7 @@ func TestAnchorErrors(t *testing.T) {
 	// Each algorithm's own check takes its keys and refuses a cut one.
 	for i := range sigAlgorithms {
 		a := &sigAlgorithms[i]
-		raw, err := keyBytes(newTestKey(t, "corp.", a).dnskey)
+		raw, err := keyBytes(newTestKey(t, "corp.", a).DNSKEY)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,11 +312,11 @@ func TestLookupAsksNoRecursiveResolver(t *testing.T) {
 		return nil, errors.New("not in this test")
 	}}
 	tr := newSignedTree(t, algByName(t, "Ed25519"))
-	n := newTestNet(t, "127.0.0.2", "127.0.0.3")
-	for ip, h := range map[string]dns.Handler{"127.0.0.2": tr.root, "127.0.0.3": signedZones{
-		tr.zones["signed."], tr.zones["sub.signed."], tr.zones["unsigned."],
+	n := dnssectest.NewNet(t, "127.0.0.2", "127.0.0.3")
+	for ip, h := range map[string]dns.Handler{"127.0.0.2": tr.Root, "127.0.0.3": dnssectest.SignedZones{
+		tr.Zones["signed."], tr.Zones["sub.signed."], tr.Zones["unsigned."],
 	}} {
-		n.serve(ip, tr.locked(dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		n.Serve(ip, tr.Locked(dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
 			if r.RecursionDesired {
 				t.Errorf("a query for %s asks for recursion", r.Question[0].Name)
 			}
@@ -322,8 +324,8 @@ func TestLookupAsksNoRecursiveResolver(t *testing.T) {
 		})))
 	}
 	v := tr.validator()
-	v.walker.port = uint16(n.port)
+	v.walker.port = n.Port
 	wantStatus(t, v, "www.sub.signed.", dns.TypeA, Secure)
-	v = tr.resolver(testRoot(deadIP, tr.rootKey.dnskey))
+	v = tr.resolver(testRoot(deadIP, tr.Root.Keys[0].DNSKEY))
 	wantStatus(t, v, "localhost.", dns.TypeA, Indeterminate)
 }
