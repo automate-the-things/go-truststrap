@@ -191,7 +191,7 @@ class TrustStrapClient(private val config: TrustStrapConfig) {
     private fun httpGet(url: URL, pinned: SSLSocketFactory? = null, twoSided: Boolean = false): ByteArray {
         requireTls13Property()
         val connection = url.openConnection() as HttpsURLConnection
-
+        // A ResponseCache would answer without a handshake, so nothing would verify the server.
         connection.connectTimeout = config.timeoutSeconds * 1000
         connection.readTimeout = config.timeoutSeconds * 1000
         connection.requestMethod = "GET"
