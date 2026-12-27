@@ -24,7 +24,7 @@ go-truststrap is a standalone Go library for PKI trust bootstrapping. It provide
 
 TOFU is described in the [project README](../README.md#tofu-semantics-and-security-caveat).
 
-Project documents: [roadmap](../ROADMAP.md), [standards reference](reference/README.md).
+Project documents: [specification](SPEC.md), [roadmap](../ROADMAP.md), [standards reference](reference/README.md).
 
 ## Core Interface
 

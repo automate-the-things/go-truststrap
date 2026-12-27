@@ -99,8 +99,8 @@ type ServerConfig struct {
 	// DefaultRateBurst.
 	RateBurst int
 
-	// Logger is the structured logger for the server. If nil, a default
-	// no-op logger is used.
+	// Logger is the structured logger for the server. If nil, slog.Default()
+	// is used.
 	Logger *slog.Logger
 }
 
@@ -135,7 +135,7 @@ type ClientConfig struct {
 	// DefaultReadTimeout.
 	OperationTimeout time.Duration
 
-	// Logger is the structured logger for the client. If nil, a default
-	// no-op logger is used.
+	// Logger is the structured logger for the client. If nil, slog.Default()
+	// is used.
 	Logger *slog.Logger
 }

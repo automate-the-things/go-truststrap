@@ -6,7 +6,7 @@
 // CA certificate to establish TLS, but the CA certificate is on the server
 // behind TLS.
 //
-// Five implementations are provided:
+// Six implementations are provided:
 //
 //   - DANEBootstrapper: Uses DANE/TLSA DNS verification. The client resolves
 //     TLSA records for the server hostname, fetches the CA bundle over a
@@ -27,6 +27,12 @@
 //   - DirectBootstrapper: Uses plain HTTPS with the system trust store. This
 //     is a last-resort fallback that provides no additional verification
 //     beyond standard TLS with the OS CA bundle.
+//
+//   - TOFUBootstrapper: Trust on first use. The first connection captures the
+//     server's SPKI pin without authenticating the server; later connections
+//     must match the stored pin. It is opt-in: AutoBootstrapper runs it only
+//     when AutoConfig.MethodOrder includes MethodTOFU and AutoConfig.TOFU is
+//     set.
 //
 //   - EmbeddedBootstrapper: Direct in-process call for library consumers.
 //     When the key management system runs embedded (same process), no network
