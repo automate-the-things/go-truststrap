@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package labstrings is the release gate that keeps this repository publicly
-// releasable. It checks the files in the git index in two ways:
+// releasable. It takes the list of files from the git index, reads their content
+// from the working tree, and checks them in two ways:
 //
 //   - by line: Scan and ScanRepo report each match of a pattern for a host, an
 //     address or a filesystem path that belongs to the private development
@@ -11,6 +12,13 @@
 //     configuration, build output, shell scripts, internal-only workflows),
 //     ShellScripts reports shell scripts whatever their name, and Unscannable
 //     reports binary and oversize files that nobody has accepted in writing.
+//
+// HOW IT RUNS. Two tests of this package are the gate:
+// TestTheTrackedTreeIsPubliclyReleasable checks by line, and
+// TestTheTrackedTreeCarriesNoForbiddenFile checks by file. `make test` runs them
+// with every other test, and `make check-releasability` runs this package alone.
+// Each test fails with a list of its findings, or with the error that kept it
+// from checking.
 //
 // WHY THIS IS A GATE AND NOT A CONVENTION. This repository ships publicly: the
 // Go module zip, the source tarball and the browsable repository are what is
@@ -77,13 +85,11 @@
 //
 // WHERE THIS LIVES. A package under internal/ because it is repository tooling
 // that no consumer of this library may import, and because `make test` tests
-// every package, so the gate runs on every unit-test pass. `make
-// check-releasability` runs it alone.
+// every package.
 //
-// RESOLUTION is textual, deliberately: it needs no build tags, no module
-// loading and no parser, so it runs on every tree state including one that does
-// not compile, and it covers Markdown, YAML, Dockerfiles and Kotlin as readily
-// as Go.
+// THE SCAN IS TEXTUAL, deliberately: it uses no build tags and no parser, so it
+// also reads a package that does not compile, and it covers Markdown, YAML,
+// Dockerfiles and Kotlin as readily as Go.
 package labstrings
 
 import (
@@ -154,13 +160,11 @@ type Pattern struct {
 	// line, so the report can quote exactly what has to change.
 	Expr *regexp.Regexp
 
-	// Needle is a lowercase literal that every string Expr can match must
-	// contain once lowercased. It is the cheap precondition the sieve uses: a substring
-	// search runs at memory bandwidth where this regexp runs at a few
-	// megabytes a second, and the whole tree has to be read on every unit
-	// test pass. needleOf derives it from Expr itself, so it cannot drift
-	// from the expression; an Expr with no mandatory literal gets an empty
-	// Needle, which the sieve never skips.
+	// Needle is a lowercase literal that the sieve looks for in the lowercased
+	// text before it runs any Expr, because a substring search is much cheaper
+	// than a regexp. needleOf derives it from Expr itself, so it cannot drift
+	// from the expression. When needleOf finds no literal, Needle is empty, and
+	// the sieve then skips nothing.
 	Needle string
 
 	// Guidance is what to do about a match. Report prints it.
@@ -168,29 +172,27 @@ type Pattern struct {
 }
 
 // PatternsEnv names the environment variable that holds the absolute path of the
-// patterns file. It is read once, when the package is initialized. The file is not tracked: the lab's own values are exactly
-// what this gate keeps out of the public tree, so they cannot be written
-// down in it.
+// patterns file. It is read once, when the package is initialized. The file is
+// not tracked: the lab's own values are exactly what this gate keeps out of the
+// public tree, so they cannot be written down in it.
 const PatternsEnv = "LABSTRINGS_PATTERNS"
 
-// maxPatternsFileSize caps the patterns file: it holds a few dozen lines, and
-// a file far larger than that is not the one the operator meant to name.
+// maxPatternsFileSize caps the patterns file at 1 MiB: it is a short list, and
+// a larger file is not the one the operator meant to name.
 const maxPatternsFileSize = 1 << 20
 
 // patterns is the rule set, loaded once at startup from the file PatternsEnv
 // names. patternsErr is the loader's error, which Scan and ScanRepo return.
 //
-// Note what does not belong in that file: 192.168.0.0/16 at large. Tests
-// across this tree use RFC 1918 literals as opaque addresses that are never
-// dialed, and banning the whole space would bury the real findings under
-// hundreds of them. Name the private subnet precisely instead.
+// A pattern in that file should name the private value precisely, for example
+// the one subnet in use: tests in this tree use RFC 1918 addresses as sample
+// values, and a pattern for a whole private range would report those too.
 var patterns, patternsErr = loadPatterns(os.Getenv(PatternsEnv))
 
 // sieveNeedles is every pattern's Needle, in the form the sieve wants them.
-// Almost no file in this tree contains a lab value, and the whole tracked tree
-// is read on every unit-test pass: settling "there is nothing here" has to be
-// cheap, and a substring search is two orders of magnitude cheaper than the
-// patterns themselves.
+// Almost no text in this tree contains a lab value, so settling "there is
+// nothing here" has to be cheap: the patterns run only on text that contains at
+// least one of the needles.
 var sieveNeedles = needlesOf(patterns)
 
 // loaded is the set of classes the loaded patterns use, and inForce is that
@@ -329,8 +331,8 @@ func newPattern(c Class, re *regexp.Regexp) Pattern {
 	return Pattern{Class: c, Expr: re, Needle: needleOf(re), Guidance: guidance}
 }
 
-// needleOf returns the longest literal that every match of re must contain,
-// lowercased for the case-folded sieve, or "" when re has none.
+// needleOf returns the mandatoryLiteral of re, lowercased for the case-folded
+// sieve, or "" when there is none.
 func needleOf(re *regexp.Regexp) string {
 	tree, err := syntax.Parse(re.String(), syntax.Perl)
 	if err != nil {
@@ -406,8 +408,9 @@ func runeLen(r rune, fold bool) int {
 	return n
 }
 
-// mandatoryLiteral returns the longest literal run that every string re
-// matches contains.
+// mandatoryLiteral returns the longest literal run it can show to be part of
+// every match of re, or "" when it finds none. It does not look inside an
+// alternation or an optional part.
 func mandatoryLiteral(re *syntax.Regexp) string {
 	switch re.Op {
 	case syntax.OpLiteral:
@@ -479,12 +482,12 @@ func (f Finding) String() string {
 	return fmt.Sprintf("%s:%d: [%s]", f.Path, f.Line, f.Class)
 }
 
-// excerptLimit bounds the quoted line. Minified bundles are single lines of
-// more than a megabyte; a report is useless if one finding fills the screen.
+// excerptLimit bounds Finding.Excerpt, in bytes. A minified bundle can be one
+// very long line, and an excerpt of it has to stay readable.
 const excerptLimit = 160
 
-// readChunk is the most of any one file the scanner holds in memory at once.
-// Every tracked file is read to its end whatever its size or content -- a gate
+// readChunk is how much of a file the scanner reads at a time.
+// Every file it scans is read to its end whatever its size or content -- a gate
 // that skipped large or binary files would pass a tracked capture or blob whose
 // metadata names a private machine -- so the file is streamed, and a line longer than
 // this is scanned as overlapping windows of it.
@@ -492,10 +495,10 @@ const readChunk = 64 << 10
 
 // windowLookahead is how many bytes of a window are held back for the next one
 // so that a match starting near the window's end is seen whole, with the byte
-// after it that `\b` needs. It is sized to the longest match of the operator's
-// patterns file (1042 bytes) plus that byte, plus one; the loader refuses a
-// file with a longer match, and TestPatterns_MatchesFitTheWindowOverlap pins
-// that for the test patterns.
+// after it that `\b` needs. It is the longest match the loader accepts (1042
+// bytes) plus that byte, plus one. The loader refuses a pattern that can match
+// more, and TestPatterns_MatchesFitTheWindowOverlap pins that for the test
+// patterns.
 const windowLookahead = 1044
 
 // windowLookbehind is how many bytes before a window's own region are kept so
@@ -644,9 +647,9 @@ type lineState struct {
 }
 
 // scanStream applies every pattern whose class is not accepted to every line of
-// r. It holds at most readChunk plus the window overlap in memory, whatever the
-// length of the stream or of any one line in it; a read failure is a
-// *ReadError with no Path, which the caller fills in.
+// r. A window is at most readChunk plus the overlap, whatever the length of the
+// stream or of any one line in it, so only the findings can grow with the input.
+// A read failure is a *ReadError with no Path, which the caller fills in.
 func scanStream(name string, r io.Reader, accepted map[Class]bool) ([]Finding, error) {
 	br := bufio.NewReaderSize(r, readChunk)
 	var findings []Finding

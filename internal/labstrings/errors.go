@@ -6,8 +6,11 @@ package labstrings
 import "strconv"
 
 // The gate distinguishes "this tree has a violation" from "this gate could not
-// run", so each way it can fail to run is its own type carrying what a caller
-// needs to fix it. A finding is a value, never an error.
+// run": a finding is a value, never an error. The types below carry what a caller
+// needs to fix a gate that could not run. A malformed line in the patterns file
+// is a *PatternsFileError; a patterns file that cannot be opened, or that is not
+// an absolute path to a small regular file, gives an error with no type of its
+// own.
 
 // ListError is returned by TrackedFiles and ScanRepo when git cannot list the
 // tracked files. The gate reads the git index because that is the ship manifest,
@@ -79,9 +82,8 @@ func (e *AllowRuleError) Error() string {
 	return "labstrings: allow-list entry " + strconv.Itoa(e.Index) + " (" + e.Path + "): " + e.Problem
 }
 
-// ReportError is returned by Report when the report cannot be written. The report is the
-// gate's product, so a silent write failure would turn a failing gate into a
-// passing one.
+// ReportError is returned by Report when the report cannot be written. The
+// report is the gate's product, so a write failure must not go unnoticed.
 type ReportError struct {
 	// Err is the underlying write failure.
 	Err error
@@ -96,8 +98,8 @@ func (e *ReportError) Error() string {
 func (e *ReportError) Unwrap() error { return e.Err }
 
 // ExemptionError is returned by ParseExemptions and LoadExemptions when an entry
-// of the exemption list has no reason or repeats a path. Like an allow-list entry, an unexplained or duplicated exemption would
-// silently widen the gate, so it fails it instead.
+// of the exemption list has no reason or repeats a path. An exemption widens the
+// gate, so each one has to be explained, once.
 type ExemptionError struct {
 	// Line is the entry's 1-based line in the exemption file.
 	Line int
