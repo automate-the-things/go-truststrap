@@ -26,8 +26,8 @@ truststrap fetch \
 | `--dane-port` | No | `443` | Port for DANE/TLSA verification |
 | `--dane-dns-server` | No | system | DNS server for DANE lookups (e.g., `8.8.8.8:53`) |
 | `--spki-pin` | No | -- | Hex-encoded SHA-256 SPKI pin |
-| `--client-cert` | No | -- | PEM certificate file of this client, for [two-sided pinning](../spki-pinning/cli.md#two-sided-pinning) |
-| `--client-key` | With `--client-cert` | -- | PEM PKCS#8 private key file of that certificate |
+| `--client-cert` | No | -- | PEM certificate file of this client, for [two-sided pinning](../spki-pinning/cli.md#two-sided-pinning). An empty value is an error. |
+| `--client-key` | With `--client-cert` | -- | PEM PKCS#8 private key file of that certificate. An empty value is an error. |
 | `--method-order` | No | `dane,spki,direct` | Comma-separated method priority order |
 | `--per-method-timeout` | No | `15s` | Timeout per bootstrap method; must be positive |
 
@@ -42,6 +42,7 @@ At least one method in the order must have its flags:
 | `direct` | `--server-url` |
 
 - `--server-url` alone configures `direct`. When you give it for `spki`, `direct` is also available as a fallback. To prevent that, leave `direct` out of `--method-order`, for example `--method-order spki`.
+- `--client-cert` and `--client-key` are for `spki`. If `spki` is not configured or not in the order, the command fails instead of ignoring them.
 - Unknown names in `--method-order` are ignored silently, and names are case-sensitive. If no name matches a configured method, the command fails.
 - Without `--server-url`, DANE fetches from `https://<dane-hostname>:<dane-port>`.
 - The SPKI request also has a fixed 10-second limit, so a longer `--per-method-timeout` does not extend it.

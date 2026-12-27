@@ -27,6 +27,9 @@ const (
 
 	// defaultMethodOrder is the default priority order for auto-fetch.
 	defaultMethodOrder = "dane,spki,direct"
+
+	// methodSPKI is the name of the one method that uses the client's identity.
+	methodSPKI = "spki"
 )
 
 // fetchMethod is a function type for bootstrap method implementations.
@@ -67,8 +70,10 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	opts.danePort, _ = cmd.Flags().GetInt("dane-port")
 	opts.daneDNSServer, _ = cmd.Flags().GetString("dane-dns-server")
 	opts.spkiPin, _ = cmd.Flags().GetString("spki-pin")
-	opts.clientCert, _ = cmd.Flags().GetString(flagClientCert)
-	opts.clientKey, _ = cmd.Flags().GetString(flagClientKey)
+	var err error
+	if opts.clientCert, opts.clientKey, err = clientIdentityFlags(cmd); err != nil {
+		return err
+	}
 	methodOrder, _ := cmd.Flags().GetString("method-order")
 	perMethodTimeout, _ := cmd.Flags().GetDuration("per-method-timeout")
 	if perMethodTimeout <= 0 {
@@ -83,12 +88,17 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	// Build method dispatch map with configured methods.
 	available := buildMethodMap(opts)
 
-	configured := 0
+	configured, usesIdentity := 0, false
 	for _, m := range methods {
 		m = strings.TrimSpace(m)
 		if _, ok := available[m]; ok {
 			configured++
+			usesIdentity = usesIdentity || m == methodSPKI
 		}
+	}
+	if opts.clientCert != "" && !usesIdentity {
+		return commandFailure("runFetch", ErrInvalidInput, "--"+flagClientCert+" and --"+flagClientKey+
+			" need the spki method: give --server-url and --spki-pin, and keep spki in --method-order")
 	}
 
 	if configured == 0 {
@@ -154,7 +164,7 @@ func buildMethodMap(opts fetchOptions) map[string]fetchMethod {
 
 	// SPKI method: requires server URL and pin.
 	if opts.serverURL != "" && opts.spkiPin != "" {
-		methods["spki"] = func(ctx context.Context) ([]byte, error) {
+		methods[methodSPKI] = func(ctx context.Context) ([]byte, error) {
 			return fetchSPKI(ctx, opts.serverURL, opts.spkiPin, opts.clientCert, opts.clientKey)
 		}
 	}
