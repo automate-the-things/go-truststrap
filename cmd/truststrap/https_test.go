@@ -67,6 +67,18 @@ func TestFetch_SendsNothingOverPlaintext(t *testing.T) {
 	}
 }
 
+// The dane fetch command takes TLS 1.3 from the shared DANE configuration.
+func TestDANEFetch_RefusesTLS12(t *testing.T) {
+	infra := setupTestInfra(t, func(config *tls.Config, _ *http.Server) {
+		config.MinVersion, config.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
+	})
+	defer infra.Close()
+
+	err := runDANEFetchAt(t, infra, infra.httpsURL)
+	require.ErrorIs(t, err, ErrFetchFailed)
+	require.ErrorContains(t, err, "protocol version")
+}
+
 // runDANEFetchAt runs the standalone dane fetch command against url, with the
 // TLSA records of infra.
 func runDANEFetchAt(t *testing.T, infra *testInfra, url string) error {

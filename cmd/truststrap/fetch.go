@@ -202,8 +202,6 @@ func fetchDANE(ctx context.Context, serverURL, hostname string, port uint16, dns
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
-	tlsCfg.MinVersion = tls.VersionTLS13
-
 	httpClient := spkipin.NewHTTPSClient(&http.Transport{
 		TLSClientConfig: tlsCfg,
 	}, 0) // the context carries the timeout
