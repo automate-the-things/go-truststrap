@@ -35,7 +35,7 @@ type ResolverConfig struct {
 | `DNSOverTLS` | `false` | Sets `ResolverConfig.UseTLS` |
 | `DNSTLSServerName` | none | Sets `ResolverConfig.TLSServerName` |
 | `Resolver` | none | A `TLSAResolver` to use instead of the built-in one; the `DNS*` fields are then ignored |
-| `ConnectTimeout` | 10s (`DefaultDANETimeout`) | Timeout for the HTTP request |
+| `ConnectTimeout` | 10s (`DefaultDANETimeout`) | Timeout for the HTTP request, the connect and the handshake included. The TLSA lookup has the resolver's own timeout |
 | `BundlePath` | `/v1/ca/bootstrap` (`DefaultDANEBundlePath`) | Path of the bundle endpoint |
 | `Logger` | `slog.Default()` | Structured logger |
 

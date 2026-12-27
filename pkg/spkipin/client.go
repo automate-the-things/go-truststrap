@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 )
@@ -34,8 +33,7 @@ type ClientConfig struct {
 	SPKIPinSHA256 string
 
 	// ConnectTimeout is the timeout for the HTTP request, and also bounds the
-	// connect and the handshake, which can outlive a cancelled request. Defaults
-	// to DefaultConnectTimeout.
+	// connect and the handshake. Defaults to DefaultConnectTimeout.
 	ConnectTimeout time.Duration
 
 	// Logger for structured logging. Defaults to slog.Default().
@@ -54,20 +52,16 @@ type ClientConfig struct {
 	KeyExchangeGroups []tls.CurveID
 }
 
-// transport builds the pinned transport of the form cfg asks for. In both forms
-// ConnectTimeout bounds the connect and the handshake. The dials are nil in the
-// one-sided form, which has no key to protect.
+// transport builds the pinned transport of the form cfg asks for. The dials are
+// nil in the one-sided form, which has no key to protect. NewHTTPSClient gives
+// that form its limits.
 func (cfg *ClientConfig) transport() (*http.Transport, *ownedDials, error) {
 	if cfg.Certificate == nil {
 		tlsConfig, err := NewPinnedTLSConfig(cfg.SPKIPinSHA256, cfg.KeyExchangeGroups...)
 		if err != nil {
 			return nil, nil, err
 		}
-		return &http.Transport{
-			TLSClientConfig:     tlsConfig,
-			DialContext:         (&net.Dialer{Timeout: cfg.ConnectTimeout}).DialContext,
-			TLSHandshakeTimeout: cfg.ConnectTimeout,
-		}, nil, nil
+		return &http.Transport{TLSClientConfig: tlsConfig}, nil, nil
 	}
 	dialer, err := NewMutualDialer(&MutualConfig{
 		Certificate:       *cfg.Certificate,

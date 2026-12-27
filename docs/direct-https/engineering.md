@@ -11,14 +11,14 @@ Related: [architecture.md](architecture.md). Code: `pkg/truststrap/direct.go`.
 type DirectConfig struct {
     ServerURL      string        // Base URL (e.g., "https://kms.example.com:8443"). Required.
     BundlePath     string        // API path. Default: DefaultDirectBundlePath ("/v1/ca/bootstrap")
-    ConnectTimeout time.Duration // Timeout for the whole HTTP request. Default: DefaultDirectTimeout (10s)
+    ConnectTimeout time.Duration // Timeout for the whole HTTP request, the connect and the handshake included. Default: DefaultDirectTimeout (10s)
     Logger         *slog.Logger  // Default: slog.Default()
 }
 ```
 
 `BundlePath` is appended to `ServerURL` as is, so `ServerURL` has no trailing slash.
 
-The bootstrapper requires an `https://` URL and TLS 1.3, refuses a redirect with `spkipin.ErrRedirect`, and honours the proxy environment variables (`HTTPS_PROXY`, `NO_PROXY`).
+The bootstrapper requires an `https://` URL and TLS 1.3, refuses a redirect with `spkipin.ErrRedirect`, and honours the proxy environment variables (`HTTPS_PROXY`, `NO_PROXY`). A fetch that fails or is cancelled closes the connection it was making.
 
 ## Go API
 
