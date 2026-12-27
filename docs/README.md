@@ -1,6 +1,6 @@
 # go-truststrap Documentation
 
-> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-truststrap · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 go-truststrap is a standalone Go library for PKI trust bootstrapping. It provides six methods to retrieve CA certificate bundles before TLS trust is established: DANE, Noise, SPKI pinning, Direct HTTPS, TOFU and Embedded.
@@ -22,6 +22,7 @@ go-truststrap is a standalone Go library for PKI trust bootstrapping. It provide
 | `fips` | Building, running and testing under the Go Cryptographic Module | [architecture](fips/architecture.md), [engineering](fips/engineering.md) |
 | `cli` | Installing the CLI, global flags, configuration sources and exit codes | [cli](cli/cli.md), [user](cli/user.md) |
 | `public-releasability` | What may be tracked in a publicly released tree, and the gate that checks it | [engineering](public-releasability/engineering.md) |
+| `sbom` | The CycloneDX SBOMs of a release: their names, how to make, check and read them | [user](sbom/user.md) |
 
 TOFU is described in the [project README](../README.md#tofu-semantics-and-security-caveat).
 
