@@ -95,6 +95,24 @@ func TestPublishNew_FailureLeavesNoName(t *testing.T) {
 	assertNoFiles(t, dir)
 }
 
+// A filesystem that has neither step gets an error and no file.
+func TestPublishNew_NoAtomicStep(t *testing.T) {
+	errNoRename := errors.New("injected: no exclusive rename on this filesystem")
+	replaceHook(t, &linkFile, func(string, string) error { return errNoLinks })
+	replaceHook(t, &renameFile, func(string, string) error { return errNoRename })
+	dir := t.TempDir()
+	staged, err := stageFile(dir, stagedKeyPattern, []byte("new"), keyFileMode)
+	require.NoError(t, err)
+
+	path := filepath.Join(dir, "a.key")
+	err = publishNew(staged, path)
+	require.ErrorIs(t, err, ErrFileOperation)
+	require.ErrorIs(t, err, errNoLinks)
+	require.ErrorIs(t, err, errNoRename)
+	assert.NoFileExists(t, path)
+	assertContent(t, staged, "new")
+}
+
 func assertContent(t *testing.T, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)

@@ -8,7 +8,10 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -143,6 +146,90 @@ func TestFirstStart_CompletesAnInterruptedOne(t *testing.T) {
 	require.NoError(t, start(certFile, keyFile))
 	assert.Equal(t, pin, filePin(t, certFile))
 	assert.ElementsMatch(t, []string{"a.crt", "a.key", stray}, fileNames(t, dir))
+}
+
+// The environment of the process that TestFirstStart_KilledInTheFallback kills.
+const (
+	envKillDir  = "TRUSTSTRAP_TEST_KILL_DIR"
+	envKillStep = "TRUSTSTRAP_TEST_KILL_STEP"
+)
+
+// killSteps are the moments around the two publications of the fallback for a
+// filesystem without hard links.
+var killSteps = []struct {
+	name   string
+	call   int  // of renameFile: 1 is the key, 2 is the certificate
+	after  bool // the rename is done
+	wantID bool // the key has its name, so the next start must keep it
+}{
+	{"before the key", 1, false, false},
+	{"after the key", 1, true, true},
+	{"before the certificate", 2, false, true},
+	{"after the certificate", 2, true, true},
+}
+
+// TestKilledFirstStart is the process that is killed. It does nothing in a
+// normal run.
+func TestKilledFirstStart(t *testing.T) {
+	dir := os.Getenv(envKillDir)
+	if dir == "" {
+		t.Skip("runs only as the child of TestFirstStart_KilledInTheFallback")
+	}
+	index, err := strconv.Atoi(os.Getenv(envKillStep))
+	require.NoError(t, err)
+	step := killSteps[index]
+	kill := func() {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		select {} // the signal ends the process here
+	}
+	reached := failOn(step.call)
+	linkFile = func(string, string) error { return errNoLinks }
+	renameFile = func(staged, path string) error {
+		if !reached() {
+			return renameNew(staged, path)
+		}
+		if step.after {
+			if err := renameNew(staged, path); err != nil {
+				return err
+			}
+		}
+		kill()
+		return nil
+	}
+	t.Fatalf("the start was not killed: %v", start(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")))
+}
+
+// A kill at any point of the fallback leaves names that are absent or whole, and
+// the start can be repeated.
+func TestFirstStart_KilledInTheFallback(t *testing.T) {
+	for i, step := range killSteps {
+		t.Run(step.name, func(t *testing.T) {
+			dir := t.TempDir()
+			certFile, keyFile := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestKilledFirstStart$") //#nosec G204 G702 -- this test binary
+			child.Env = append(os.Environ(), envKillDir+"="+dir, envKillStep+"="+strconv.Itoa(i))
+			out, err := child.CombinedOutput()
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit, "%s", out)
+			status, ok := exit.Sys().(syscall.WaitStatus)
+			require.True(t, ok)
+			require.Equal(t, syscall.SIGKILL, status.Signal(), "%s", out)
+
+			before, err := os.ReadFile(keyFile)
+			if step.wantID {
+				require.NoError(t, err)
+				assert.NotEmpty(t, before)
+			} else {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+			replaceHook(t, &linkFile, func(string, string) error { return errNoLinks })
+			require.NoError(t, start(certFile, keyFile))
+			if step.wantID {
+				assertContent(t, keyFile, string(before))
+			}
+			require.NoError(t, start(certFile, keyFile), "the next start loads the files")
+		})
+	}
 }
 
 // A key without its certificate, staged or not, is still refused and kept.

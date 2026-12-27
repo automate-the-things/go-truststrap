@@ -21,6 +21,7 @@ const stagedKeyPattern = ".truststrap-key-*"
 var (
 	createTempFile = os.CreateTemp
 	linkFile       = os.Link
+	renameFile     = renameNew
 	publishFile    = publishNew
 )
 
@@ -84,20 +85,21 @@ func stageFile(dir, pattern string, data []byte, mode os.FileMode) (path string,
 // publishNew gives the staged file the name path. It fails with an error that
 // wraps os.ErrExist if path exists: it never replaces a file. The staged name
 // may or may not remain.
+//
+// Each way is one step of the filesystem: path is absent or has all of the
+// staged file, also when the process is killed. Where the filesystem has no such
+// step, publishNew fails and makes nothing.
 func publishNew(staged, path string) error {
-	err := linkFile(staged, path)
-	if err == nil || errors.Is(err, os.ErrExist) {
-		return err
+	linkErr := linkFile(staged, path)
+	if linkErr == nil || errors.Is(linkErr, os.ErrExist) {
+		return linkErr
 	}
-
-	// Not every filesystem has hard links. Creating the name exclusively proves
-	// that nothing was there, and the rename then replaces that empty file.
-	claim, claimErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, keyFileMode) //#nosec G304 -- the operator names the file
-	if claimErr != nil {
-		return errors.Join(err, claimErr)
+	// Not every filesystem has hard links.
+	renameErr := renameFile(staged, path)
+	if renameErr == nil || errors.Is(renameErr, os.ErrExist) {
+		return renameErr
 	}
-	if err := errors.Join(claim.Close(), os.Rename(staged, path)); err != nil {
-		return errors.Join(err, os.Remove(path))
-	}
-	return nil
+	return commandWrapDetail("publishNew", ErrFileOperation,
+		path+" cannot be created in one step; make the file with another tool, or use another filesystem",
+		errors.Join(linkErr, renameErr))
 }
