@@ -8,8 +8,8 @@
   `github.com/cloudflare/circl` v1.6.5 (BSD-3-Clause).
 - **Limits, trusted keys and policies of the resolver** (#142): `pkg/dnssec`
   exports the resolver. It starts at the root's compiled-in keys or at a key
-  the caller names for a zone, and the caller may replace the keys while it
-  runs. A policy lists the algorithms the answers for a name must carry. Limits
+  the caller names for a zone, each server of that zone on a port of its own
+  where it needs one, and the caller may replace the keys while it runs. A policy lists the algorithms the answers for a name must carry. Limits
   on keys, key tag collisions, signature checks and NSEC3 work join the others,
   and a lookup that reaches a limit names it. The time limit covers the
   validation too. The NS records of a signed wildcard are not taken for a zone

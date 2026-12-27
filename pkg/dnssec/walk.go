@@ -17,10 +17,11 @@ import (
 )
 
 // nameServer is one name server of a zone: its name and the addresses known
-// for it. A server with no address has its name resolved when it is tried.
+// for it, port 0 for one whose port nobody gave. A server with no address has
+// its name resolved when it is tried.
 type nameServer struct {
 	name  string
-	addrs []netip.Addr
+	addrs []netip.AddrPort
 }
 
 // zoneCut is one zone a walk passed through: its name and its servers.
@@ -36,7 +37,8 @@ type walker struct {
 	// anchors give the servers a walk starts at. A lookup reads them once,
 	// so a set replaced while it runs does not change it.
 	anchors atomic.Pointer[AnchorSet]
-	// port is the port every server is asked on: 53, or a test's port.
+	// port is the port a server is asked on when its address has none: 53, or
+	// a test's port.
 	port uint16
 	// queryTimeout bounds one query to one address.
 	queryTimeout time.Duration
@@ -409,14 +411,14 @@ func (w *walker) queryZone(ctx context.Context, st *lookupState, cut zoneCut, qn
 				if err == nil {
 					var child string
 					if child, err = classify(msg, cut.zone, qname, qtype); err == nil {
-						answered := []nameServer{{name: ns.name, addrs: []netip.Addr{addr}}, {name: ns.name, addrs: addrs}}
+						answered := []nameServer{{name: ns.name, addrs: []netip.AddrPort{addr}}, {name: ns.name, addrs: addrs}}
 						return msg, child, mergeServers(answered)[0], nil
 					}
 				}
 				if stopsLookup(err) {
 					return nil, "", nameServer{}, err
 				}
-				lastErr = fmt.Errorf("server %s at %s: %w", ns.name, addr, err)
+				lastErr = fmt.Errorf("server %s at %s: %w", ns.name, addr.Addr(), err)
 			}
 		}
 	}
@@ -505,9 +507,9 @@ func referralServers(msg *dns.Msg, zone, child string) []nameServer {
 }
 
 // glueAddrs returns the A and AAAA addresses the additional section gives
-// for name.
-func glueAddrs(msg *dns.Msg, name string) []netip.Addr {
-	var addrs []netip.Addr
+// for name. A record holds no port.
+func glueAddrs(msg *dns.Msg, name string) []netip.AddrPort {
+	var addrs []netip.AddrPort
 	for _, rr := range msg.Extra {
 		if !isIN(rr) || !ownerIs(rr, name) {
 			continue
@@ -515,11 +517,11 @@ func glueAddrs(msg *dns.Msg, name string) []netip.Addr {
 		switch a := rr.(type) {
 		case *dns.A:
 			if ip, ok := netip.AddrFromSlice(a.A.To4()); ok {
-				addrs = append(addrs, ip)
+				addrs = append(addrs, netip.AddrPortFrom(ip, 0))
 			}
 		case *dns.AAAA:
 			if ip, ok := netip.AddrFromSlice(a.AAAA.To16()); ok {
-				addrs = append(addrs, ip)
+				addrs = append(addrs, netip.AddrPortFrom(ip, 0))
 			}
 		}
 	}
@@ -528,13 +530,13 @@ func glueAddrs(msg *dns.Msg, name string) []netip.Addr {
 
 // serverAddrs resolves a name server's own name to its IPv4 and IPv6
 // addresses, from the root, nested at most maxServerDepth deep.
-func (w *walker) serverAddrs(ctx context.Context, st *lookupState, name string) ([]netip.Addr, error) {
+func (w *walker) serverAddrs(ctx context.Context, st *lookupState, name string) ([]netip.AddrPort, error) {
 	if st.depth == maxServerDepth {
 		return nil, &LimitError{Limit: limitServerDepth}
 	}
 	st.depth++
 	defer func() { st.depth-- }()
-	var addrs []netip.Addr
+	var addrs []netip.AddrPort
 	var errs []error
 	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		res, err := w.resolve(ctx, st, name, qtype, nil)
@@ -559,12 +561,15 @@ func (w *walker) serverAddrs(ctx context.Context, st *lookupState, name string) 
 // exchange sends one iterative query to addr over UDP, and again over TCP
 // when the UDP answer is truncated. It asks for DNSSEC records (the DO bit)
 // and no recursion.
-func (w *walker) exchange(ctx context.Context, st *lookupState, addr netip.Addr, qname string, qtype uint16) (*dns.Msg, error) {
+func (w *walker) exchange(ctx context.Context, st *lookupState, addr netip.AddrPort, qname string, qtype uint16) (*dns.Msg, error) {
 	m := new(dns.Msg)
 	m.SetQuestion(qname, qtype)
 	m.RecursionDesired = false
 	m.SetEdns0(udpSize, true)
-	server := netip.AddrPortFrom(addr, w.port).String()
+	if addr.Port() == 0 {
+		addr = netip.AddrPortFrom(addr.Addr(), w.port)
+	}
+	server := addr.String()
 
 	r, err := w.send(ctx, st, "udp", m, server)
 	if err != nil {

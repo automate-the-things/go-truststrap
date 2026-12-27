@@ -22,7 +22,7 @@ const deadIP = "127.0.0.9"
 func named(zone string, key dns.RR, ips ...string) Anchor {
 	a := Anchor{Name: zone, Keys: []dns.RR{key}}
 	for _, ip := range ips {
-		a.Servers = append(a.Servers, netip.MustParseAddr(ip))
+		a.Servers = append(a.Servers, netip.AddrPortFrom(netip.MustParseAddr(ip), 0))
 	}
 	return a
 }
@@ -58,7 +58,7 @@ func TestRootAnchors(t *testing.T) {
 		}
 	}
 	for _, s := range root.servers {
-		if len(s.addrs) != 2 || !s.addrs[0].Is4() || !s.addrs[1].Is6() {
+		if len(s.addrs) != 2 || !s.addrs[0].Addr().Is4() || !s.addrs[1].Addr().Is6() {
 			t.Errorf("server %s has addresses %v", s.name, s.addrs)
 		}
 	}
@@ -78,6 +78,20 @@ func TestNamedKeyWithRootUnreachable(t *testing.T) {
 		wantStatus(t, v, "none.signed.", dns.TypeA, SecureDenial)
 		wantStatus(t, v, "www.plain.signed.", dns.TypeA, Insecure)
 		wantStatus(t, v, "www.optout.", dns.TypeA, Indeterminate)
+	}
+}
+
+// A named key's server is asked on the port given with it, the zones below it
+// that it serves too, whatever port other servers are asked on.
+func TestNamedKeyServerPort(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	at := named("signed.", tr.zones["signed."].keys[0].dnskey)
+	for _, ip := range []string{"127.0.0.3", "::ffff:127.0.0.3"} {
+		at.Servers = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr(ip), uint16(tr.net.port))}
+		v := tr.resolver(anchorSet(t, named(".", tr.rootKey.dnskey, deadIP), at))
+		v.walker.port = 1 // nothing listens there
+		wantStatus(t, v, "www.signed.", dns.TypeA, Secure)
+		wantStatus(t, v, "www.sub.signed.", dns.TypeA, Secure)
 	}
 }
 
