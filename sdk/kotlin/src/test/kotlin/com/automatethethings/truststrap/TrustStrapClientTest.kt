@@ -33,61 +33,6 @@ class TrustStrapClientTest {
     }
 
     @Test
-    fun `fetchWithMethod NOISE throws when server address blank`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(serverAddress = "", serverStaticKey = "aa".repeat(32))
-        )
-        val client = TrustStrapClient(config)
-
-        assertThrows<NoiseBootstrapException> {
-            client.fetchWithMethod(BootstrapMethod.NOISE)
-        }
-    }
-
-    @Test
-    fun `fetchWithMethod NOISE throws when server static key blank`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(serverAddress = "localhost:8445", serverStaticKey = "")
-        )
-        val client = TrustStrapClient(config)
-
-        assertThrows<NoiseBootstrapException> {
-            client.fetchWithMethod(BootstrapMethod.NOISE)
-        }
-    }
-
-    @Test
-    fun `fetchWithMethod NOISE throws when server static key wrong length`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(serverAddress = "localhost:8445", serverStaticKey = "aabb")
-        )
-        val client = TrustStrapClient(config)
-
-        assertThrows<NoiseBootstrapException> {
-            client.fetchWithMethod(BootstrapMethod.NOISE)
-        }
-    }
-
-    @Test
-    fun `fetchWithMethod NOISE throws on invalid address format`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(
-                serverAddress = "invalid-no-port",
-                serverStaticKey = "aa".repeat(32)
-            )
-        )
-        val client = TrustStrapClient(config)
-
-        assertThrows<NoiseBootstrapException> {
-            client.fetchWithMethod(BootstrapMethod.NOISE)
-        }
-    }
-
-    @Test
     fun `fetchWithMethod SPKI throws when server URL blank`() {
         val config = TrustStrapConfig(
             spkiEnabled = true,
@@ -159,19 +104,24 @@ class TrustStrapClientTest {
     }
 
     @Test
-    fun `fetchWithMethod NOISE throws on unreachable host`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(
-                serverAddress = "192.0.2.1:1",  // TEST-NET, guaranteed unreachable
-                serverStaticKey = "aa".repeat(32)
-            ),
-            timeoutSeconds = 2
-        )
-        val client = TrustStrapClient(config)
+    fun `fetchWithMethod DANE refuses while there is no resolver`() {
+        val client = TrustStrapClient(TrustStrapConfig(daneConfig = DANEConfig(serverUrl = "https://localhost:1")))
 
-        assertThrows<NoiseBootstrapException> {
-            client.fetchWithMethod(BootstrapMethod.NOISE)
+        val e = assertThrows<DANEException> { client.fetchWithMethod(BootstrapMethod.DANE) }
+        assertTrue(e.reason.contains("resolver"), e.reason)
+    }
+
+    @Test
+    fun `every method needs an https URL`() {
+        val url = "http://localhost:1"
+        val client = TrustStrapClient(
+            TrustStrapConfig(
+                spkiConfig = SPKIConfig(serverUrl = url, spkiPinSha256 = "aa".repeat(32)),
+                directConfig = DirectConfig(serverUrl = url)
+            )
+        )
+        for (method in listOf(BootstrapMethod.SPKI, BootstrapMethod.DIRECT)) {
+            assertThrows<ConfigException> { client.fetchWithMethod(method) }
         }
     }
 

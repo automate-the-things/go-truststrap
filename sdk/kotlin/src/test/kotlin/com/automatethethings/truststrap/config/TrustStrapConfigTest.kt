@@ -17,7 +17,6 @@ class TrustStrapConfigTest {
     fun `getEnabledMethods returns only enabled methods`() {
         val config = TrustStrapConfig(
             daneEnabled = true,
-            noiseEnabled = false,
             spkiEnabled = true,
             directEnabled = false
         )
@@ -31,16 +30,14 @@ class TrustStrapConfigTest {
     fun `getEnabledMethods respects method order`() {
         val config = TrustStrapConfig(
             daneEnabled = true,
-            noiseEnabled = true,
             spkiEnabled = true,
             directEnabled = true,
-            methodOrder = listOf(BootstrapMethod.DIRECT, BootstrapMethod.NOISE, BootstrapMethod.SPKI, BootstrapMethod.DANE)
+            methodOrder = listOf(BootstrapMethod.DIRECT, BootstrapMethod.SPKI, BootstrapMethod.DANE)
         )
         val enabled = config.getEnabledMethods()
         assertEquals(BootstrapMethod.DIRECT, enabled[0])
-        assertEquals(BootstrapMethod.NOISE, enabled[1])
-        assertEquals(BootstrapMethod.SPKI, enabled[2])
-        assertEquals(BootstrapMethod.DANE, enabled[3])
+        assertEquals(BootstrapMethod.SPKI, enabled[1])
+        assertEquals(BootstrapMethod.DANE, enabled[2])
     }
 
     @Test
@@ -56,24 +53,6 @@ class TrustStrapConfigTest {
             daneConfig = DANEConfig(serverUrl = "https://example.com")
         )
         assertTrue(config.hasConfiguredMethod())
-    }
-
-    @Test
-    fun `hasConfiguredMethod returns true for configured Noise`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(serverAddress = "localhost:8445", serverStaticKey = "aa".repeat(32))
-        )
-        assertTrue(config.hasConfiguredMethod())
-    }
-
-    @Test
-    fun `hasConfiguredMethod returns false for Noise with missing key`() {
-        val config = TrustStrapConfig(
-            noiseEnabled = true,
-            noiseConfig = NoiseConfig(serverAddress = "localhost:8445", serverStaticKey = "")
-        )
-        assertFalse(config.hasConfiguredMethod())
     }
 
     @Test
@@ -107,7 +86,6 @@ class TrustStrapConfigTest {
     fun `deriveFromUrl populates all method configs from URL`() {
         val config = TrustStrapConfig().deriveFromUrl("https://kms.example.com:8443")
         assertEquals("https://kms.example.com:8443", config.daneConfig.serverUrl)
-        assertEquals("kms.example.com:8445", config.noiseConfig.serverAddress)
         assertEquals("https://kms.example.com:8443", config.spkiConfig.serverUrl)
         assertEquals("https://kms.example.com:8443", config.directConfig.serverUrl)
     }
@@ -116,7 +94,6 @@ class TrustStrapConfigTest {
     fun `deriveFromUrl uses default port 8443 when no port specified`() {
         val config = TrustStrapConfig().deriveFromUrl("https://kms.example.com")
         assertEquals("https://kms.example.com:8443", config.daneConfig.serverUrl)
-        assertEquals("kms.example.com:8445", config.noiseConfig.serverAddress)
     }
 
     @Test
@@ -140,11 +117,11 @@ class TrustStrapConfigTest {
     }
 
     @Test
-    fun `default method order is DANE, NOISE, SPKI, DIRECT`() {
+    fun `default method order is DANE, SPKI, DIRECT`() {
         val config = TrustStrapConfig()
         assertEquals(BootstrapMethod.DEFAULT_ORDER, config.methodOrder)
         assertEquals(
-            listOf(BootstrapMethod.DANE, BootstrapMethod.NOISE, BootstrapMethod.SPKI, BootstrapMethod.DIRECT),
+            listOf(BootstrapMethod.DANE, BootstrapMethod.SPKI, BootstrapMethod.DIRECT),
             config.methodOrder
         )
     }
@@ -153,7 +130,7 @@ class TrustStrapConfigTest {
     fun `BootstrapMethod fromName handles case insensitivity`() {
         assertEquals(BootstrapMethod.DANE, BootstrapMethod.fromName("dane"))
         assertEquals(BootstrapMethod.DANE, BootstrapMethod.fromName("DANE"))
-        assertEquals(BootstrapMethod.NOISE, BootstrapMethod.fromName("noise"))
+        assertEquals(BootstrapMethod.SPKI, BootstrapMethod.fromName("spki"))
         assertEquals(null, BootstrapMethod.fromName("unknown"))
     }
 }
