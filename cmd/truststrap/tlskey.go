@@ -48,8 +48,10 @@ const (
 	selfSignedLifetime = 10 * 365 * 24 * time.Hour
 )
 
-// tlsKey is the TLS private key of the serve command. Its PKCS#8 form is held
-// in locked memory and is parsed for one signature at a time.
+// tlsKey is a TLS private key of this process. The stored PKCS#8 bytes are in
+// locked memory. The standard library signs with a parsed key, so each signature
+// makes one in ordinary memory, which the garbage collector frees and nothing
+// wipes. Loading or generating the key makes one too.
 type tlsKey struct {
 	der    enclave.ByteAccess
 	public crypto.PublicKey
@@ -93,7 +95,8 @@ func parseSigner(der []byte) (crypto.Signer, error) {
 // Public returns the public key.
 func (k *tlsKey) Public() crypto.PublicKey { return k.public }
 
-// Sign signs digest with the key in locked memory.
+// Sign parses the key from locked memory and signs digest with the parsed copy,
+// which is in ordinary memory.
 func (k *tlsKey) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) (signature []byte, err error) {
 	err = k.der.WithBytes(func(der []byte) error {
 		signer, parseErr := parseSigner(der)

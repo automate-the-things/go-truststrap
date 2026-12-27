@@ -76,7 +76,7 @@ The client returns the body without parsing it.
 
 ### The Two-Sided Form
 
-Set `Certificate` in either configuration. It is a `tls.Certificate`, whose `PrivateKey` is any `crypto.Signer`, so the key may stay in hardware or in locked memory:
+Set `Certificate` in either configuration. It is a `tls.Certificate`, whose `PrivateKey` is any `crypto.Signer`, so the key may stay in hardware. A signer that only stores the key in locked memory still makes a parsed copy in ordinary memory while it signs with the standard library.
 
 ```go
 clientCert, err := tls.LoadX509KeyPair("client.crt", "client.key")
