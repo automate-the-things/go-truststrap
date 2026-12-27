@@ -1,86 +1,64 @@
 # go-truststrap Makefile
 # PKI trust bootstrap library
 
-# ---- release wiring for the vendored fleet template (#24) ----
+# ---- release wiring for the vendored release-alpha template ----
 #
-# make/release-alpha.mk (included at the end of this file) IS the company
-# template `software/templates/make/release-alpha.mk`, vendored BYTE-FOR-BYTE.
-# Nothing in that file is edited here and nothing should be: adopting a newer
-# revision has to stay a file swap, and local edits are what turned one shared
-# recipe into sixteen divergent ones. Everything this repository has to say
-# about its own release is said through the four variables it reads, below.
+# make/release-alpha.mk (included at the end of this file) is a template shared
+# by several repositories and vendored byte for byte. Do not edit it: a newer
+# revision then stays a file swap. What this repository has to say about its own
+# release goes into three of the variables the template reads: REPO_NAME,
+# RELEASE_REMOTE and AGENT_GIT, below. The fourth, VERSION, is given on the
+# command line for each release.
 #
-# It lives at the TOP of the Makefile for one measured reason. A variable set
-# on the make COMMAND LINE is auto-exported into every subprocess environment,
-# and BUILDING that environment expands it — so a `$(shell ...)` payload in one
-# runs without the Makefile ever naming the variable. The template closes that
-# with `unexport`, but a directive cannot protect what ran BEFORE the file
-# carrying it was included, and this Makefile evaluates `$(shell ...)` while
-# parsing (BUILD_VERSION, the tool versions, AGENT_GIT itself). With the
-# `unexport` only inside the include — hundreds of lines down — `make version
-# 'RELEASE_REMOTE=$(shell id >&2)x'` executed the payload at the first such
-# expansion (measured here on GNU Make 4.4.1; the template's own measurement
-# used a minimal Makefile with no parse-time `$(shell)`, where the include's
-# copy is enough). This is the ADOPTER's half of that guard, not a deviation:
-# the template keeps its own copy, which is the one the recipe relies on.
+# This block is at the top of the Makefile because of the `unexport` lines. A
+# variable set on the make command line is exported into the environment of
+# every subprocess, and building that environment expands the variable. A
+# `$(shell ...)` in its value then runs, even if no line of the Makefile names
+# the variable. `unexport` prevents that, but only for what make evaluates after
+# it, and this Makefile runs `$(shell ...)` while it is parsed (AGENT_GIT and
+# BUILD_VERSION, for example). The template has the same two lines, but its
+# include comes too late to cover those.
 #
-# Both name families are listed — the public inputs an operator sets, and the
-# internal REL_* aliases, which are just as settable from a command line.
+# Both name families are listed: the public inputs an operator sets, and the
+# template's internal REL_* names, which a command line can set as well.
 unexport VERSION RELEASE_REMOTE REPO_NAME AGENT_GIT
 unexport REL_VERSION REL_REMOTE REL_REPO REL_AGENT_GIT
 
-# `:=`, never `?=`, and the order matters: `unexport` on an UNDEFINED variable
-# DEFINES it, empty, with origin `file` (measured, GNU Make 4.4.1), after which
-# `?=` is a no-op and every value below would silently be the empty string —
-# REPO_NAME empty enough to trip the template's own guard, which is the good
-# outcome, and RELEASE_REMOTE empty enough to trip a different one. An operator
-# value given on the command line still outranks a `:=` assignment here, which
-# is the override path the template documents.
+# Use `:=` below, not `?=`: `unexport` on an undefined variable defines it as
+# empty, after which `?=` does nothing and the value stays empty. A value given
+# on the make command line still takes precedence over a `:=` assignment.
 #
-# REPO_NAME — the literal repo name, spelled out. Not `$(PROJECT)`: the recipe
-# reads each input through `$(value ...)`, the variable's RAW text, so a
-# reference to another variable would arrive at agent-git.sh as the ten
-# characters `$(PROJECT)` and sign as a repository by that name. And never
-# `$(notdir $(CURDIR))`, which derives the signing IDENTITY from the checkout
-# directory — a worktree or CI workspace named anything else then signs and
-# attributes the release as the wrong agent. This repo's releases are cut from
-# per-task worktrees whose directory names are chosen for the task.
+# REPO_NAME: the name the release is signed and attributed as. Write it out.
+# `$(PROJECT)` does not work: the template reads each input through
+# `$(value ...)`, which gives the raw text `$(PROJECT)` and not its value.
+# `$(notdir $(CURDIR))` does not work either: a checkout directory can have any
+# name.
 REPO_NAME := go-truststrap
 
-# RELEASE_REMOTE — the Gitea remote the release is published to. `dev`:
-# version-control.md §2 (owner ruling 2026-09-01) names the Gitea remote `dev`
-# in every repository and forbids `origin` outright, which supersedes the
-# template header's 2026-08-27 `origin` measurement. The template keeps this a
-# VARIABLE rather than a constant for exactly that rollout, so adopting the
-# ruling costs this one line. A checkout that still names its remote otherwise
-# releases with `make release-alpha RELEASE_REMOTE=<name> VERSION=...`; the
-# recipe asserts the remote resolves before it trusts the answer to its
-# duplicate-tag question.
+# RELEASE_REMOTE: the git remote the release is pushed to. This repository calls
+# it `dev`. If your checkout uses another name, give it on the command line:
+# `make release-alpha RELEASE_REMOTE=<name> VERSION=vX.Y.Z-alpha`. The recipe
+# stops if no remote has that name.
 RELEASE_REMOTE := dev
 
-# AGENT_GIT — the signing/identity wrapper that every git WRITE in the recipe
-# goes through; it supplies this repository's agent principal and SSH signing,
-# which `main` requires. Resolved FROM PATH, never a baked absolute path: a
-# literal path publishes a login name and one machine's directory layout out of
-# a repository that is mirrored publicly (template v2.3.6 a). Simply-expanded
-# so that `$(value AGENT_GIT)` yields a PATH — a recursive assignment would
-# hand the guard the unexpanded text `$(shell ...)`, which is not executable,
-# turning a working setup into a confusing refusal. Resolved only when the
-# operator supplied nothing; `unexport` above leaves a command-line or
-# environment value and its origin intact, so this tests what it means to.
-# Unresolvable means empty, and the template's `test -x` guard then fails
-# CLOSED before VERSION is written: never a silent unsigned release.
+# AGENT_GIT: the wrapper every git write of the recipe goes through. It sets the
+# identity and the signature of the release commit and tag. It is looked up on
+# PATH, so that no path of one machine is written in this file. The assignment
+# is `:=` because the recipe reads the raw text of the variable: with `=` it
+# would see `$(shell ...)` instead of a path. The lookup is skipped when the
+# command line or the environment gives a value. If nothing is found, the value
+# is empty and the recipe stops before it writes VERSION, so a release is never
+# made unsigned by accident.
 ifeq ($(filter command line environment,$(origin AGENT_GIT)),)
 AGENT_GIT := $(shell command -v agent-git.sh 2>/dev/null)
 endif
 #
-# The rest of the template's adopter checklist, worked here:
-#   - `grep -n '^VERSION' Makefile` -> nothing. The build version is
-#     BUILD_VERSION (below), renamed precisely so that a Makefile default
-#     cannot shadow `make release-alpha VERSION=vX.Y.Z-alpha` and make the
-#     "state the version explicitly" guard unreachable (template v2.3.6 b).
-#   - No nested module here (one go.mod, at the root), so there is no lockstep
-#     check to keep as a prerequisite of release-alpha.
+# Two more things the template asks of this Makefile:
+#   - It defines no variable named VERSION. The version for local builds is
+#     BUILD_VERSION (below).
+#   - The repository has one go.mod, at the root. If a nested module is added,
+#     make a check that its version matches a prerequisite of release-alpha, so
+#     that a mismatch stops the release before a tag exists.
 
 # Colors
 CYAN    := \033[36m
@@ -92,12 +70,11 @@ NC      := \033[0m
 # Project
 PROJECT     := go-truststrap
 MODULE      := github.com/jeremyhahn/go-truststrap
-# BUILD_VERSION is the UNPREFIXED version in the VERSION file
-# (release-versioning.md §2), injected into local builds. It is deliberately
-# NOT named VERSION: `make release-alpha VERSION=vX.Y.Z-alpha` takes the
-# release version as an argument, and a Makefile-level default would make the
-# "state the version explicitly" guard unreachable — a mistyped argument would
-# silently cut a release named after whatever the file already held.
+# BUILD_VERSION is the content of the VERSION file, which has no `v` prefix (the
+# release tag has one). build-cli and release-binaries put it into the binary.
+# Do not name it VERSION: `make release-alpha` takes the release version as
+# VERSION=vX.Y.Z-alpha and refuses to run without it. A default in this file
+# would hide that the argument is missing.
 BUILD_VERSION := $(shell cat VERSION 2>/dev/null || echo "0.0.0-dev")
 BUILD_DIR   := bin
 CLI_BINARY  := $(BUILD_DIR)/truststrap
@@ -105,30 +82,19 @@ COVERAGE_DIR := coverage
 
 # Go
 GO          := go
-# NOT named GOFLAGS: that is a reserved Go environment variable, and make
-# re-exports any variable it inherited from the environment. With GOFLAGS set
-# in the environment (a common setting, e.g. -mod=mod) make handed go the value
-# below and every build died with `parsing $GOFLAGS: non-flag "CGO_ENABLED=0"`.
+# Do not name this GOFLAGS: go reads an environment variable of that name. When
+# the caller's environment sets GOFLAGS, make passes its own value of it on to
+# go, and go rejects `CGO_ENABLED=0` because it is not a flag.
 GO_ENV      := CGO_ENABLED=0
 LDFLAGS     := -ldflags="-s -w -X main.version=$(BUILD_VERSION)"
 GOTEST      := $(GO) test -count=1 -race
 GOBENCH     := $(GO) test -bench=. -benchmem -count=1
 
 # Tool pins
-# The version the ci-runner image bakes (infra/gitea/ci-runner/Dockerfile is
-# the authority; the image build fails closed if a tool's self-report
-# disagrees with its pin). It is pinned HERE so a developer's `make lint` and
-# CI's lint are the same linter: `install-tools` used to say @latest, which
-# handed whoever ran it whatever shipped that morning, and a local lint that
-# disagrees with the gate is worse than no local lint at all (#68). This pin
-# follows the image, it does not lead it — to bump, the image's pin moves
-# first. CI installs nothing: `make lint` resolves golangci-lint from PATH and
-# exits 1 when it is absent.
-#
-# The module path carries the /v2 suffix because that is where golangci-lint
-# lives since v2.0.0. The old unpinned line asked for @latest on the v1 path,
-# which resolves to v1.64.8 — so `install-tools` was not merely unpinned, it
-# could only ever fetch a linter a major version behind the gate.
+# The golangci-lint version that install-tools installs. Keep it equal to the
+# version in the lint job of .github/workflows/ci.yml, so that `make lint` and CI
+# use the same linter. install-tools leaves an installed copy alone, whatever its
+# version.
 GOLANGCI_LINT_VERSION := v2.14.0
 
 # Docker
@@ -148,17 +114,19 @@ PKG_CLI        := ./cmd/truststrap/...
 # Coverage threshold
 COVERAGE_THRESHOLD := 90
 
-# Security scanner exclusions (devops.md §8 — each needs a written reason).
-# Keep this list identical to -exclude in .github/workflows/ci.yml, where the
-# long-form justifications live. Checked against the code 2026-08-14; G104 was
-# dropped in the same pass because it no longer fires anywhere in the tree.
-# G115: narrowing conversions. framing.go bounds len(data) against
-#       MaxFrameSize before the uint16 cast; the rest are operator-supplied
-#       CLI flags (--port, --selector, --matching-type), never peer input.
-# G304: os.ReadFile on operator-supplied paths. No request-derived path exists.
-# G402: the custom-verifier pattern in pkg/dane, pkg/spkipin and pkg/truststrap
-#       — WebPKI chain building is disabled and VerifyConnection performs the
-#       stronger check (TLSA match, SPKI pin, or TOFU capture) in its place.
+# gosec rules that are switched off, each with its reason. Keep this list
+# identical to -exclude in .github/workflows/ci.yml, which gives the reasons at
+# greater length.
+# G115: narrowing integer conversions. framing.go checks len(data) against
+#       MaxFrameSize before it converts to uint16. The others convert values the
+#       operator supplies (CLI flags, the port of the server URL), never input
+#       from a peer.
+# G304: os.ReadFile with a variable path. The operator supplies the paths; none
+#       comes from a request.
+# G402: InsecureSkipVerify in pkg/dane, pkg/spkipin and pkg/truststrap. Each use
+#       switches off WebPKI chain verification and sets a VerifyConnection
+#       callback instead: a TLSA match, an SPKI pin check, or the capture of the
+#       certificate for trust on first use.
 GOSEC_EXCLUDE := G115,G304,G402
 
 .PHONY: all build clean deps tidy build-cli \
@@ -178,7 +146,7 @@ GOSEC_EXCLUDE := G115,G304,G402
 ## Build
 ## ============================================================================
 
-all: deps fmt vet build test ## Build and test everything
+all: deps fmt vet build test ## Download dependencies, format, vet, build and test
 	@printf "$(GREEN)All targets completed successfully$(NC)\n"
 
 build: ## Build all packages
@@ -192,7 +160,7 @@ build-cli: ## Build CLI binary (CGO_ENABLED=0)
 	@$(GO_ENV) $(GO) build $(LDFLAGS) -o $(CLI_BINARY) ./cmd/truststrap
 	@printf "$(GREEN)CLI binary: $(CLI_BINARY)$(NC)\n"
 
-clean: ## Remove build artifacts
+clean: ## Remove bin/ and coverage/ and clear the Go build and test caches
 	@printf "$(CYAN)Cleaning...$(NC)\n"
 	@rm -rf $(BUILD_DIR) $(COVERAGE_DIR)
 	@$(GO) clean -cache -testcache
@@ -212,7 +180,7 @@ tidy: ## Tidy go.mod and go.sum
 ## Test
 ## ============================================================================
 
-test: check-insecure-tls ## Run all unit tests
+test: check-insecure-tls ## Check the InsecureSkipVerify allowlist and run all unit tests
 	@printf "$(CYAN)Running all unit tests...$(NC)\n"
 	@$(GOTEST) ./...
 	@printf "$(GREEN)All tests passed$(NC)\n"
@@ -277,7 +245,7 @@ test-fips: ## Run build and unit tests in FIPS 140-3 only mode
 ## Coverage
 ## ============================================================================
 
-coverage: ## Enforce per-package coverage thresholds (pkg/* >= 90%)
+coverage: ## Require 90% coverage in dane, noiseproto, p256proto, spkipin and truststrap
 	@printf "$(CYAN)Running per-package coverage analysis...$(NC)\n"
 	@mkdir -p $(COVERAGE_DIR)
 	@FAIL=0; \
@@ -354,27 +322,27 @@ coverage-truststrap: ## Run coverage for truststrap package
 ## Benchmarks
 ## ============================================================================
 
-bench-dane: ## Run dane benchmarks
+bench-dane: ## Run dane package tests and benchmarks
 	@printf "$(CYAN)Running dane benchmarks...$(NC)\n"
 	@$(GOBENCH) $(PKG_DANE)
 	@printf "$(GREEN)dane benchmarks complete$(NC)\n"
 
-bench-noiseproto: ## Run noiseproto benchmarks
+bench-noiseproto: ## Run noiseproto package tests and benchmarks
 	@printf "$(CYAN)Running noiseproto benchmarks...$(NC)\n"
 	@$(GOBENCH) $(PKG_NOISEPROTO)
 	@printf "$(GREEN)noiseproto benchmarks complete$(NC)\n"
 
-bench-p256proto: ## Run p256proto benchmarks
+bench-p256proto: ## Run p256proto package tests and benchmarks
 	@printf "$(CYAN)Running p256proto benchmarks...$(NC)\n"
 	@$(GOBENCH) $(PKG_P256PROTO)
 	@printf "$(GREEN)p256proto benchmarks complete$(NC)\n"
 
-bench-spkipin: ## Run spkipin benchmarks
+bench-spkipin: ## Run spkipin package tests and benchmarks
 	@printf "$(CYAN)Running spkipin benchmarks...$(NC)\n"
 	@$(GOBENCH) $(PKG_SPKIPIN)
 	@printf "$(GREEN)spkipin benchmarks complete$(NC)\n"
 
-bench-truststrap: ## Run all benchmarks
+bench-truststrap: ## Run the tests and benchmarks of all packages
 	@printf "$(CYAN)Running all benchmarks...$(NC)\n"
 	@$(GOBENCH) ./...
 	@printf "$(GREEN)All benchmarks complete$(NC)\n"
@@ -383,22 +351,18 @@ bench-truststrap: ## Run all benchmarks
 ## Integration Tests
 ## ============================================================================
 
-# devops.md §4: `make integration-test` runs the suite in a container. The
-# suite drives a real CoreDNS, and taking that from whatever happens to be on
-# the developer's PATH is what kept it dark — green in 1.7s here, unable to run
-# anywhere else. The image bakes coredns and the source in; nothing is mounted.
+# The suite drives a real CoreDNS server. The image contains coredns and the
+# source, and nothing is mounted, so the host needs only Docker. CI runs this
+# target.
 integration-test: ## Run all integration tests (containerised)
 	@printf "$(CYAN)Building integration test image...$(NC)\n"
-	@# `docker build` does NOT inherit this shell's environment, and go.mod now
-	@# requires the internal first-party module go-enclave, which the build
-	@# container cannot reach on its own (dependency-resolution.md §6). Stage the
-	@# tokenised insteadOf key in a file OUTSIDE the build context -- mktemp -d
-	@# puts it under TMPDIR, which `COPY . .` cannot see -- and hand it in as a
-	@# BuildKit secret, so the token reaches neither a layer, image metadata, nor
-	@# a command line. The mount in the Dockerfile is OPTIONAL, so a host with no
-	@# Gitea credentials writes an empty file and still builds from the public
-	@# proxy. Never echo the value: verify a credential by shape, never by
-	@# content.
+	@# `docker build` does not inherit this shell's environment, and go.mod
+	@# requires the module go-enclave. Where that module comes from a private
+	@# server, the credential is in GIT_CONFIG_KEY_0. The recipe writes it to a
+	@# file in a new temporary directory, outside the build context, and passes
+	@# the file as a BuildKit secret, so the token is in no layer, no image
+	@# metadata and no command line. Without the variable the file is empty and
+	@# the build uses the public proxy. Never print the value.
 	@set -eu; \
 	umask 077; \
 	secret_dir=$$(mktemp -d); \
@@ -417,15 +381,14 @@ integration-test: ## Run all integration tests (containerised)
 	@$(DOCKER) run --rm $(INTEGRATION_IMAGE)
 	@printf "$(GREEN)All integration tests passed$(NC)\n"
 
-# The uncontainerised path, kept for iterating inside the image (it is what the
-# image's CMD runs) and for a developer who already has coredns on PATH. It is
-# NOT the §4 contract: CI calls integration-test.
-integration-test-host: build-cli ## Run integration tests directly (needs coredns on PATH)
+# The same suite without a container. The image runs this target. Use it directly
+# if coredns is on PATH; the tests fail if it is not.
+integration-test-host: build-cli ## Run all integration tests without a container (needs coredns on PATH)
 	@printf "$(CYAN)Running all integration tests...$(NC)\n"
 	@$(GOTEST) -v -tags=integration -timeout 120s ./test/integration/...
 	@printf "$(GREEN)All integration tests passed$(NC)\n"
 
-integration-test-bootstrap: build-cli ## Run bootstrap integration tests (needs coredns on PATH)
+integration-test-bootstrap: build-cli ## Run the same tests as integration-test-host
 	@printf "$(CYAN)Running bootstrap integration tests...$(NC)\n"
 	@$(GOTEST) -v -tags=integration -timeout 120s ./test/integration/...
 	@printf "$(GREEN)Bootstrap integration tests passed$(NC)\n"
@@ -459,10 +422,9 @@ check-insecure-tls: ## Enforce InsecureSkipVerify allowlist (fails on unapproved
 	fi
 	@printf "$(GREEN)InsecureSkipVerify allowlist check passed$(NC)\n"
 
-# The Kotlin SDK is built with the host's Gradle rather than a checked-in
-# wrapper: the wrapper is a pair of shell scripts, and this repository carries
-# none (#75). The wrapper pinned Gradle 9.1.0; the recipe refuses an older
-# major so a stale distro package fails loudly instead of half-building.
+# The Kotlin SDK is built with the host's Gradle. There is no checked-in Gradle
+# wrapper, because a wrapper is a pair of scripts and this repository carries no
+# shell scripts. The recipe refuses a Gradle older than GRADLE_MIN_MAJOR.
 GRADLE ?= gradle
 GRADLE_MIN_MAJOR := 9
 
@@ -476,9 +438,10 @@ test-sdk-kotlin: ## Build and test the Kotlin SDK with the host's Gradle (>= 9)
 	@$(GRADLE) --project-dir sdk/kotlin --no-daemon test
 
 # The public-releasability gate (docs/public-releasability/engineering.md). `make
-# test` already runs it as part of ./...; this target runs it alone, which is
-# what to reach for before a release candidate is cut.
-check-releasability: ## Fail on lab values or internal-only files in the tracked tree
+# test` runs it too, as part of ./...; this target runs it alone. The check for
+# lab values needs the patterns file that LABSTRINGS_PATTERNS names. Without it
+# only the check for internal-only files runs.
+check-releasability: ## Fail on internal-only files, and on lab values if LABSTRINGS_PATTERNS is set
 	@printf "$(CYAN)Checking the tracked tree is publicly releasable...$(NC)\n"
 	@$(GO) test -count=1 ./internal/labstrings/
 	@printf "$(GREEN)Public-releasability gate passed$(NC)\n"
@@ -503,9 +466,9 @@ lint: ## Run golangci-lint and actionlint
 		printf "$(YELLOW)  Install with: make install-tools$(NC)\n"; \
 		exit 1; \
 	fi
-	@# devops.md §4: `make lint` also lints the workflows, with the runner
-	@# labels declared in .github/actionlint.yaml. shellcheck is required too:
-	@# without it on PATH actionlint silently disables its SC* rules and exits 0.
+	@# actionlint checks the workflows, with the runner labels declared in
+	@# .github/actionlint.yaml. shellcheck is required too: without it on PATH
+	@# actionlint silently skips its SC* rules and exits 0.
 	@printf "$(CYAN)Running actionlint...$(NC)\n"
 	@command -v actionlint >/dev/null 2>&1 || { \
 		printf "$(RED)actionlint is required but not on PATH$(NC)\n"; \
@@ -554,12 +517,8 @@ mod-verify: ## Verify module integrity against go.sum
 	@$(GO) mod verify
 	@printf "$(GREEN)Module integrity verified$(NC)\n"
 
-# Both trivy targets FAIL CLOSED (#94). Until #94 they printed "skipping" and
-# exited 0 when trivy was not on PATH, so `make security` reported a passing
-# suite on any box without the scanner — a gate that passes vacuously, which
-# devops.md counts as worse than no gate. A missing scanner is now an error
-# with the install hint; with trivy present the scanners, severities and exit
-# codes are unchanged.
+# Both trivy targets fail if trivy is not on PATH, and print this hint. A scan
+# that did not run must not look like one that passed.
 TRIVY_MISSING_HINT = printf "$(RED)trivy is required but not on PATH$(NC)\n"; \
 	printf "$(YELLOW)  Install the pinned version with: make install-trivy (installs to $(TRIVY_INSTALL_DIR); put that directory on PATH)$(NC)\n"; \
 	exit 1
@@ -574,7 +533,7 @@ trivy: ## Run Trivy filesystem scan (dependency CVEs + leaked secrets)
 		$(TRIVY_MISSING_HINT); \
 	fi
 
-trivy-image: ## Scan the built container image (devops.md §8 — every image is scanned)
+trivy-image: ## Scan the image that docker-build made for critical/high CVEs
 	@printf "$(CYAN)Running Trivy image scan on $(DOCKER_IMAGE):$(DOCKER_TAG)...$(NC)\n"
 	@TRIVY_BIN=$$(command -v trivy 2>/dev/null); \
 	if [ -n "$$TRIVY_BIN" ]; then \
@@ -584,9 +543,10 @@ trivy-image: ## Scan the built container image (devops.md §8 — every image is
 		$(TRIVY_MISSING_HINT); \
 	fi
 
-# devops.md §8 — the mandatory security-analysis suite. CI calls this target so
-# the pipeline and a developer's machine run exactly the same checks.
-# The container image is scanned by docker-build, which is where it exists.
+# The security job in .github/workflows/ci.yml runs gosec, govulncheck and `go mod
+# verify` with its own commands, and the nightly workflow runs trivy. Keep them
+# in step with the targets here. The container image is not part of this target:
+# docker-build scans it.
 security: gosec vuln mod-verify trivy ## Run the full security suite (gosec, govulncheck, go mod verify, trivy fs)
 	@printf "$(GREEN)Security suite passed$(NC)\n"
 
@@ -597,10 +557,10 @@ check: fmt-check vet lint security ## Run all code quality and security checks
 ## CI Pipeline
 ## ============================================================================
 
-ci-local: deps fmt-check vet lint security build test test-release-alpha coverage ## Run full CI pipeline locally
+ci-local: deps fmt-check vet lint security build test test-release-alpha coverage ## Run checks, build, unit tests and coverage (no integration, FIPS or Kotlin tests)
 	@printf "$(GREEN)CI pipeline complete$(NC)\n"
 
-ci: ci-local ## Run CI pipeline (alias for ci-local)
+ci: ci-local ## Alias for ci-local
 
 ## ============================================================================
 ## Tool Installation
@@ -624,42 +584,31 @@ install-govulncheck: ## Install govulncheck vulnerability scanner
 		printf "$(GREEN)govulncheck already installed$(NC)\n"; \
 	fi
 
-# ---- pinned, checksum-verified tool installers (#75) ----
+# ---- pinned, checksum-verified tool installers ----
 #
-# These two recipes were scripts/install-trivy.sh and
-# scripts/install-shellcheck.sh until #75, when this repository stopped
-# carrying shell scripts (owner ruling). The behaviour moved over unchanged:
+# install-trivy and install-shellcheck work the same way:
 #
-#   - The version is PINNED. A box carrying a different version is
-#     reinstalled; "some copy exists" is not the question.
-#   - The bytes are checked against a SHA-256 BEFORE anything is executed,
-#     and nothing from a download is ever run as a script. They replace
-#     `curl .../contrib/install.sh | sh`, which fetched a script from a MUTABLE
-#     ref and ran it unread -- pulling the security scanner itself through an
-#     unverified channel.
-#   - A checksum MISMATCH is refused with a supply-chain warning. Do not work
-#     around it: re-run, and if it persists, escalate before installing.
+#   - The version is pinned. If the install directory holds another version, it
+#     is replaced.
+#   - The download is checked against a SHA-256 before anything in it is
+#     executed, and no downloaded script is ever run.
+#   - A checksum mismatch stops the install. Do not work around it: run the
+#     target again, and if it persists, escalate before you install anything.
 #
-# What each checksum proves is different, and is stated rather than implied:
+# The two checksums do not prove the same thing:
 #
-#   trivy       The expected SHA-256 comes from upstream's published
-#               checksums file, fetched from the same origin as the tarball.
-#               That catches corruption and tampering in transit; it is NOT a
-#               signature and does not survive a compromised release that
-#               rewrites both. Upstream's sigstore bundle
-#               (trivy_<ver>_checksums.txt.sigstore.json) is the next step and
-#               needs cosign on the runners first.
-#   shellcheck  Upstream publishes no checksums, so the SHA-256 is PINNED HERE,
-#               under review. A compromised release cannot also rewrite the
-#               expectation without a reviewed commit to this file -- which is
-#               why bumping SHELLCHECK_VERSION requires updating both hashes in
-#               the same commit; a version with no pinned hash is refused.
+#   trivy       The expected SHA-256 comes from the checksums file of the same
+#               upstream release. That catches a download damaged or changed in
+#               transit. It is not a signature: it does not catch a compromised
+#               release in which both files were replaced.
+#   shellcheck  The expected SHA-256 is pinned below. A compromised release
+#               cannot change it. When you change SHELLCHECK_VERSION, update both
+#               hashes in the same commit, or the install stops on a mismatch.
 #
-# The ONE trivy version declaration is .trivy-version, read here and by
-# nightly.yml's trivy-action `version:` input, so CI's trivy and a developer's
-# cannot drift. The Gitea path of nightly.yml runs `make install-trivy`, and
-# ci.yml's lint job runs `make install-shellcheck` so actionlint's SC* rules
-# actually run (without shellcheck on PATH actionlint silently disables them).
+# The trivy version is declared only in .trivy-version. install-trivy and
+# .github/workflows/nightly.yml both read it. The lint job of
+# .github/workflows/ci.yml runs `make install-shellcheck`, because actionlint
+# silently skips its SC* rules if shellcheck is not on PATH.
 TRIVY_INSTALL_DIR      ?= $(shell $(GO) env GOPATH)/bin
 SHELLCHECK_INSTALL_DIR ?= $(shell $(GO) env GOPATH)/bin
 SHELLCHECK_VERSION     := 0.11.0
@@ -744,7 +693,7 @@ install-shellcheck: ## Install shellcheck for actionlint's SC* rules (pinned, ch
 	"$$install_dir/shellcheck" --version | sed -n '2p'; \
 	echo "shellcheck $$version installed at $$install_dir/shellcheck"
 
-install-tools: install-gosec install-govulncheck install-trivy install-shellcheck ## Install all development/security tools
+install-tools: install-gosec install-govulncheck install-trivy install-shellcheck ## Install gosec, govulncheck, trivy, shellcheck and golangci-lint (not actionlint)
 	@printf "$(CYAN)Installing golangci-lint...$(NC)\n"
 	@if ! command -v golangci-lint >/dev/null 2>&1 && ! [ -x "$$HOME/go/bin/golangci-lint" ]; then \
 		$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
@@ -764,7 +713,7 @@ docker-build: ## Build Docker image and scan it with Trivy
 	@printf "$(GREEN)Docker image built$(NC)\n"
 	@$(MAKE) --no-print-directory trivy-image
 
-docker-run: ## Run Docker container
+docker-run: ## Run the image that docker-build made, with no arguments
 	@printf "$(CYAN)Running Docker container...$(NC)\n"
 	@docker run --rm $(DOCKER_IMAGE):$(DOCKER_TAG)
 	@printf "$(GREEN)Docker container exited$(NC)\n"
@@ -804,10 +753,10 @@ bump-patch: ## Bump patch version
 ## Release
 ## ============================================================================
 
-release: check test build-cli ## Create a release (run checks, tests, build)
+release: check test build-cli ## Run checks and tests and build the CLI (publishes nothing)
 	@printf "$(GREEN)Release $(BUILD_VERSION) ready$(NC)\n"
 
-release-binaries: ## Build release binaries for all platforms
+release-binaries: ## Build linux, darwin and windows binaries for amd64 and arm64 in dist/
 	@printf "$(CYAN)Building release binaries...$(NC)\n"
 	@mkdir -p dist
 	@$(GO_ENV) GOOS=linux GOARCH=amd64 $(GO) build $(LDFLAGS) -o dist/truststrap-linux-amd64 ./cmd/truststrap
@@ -825,58 +774,47 @@ release-binaries: ## Build release binaries for all platforms
 help: ## Show this help message
 	@printf "$(CYAN)$(PROJECT) v$(BUILD_VERSION)$(NC)\n"
 	@printf "$(CYAN)=============================$(NC)\n"
-	@# -h: MAKEFILE_LIST holds more than one file since the release recipe
-	@# moved to make/release-alpha.mk, and grep would prefix each match with
-	@# the filename, which the awk below would then print as the target name.
+	@# -h: MAKEFILE_LIST names more than one file, and without -h grep puts the
+	@# file name before each match, where awk would print it as the target name.
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "$(CYAN)%-28s$(NC) %s\n", $$1, $$2}'
 
-# Builds never resolve through a workspace: modules come from Gitea tags
-# (dependency-resolution.md §2). Immunizes against stray go.work files.
+# Ignore any go.work file: builds use the module versions in go.mod.
 export GOWORK=off
 
-# ---- dependency-resolution.md targets (2026-08-13 cutover) ----
-# deps-latest runs before compiling in a consumer repo; release-alpha publishes
-# this repo's next -alpha tag to the dev remote.
-# deps-latest picks the highest tag INCLUDING -alpha prereleases — bare
-# 'go get @latest' ignores prereleases and would downgrade to legacy v0.0.0.
+# ---- dependency update and release targets ----
 #
-# The SUBMODULE_TAGS list is gone: this repository is a SINGLE module (one
-# go.mod, at the root), so the lockstep tag loop the old recipe ran was always
-# over an empty list — a thing to maintain and to misread, not a feature. A
-# repo that grows a nested module adds its lockstep check back as a
-# PREREQUISITE of release-alpha, where a failure aborts before any tag exists.
+# deps-latest updates each direct github.com/jeremyhahn dependency to its highest
+# version, -alpha prereleases included, and skips one that go.mod replaces with a
+# local directory. `go get <module>@latest` is not enough: it prefers a version
+# without a prerelease suffix, even an older one.
+#
+# release-alpha (make/release-alpha.mk) commits VERSION, tags the commit and
+# pushes both to RELEASE_REMOTE.
 
 .PHONY: deps-latest test-release-alpha test-sdk-kotlin
 
-# The release path is the one part of this build whose failure mode is a
-# PUBLISHED tag, and a published tag is immutable (release-versioning.md §3) —
-# so it is tested rather than trusted, and what it tests is the VENDORED recipe
-# as included and wired above, reached through this Makefile. A test of a
-# re-authored copy would prove nothing about the file that actually runs. The
-# suite is hermetic: throwaway repositories, a local bare repo standing in for
-# the remote, and a fake AGENT_GIT wrapper. No network, no Gitea, no signing
-# key, and no dependence on the caller having a `dev` remote.
+# A published release tag must never be moved or deleted, so a fault in the
+# release recipe cannot be undone. That is why the recipe has its own tests
+# (internal/releasealpha). They run make/release-alpha.mk as this Makefile
+# includes and configures it, not a copy written for the test.
 #
-# It is a Go test (internal/releasealpha) since #75, when this repository
-# stopped carrying shell scripts; the fake wrapper is the test binary itself.
-# `make test` runs it too, as part of ./...; this target runs it alone.
+# The tests use throwaway repositories, a local bare repository as the remote and
+# a stand-in for the AGENT_GIT wrapper. They need no network, no signing key and
+# no `dev` remote. `make test` runs them too, as part of ./...; this target runs
+# them alone.
 test-release-alpha: ## Test the vendored release-alpha recipe as included (hermetic)
 	@$(GO) test -count=1 ./internal/releasealpha/
 
-# `include`, not `-include`: a missing recipe must break the build loudly
-# rather than leave a Makefile with no release target and no explanation. It
-# comes after the wiring at the top of this file because the template's
-# target-specific assignments are simply-expanded, and read those values as
-# this line is parsed.
+# `include`, not `-include`: if the file is missing, make must stop with an error.
+# The line comes after the wiring at the top of this file because the template
+# reads those variables while it is parsed.
 #
-# `release-alpha` does not appear in `make help`: the template carries no `##`
-# description and adding one would be an edit to vendored text. Its usage is
-# `make release-alpha VERSION=vX.Y.Z-alpha`, and the recipe's own first guard
-# says so.
+# `make help` does not list release-alpha, because the vendored template has no
+# `##` text for it. Usage: `make release-alpha VERSION=vX.Y.Z-alpha`.
 include make/release-alpha.mk
 
-deps-latest:
+deps-latest: ## Update direct github.com/jeremyhahn modules to their highest version, then tidy
 	@GOWORK=off sh -c ' \
 	SELF=$$(go list -m); \
 	for m in $$(go list -m -f "{{if not .Indirect}}{{.Path}}{{end}}" all 2>/dev/null | grep "^github.com/jeremyhahn/" | grep -vx "$$SELF"); do \
