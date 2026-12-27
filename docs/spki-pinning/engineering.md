@@ -15,7 +15,7 @@ Two layers offer this method. `spkipin.Client` returns the PEM bytes. `truststra
 type SPKIConfig struct {
     ServerURL      string        // Base URL (e.g., "https://kms.example.com:8443"). Required.
     SPKIPinSHA256  string        // Hex-encoded SHA-256 of the server's SPKI (64 chars). Required.
-    ConnectTimeout time.Duration // Timeout for the whole HTTP request. Default: 10s
+    ConnectTimeout time.Duration // Timeout for the whole HTTP request, and for the connect and the handshake. Default: 10s
     Logger         *slog.Logger  // Default: slog.Default()
     BundlePath     string        // API path. Default: spkipin.CABundlePath ("/v1/ca/bootstrap")
 
@@ -90,6 +90,8 @@ bootstrapper, err := truststrap.NewSPKIBootstrapper(&truststrap.SPKIConfig{
 })
 ```
 
+Call `Close` before you release or destroy the private key. It ends every handshake that a cancelled or timed-out fetch left running and waits for it, so nothing uses the key after it returns. A later fetch with a client certificate fails with an error that wraps `net.ErrClosed`.
+
 On the server, set `ClientPin` in [`bootstrapserver.Config`](../bootstrap-server/engineering.md#running-the-server).
 
 ### Filter Parameters
@@ -145,7 +147,7 @@ conn, err := dialer.DialContext(ctx, "tcp", "kms.example.com:8443")
 
 A server that has the pinned key but does not ask for the client's certificate runs the one-sided form. The dialer refuses it with `ErrClientCertificateNotRequested` and closes the connection. A `*tls.Config` cannot make this check, so the dialer performs the handshake itself: `DialContext` opens the connection, and `Handshake` runs over one you have.
 
-`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead.
+`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request, redirects included, that is not for an `https://` URL. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead. `http.Transport` does not end a dial with the request that asked for it, so bound the dial's context and wait for it before you release the private key. `spkipin.Client` does both.
 
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 

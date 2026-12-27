@@ -38,7 +38,10 @@ type MutualConfig struct {
 //
 // A *tls.Config cannot make that check, because the standard library reports
 // the server's request for one connection at a time. So the dialer performs the
-// handshake itself. DialContext fits http.Transport.DialTLSContext.
+// handshake itself. DialContext fits http.Transport.DialTLSContext, but the
+// transport does not end a dial with the request that asked for it. Client does,
+// and waits for it in Close; your own transport needs the same before you
+// release the private key.
 //
 // In TLS 1.3 a client finishes its handshake before the server has checked the
 // client's certificate, so a client the server refuses learns it from the first
