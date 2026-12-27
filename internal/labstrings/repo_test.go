@@ -195,9 +195,6 @@ func TestThePlantedForbiddenFileIsCaught(t *testing.T) {
 	}
 }
 
-// TestForbiddenFiles_RefusesAnUnusableRule keeps the forbidden list honest the
-// same way ValidateAllowList keeps the allow-list honest. The error names the
-// forbidden-file list, so the reader does not look for the entry in the allow-list.
 // TestForbiddenFinding_NamesTheFixForItsKind pins the text of each kind of finding
 // of the check by file. Only a file that must not be tracked at all is told to
 // untrack it and nothing else: a binary or oversize file can also be exempted, and
@@ -251,6 +248,9 @@ func TestForbiddenFinding_NamesTheFixForItsKind(t *testing.T) {
 	}
 }
 
+// TestForbiddenFiles_RefusesAnUnusableRule keeps the forbidden list honest the
+// same way ValidateAllowList keeps the allow-list honest. The error names the
+// forbidden-file list, so the reader does not look for the entry in the allow-list.
 func TestForbiddenFiles_RefusesAnUnusableRule(t *testing.T) {
 	cases := map[string]struct {
 		rule ForbiddenRule
