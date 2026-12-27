@@ -15,6 +15,7 @@ go-truststrap is a standalone Go library for PKI trust bootstrapping. It provide
 | `direct-https` | An HTTPS request checked against the system trust store | [architecture](direct-https/architecture.md), [engineering](direct-https/engineering.md) |
 | `embedded` | Reading the bundle from a provider in the same process | [engineering](embedded/engineering.md) |
 | `bootstrap-server` | Serving a CA bundle over TLS 1.3, and running the server under systemd or Docker | [user](bootstrap-server/user.md), [cli](bootstrap-server/cli.md), [engineering](bootstrap-server/engineering.md) |
+| `exported-authenticator` | Proving possession of a further certificate on a TLS 1.3 connection (RFC 9261) | [engineering](exported-authenticator/engineering.md) |
 | `fips` | Building, running and testing under the Go Cryptographic Module | [architecture](fips/architecture.md), [engineering](fips/engineering.md) |
 | `cli` | Installing the CLI, global flags, configuration sources and exit codes | [cli](cli/cli.md), [user](cli/user.md) |
 | `public-releasability` | What may be tracked in a publicly released tree, and the gate that checks it | [engineering](public-releasability/engineering.md) |

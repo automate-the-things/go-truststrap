@@ -11,8 +11,8 @@
 - **BREAKING: `truststrap noise`**, and `--noise-addr` and `--noise-server-key` of
   `truststrap fetch` (#137). Use `truststrap spki fetch`, and `--server-url` with
   `--spki-pin`.
-- The dependencies `github.com/flynn/noise` and `golang.org/x/crypto`, and
-  `org.json` in the Kotlin SDK (#137).
+- The dependency `github.com/flynn/noise`, and `org.json` for users of the Kotlin
+  SDK (#137).
 
 ### Added
 

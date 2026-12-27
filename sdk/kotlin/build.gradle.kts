@@ -13,6 +13,10 @@ repositories {
 dependencies {
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
+    // The vectors are JSON.
+    testImplementation("org.json:json:20240303")
+    // Certificates for the tests, and ML-DSA, which not every JDK has.
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -29,6 +33,11 @@ tasks.withType<Test>().configureEach {
     inputs.files(truststrapBin, exporterPeerBin)
     systemProperty("truststrap.bin", truststrapBin.path)
     systemProperty("truststrap.exporterPeer", exporterPeerBin.path)
+
+    // The vectors that the Go package reads too.
+    val vectors = rootDir.resolve("../../pkg/exportedauth/testdata/vectors.json").normalize()
+    inputs.file(vectors)
+    systemProperty("exportedauth.vectors", vectors.path)
 }
 
 fun javaVersion(version: Int) = javaToolchains.launcherFor {
