@@ -181,7 +181,7 @@ records, err := dane.GenerateCommonTLSARecords(cert, "kms.example.com", 443)
 | `ErrInvalidConfig` | The config is nil, `ServerURL` is empty, `ServerURL` cannot be parsed when `Hostname` or `Port` is taken from it, or the built-in resolver cannot be created |
 | `ErrDNSLookupFailed` | The TLSA lookup failed, or no resolver is configured. The `pkg/dane` cause is wrapped, so `errors.Is(err, dane.ErrDNSSECRequired)` works |
 | `ErrDANEVerificationFailed` | There is no DANE-TA record, the serving chain was rejected, or no bundle certificate matches a DANE-TA record |
-| `ErrFetchFailed` | The HTTP request failed, the status was not 200, the body was empty or over 1 MiB, or it held no valid certificate |
+| `ErrFetchFailed` | `ServerURL` is not `https://` or names no host, which is checked before the TLSA lookup. The HTTP request failed, the status was not 200, the body was empty or over 1 MiB, or it held no valid certificate |
 
 ## Testing with Mock DNS
 
