@@ -351,9 +351,17 @@ func (tr *signedTree) change(f func()) {
 
 // validator returns a validator that holds the test root's key.
 func (tr *signedTree) validator() *Resolver {
-	w := tr.net.walker("127.0.0.2")
-	w.queryTimeout, w.lookupTime = 2*time.Second, 20*time.Second
-	v := newValidator(w.roots, []*dns.DNSKEY{tr.rootKey.dnskey})
-	v.walker = w
+	return tr.resolver(testRoot("127.0.0.2", tr.rootKey.dnskey))
+}
+
+// resolver returns a resolver that starts at anchors, on the tree's port.
+func (tr *signedTree) resolver(anchors *AnchorSet, policies ...Policy) *Resolver {
+	tr.net.t.Helper()
+	v, err := New(anchors, policies...)
+	if err != nil {
+		tr.net.t.Fatalf("New: %v", err)
+	}
+	v.walker.port = uint16(tr.net.port)
+	v.walker.queryTimeout, v.walker.lookupTime = 2*time.Second, 20*time.Second
 	return v
 }

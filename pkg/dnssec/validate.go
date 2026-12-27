@@ -18,7 +18,7 @@ import (
 // indeterminate, so a result never filled in reads as no answer.
 type Status int
 
-// The five results.
+// The five results a caller tells apart. DANE accepts only Secure.
 const (
 	// Indeterminate: the lookup ended without an answer that could
 	// be checked, by a timeout, a server failure or a limit.
@@ -50,7 +50,8 @@ func (s Status) String() string {
 	return "indeterminate"
 }
 
-// Result is what one validated lookup found.
+// Result is what one validated lookup found: the status a caller decides on, and
+// the records only when it may read them.
 type Result struct {
 	Status Status
 	// Name is the Name that answered: the Name asked, or the target of the
@@ -65,19 +66,40 @@ type Result struct {
 }
 
 // Resolver is the validating resolver: the walk, and the check of every
-// signature from a trusted key down to the answer.
+// signature from a trusted key down to the answer. It is what a caller asks
+// for every DNS answer that decides trust. It is safe for concurrent use.
 type Resolver struct {
 	walker *walker
-	// anchors are the trusted keys of the zone the walk starts at.
-	anchors []*dns.DNSKEY
+	// policies are the algorithms required of the answers for a name.
+	policies policies
 	// now is the time signatures are checked at.
 	now func() time.Time
 }
 
-// newValidator returns a validator that starts at roots, the servers of the
-// zone whose trusted keys are anchors.
-func newValidator(roots []nameServer, anchors []*dns.DNSKEY) *Resolver {
-	return &Resolver{walker: newWalker(roots), anchors: anchors, now: time.Now}
+// New returns a Resolver that starts at anchors and holds the answers for each
+// name to its policy, if any. It returns an *AnchorError for an empty set and
+// a *PolicyError for a policy it cannot apply.
+func New(anchors *AnchorSet, policies ...Policy) (*Resolver, error) {
+	p, err := newPolicies(policies)
+	if err != nil {
+		return nil, err
+	}
+	r := &Resolver{walker: newWalker(nil), policies: p, now: time.Now}
+	if err := r.SetAnchors(anchors); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// SetAnchors replaces the resolver's anchors, for a caller whose keys change
+// while it runs. A lookup that is running keeps the set it started with. An
+// empty set is an *AnchorError and leaves the old one in place.
+func (v *Resolver) SetAnchors(anchors *AnchorSet) error {
+	if anchors == nil || anchors.byName["."] == nil {
+		return &AnchorError{Err: errors.New("the set is empty")}
+	}
+	v.walker.anchors.Store(anchors)
+	return nil
 }
 
 // checks is what every check of a signature in one lookup shares.
@@ -86,6 +108,9 @@ type checks struct {
 	st *lookupState
 	// at is the time signatures are checked at.
 	at time.Time
+	// required are the algorithms that must each sign a record set; when
+	// empty one valid signature is enough.
+	required []string
 }
 
 // validation is one lookup being validated: the work it has spent and what
@@ -94,6 +119,8 @@ type validation struct {
 	*Resolver
 	checks
 	zones map[string]zoneTrust
+	// asked are the algorithms the policy of the name asked requires.
+	asked []string
 	// insecure is true once a link of the lookup was found insecure.
 	insecure bool
 }
@@ -106,10 +133,10 @@ type zoneTrust struct {
 
 func (z zoneTrust) secure() bool { return len(z.keys) > 0 }
 
-// lookup resolves qname and qtype and validates the answer. The error is
+// Lookup resolves qname and qtype and validates the answer. The error is
 // only for a question that cannot be asked; every other outcome is in the
 // result.
-func (v *Resolver) lookup(ctx context.Context, qname string, qtype uint16) (*Result, error) {
+func (v *Resolver) Lookup(ctx context.Context, qname string, qtype uint16) (*Result, error) {
 	if _, ok := dns.IsDomainName(qname); !ok || qname == "" {
 		return nil, fmt.Errorf("dnssec: %q is not a domain name", qname)
 	}
@@ -120,7 +147,7 @@ func (v *Resolver) lookup(ctx context.Context, qname string, qtype uint16) (*Res
 	ctx, cancel := context.WithTimeoutCause(ctx, v.walker.lookupTime, &LimitError{Limit: limitTime})
 	defer cancel()
 
-	s := &validation{Resolver: v, checks: checks{st: &lookupState{}, at: v.now()}, zones: map[string]zoneTrust{}}
+	s := &validation{Resolver: v, checks: checks{st: &lookupState{anchors: v.walker.anchors.Load()}, at: v.now()}, zones: map[string]zoneTrust{}, asked: v.policies.required(qname)}
 	res, err := v.walker.resolve(ctx, s.st, qname, qtype, func(res *walkResult, cname *dns.CNAME) error {
 		return s.link(ctx, res, cname)
 	})
@@ -156,11 +183,19 @@ func dataType(t uint16) bool {
 // answered, then its answer, which is a CNAME record to follow when cname is
 // not nil. It marks the lookup insecure when the zone or the answer is.
 func (s *validation) link(ctx context.Context, res *walkResult, cname *dns.CNAME) error {
-	trust, err := s.chain(ctx, res.cuts)
+	trust, err := s.chain(ctx, res.trust, res.cuts)
 	if err != nil {
 		return err
 	}
+	// The policy of the name asked holds for every record on the way to the
+	// answer, and so does the policy of the name each is at.
+	c := s.checks
+	c.required = slices.Concat(s.asked, s.policies.required(res.name))
+	unsigned := bogusf("the policy for %s requires signatures, and the answer is insecure", res.name)
 	if !trust.secure() {
+		if len(c.required) > 0 {
+			return unsigned
+		}
 		s.insecure = true
 		return nil
 	}
@@ -168,22 +203,25 @@ func (s *validation) link(ctx context.Context, res *walkResult, cname *dns.CNAME
 	var optOut bool
 	switch {
 	case cname != nil:
-		optOut, err = s.redirection(res.msg, zone, trust.keys, cname)
+		optOut, err = c.redirection(res.msg, zone, trust.keys, cname)
 	case len(res.answer) > 0 && res.qtype == dns.TypeCNAME:
 		// Any of them may be made from a DNAME record, so each is checked.
 		for _, rr := range res.answer {
-			if c, ok := rr.(*dns.CNAME); ok && err == nil {
-				optOut, err = s.redirection(res.msg, zone, trust.keys, c)
+			if r, ok := rr.(*dns.CNAME); ok && err == nil {
+				optOut, err = c.redirection(res.msg, zone, trust.keys, r)
 			}
 		}
 	case len(res.answer) > 0:
-		optOut, err = s.positive(res.msg, zone, trust.keys, res.answer)
+		optOut, err = c.positive(res.msg, zone, trust.keys, res.answer)
 	case res.rcode == dns.RcodeNameError:
-		optOut, err = newDenial(res.msg, zone, trust.keys, s.checks).nameError(res.name)
+		optOut, err = newDenial(res.msg, zone, trust.keys, c).nameError(res.name)
 	default:
-		optOut, err = newDenial(res.msg, zone, trust.keys, s.checks).noData(res.name, res.qtype)
+		optOut, err = newDenial(res.msg, zone, trust.keys, c).noData(res.name, res.qtype)
 	}
 	if optOut {
+		if err == nil && len(c.required) > 0 {
+			return unsigned
+		}
 		s.insecure = true
 	}
 	return err
@@ -234,17 +272,23 @@ func (c checks) redirection(msg *dns.Msg, zone string, keys []*dns.DNSKEY, cname
 	return c.positive(msg, zone, keys, recordsAt(msg, name, dns.TypeCNAME))
 }
 
-// chain validates the keys of each zone of cuts, from the trusted keys down,
-// and returns what holds for the last. Below an insecure zone every zone is
+// chain validates the keys of each zone of cuts, from the zone of anchor down,
+// and returns what holds for the last. The zones above the anchor's are not
+// asked for a key. Below an insecure zone every zone is
 // insecure.
-func (s *validation) chain(ctx context.Context, cuts []zoneCut) (zoneTrust, error) {
+func (s *validation) chain(ctx context.Context, anchor *anchor, cuts []zoneCut) (zoneTrust, error) {
+	from := slices.IndexFunc(cuts, func(c zoneCut) bool { return c.zone == anchor.zone })
+	if from < 0 {
+		return zoneTrust{}, bogusf("a key is named for zone %s, and no server serves that zone", anchor.zone)
+	}
+	cuts = cuts[from:]
 	var trust zoneTrust
 	for i, cut := range cuts {
 		known, ok := s.zones[cut.zone]
 		if !ok {
 			var err error
 			if i == 0 {
-				known, err = s.trusted(ctx, cut)
+				known, err = s.trusted(ctx, anchor, cut)
 			} else {
 				known, err = s.delegated(ctx, cuts[i-1], trust.keys, cut)
 			}
@@ -262,18 +306,11 @@ func (s *validation) chain(ctx context.Context, cuts []zoneCut) (zoneTrust, erro
 
 // trusted validates the keys of the zone the chain starts at: its key set is
 // signed by a trusted key.
-func (s *validation) trusted(ctx context.Context, cut zoneCut) (zoneTrust, error) {
-	var anchors []*dns.DNSKEY
-	for _, a := range s.anchors {
-		if ownerIs(a, cut.zone) {
-			anchors = append(anchors, a)
-		}
-	}
-	if len(anchors) == 0 {
+func (s *validation) trusted(ctx context.Context, anchor *anchor, cut zoneCut) (zoneTrust, error) {
+	if len(anchor.keys) == 0 {
 		return zoneTrust{}, fmt.Errorf("no trusted key for zone %s", cut.zone)
 	}
-	anchors = slices.DeleteFunc(anchors, func(a *dns.DNSKEY) bool { return !keyChecked(a) })
-	if len(anchors) == 0 {
+	if !anchor.checkable() {
 		return zoneTrust{}, nil
 	}
 	set, msg, err := s.keySet(ctx, cut)
@@ -282,9 +319,7 @@ func (s *validation) trusted(ctx context.Context, cut zoneCut) (zoneTrust, error
 	}
 	var entry []*dns.DNSKEY
 	for _, k := range set {
-		if slices.ContainsFunc(anchors, func(a *dns.DNSKEY) bool {
-			return a.Algorithm == k.Algorithm && a.PublicKey == k.PublicKey
-		}) {
+		if anchor.signs(k) {
 			entry = append(entry, k)
 		}
 	}
@@ -401,11 +436,15 @@ func (s *validation) signedKeys(zone string, set, entry []*dns.DNSKEY, msg *dns.
 }
 
 // verifySet checks that one of keys, the keys of zone, signs rrset with a
-// signature in from, and returns that signature. The failure is bogus and
-// says why each signature failed; a limit reached is that limit, not bogus.
+// signature in from, and returns that signature. When algorithms are required
+// each of them must sign it, and no other signature counts. The failure is
+// bogus and says why each signature failed; a limit reached is that limit, not
+// bogus.
 func (c checks) verifySet(rrset, from []dns.RR, keys []*dns.DNSKEY, zone string) (*dns.RRSIG, error) {
 	h := rrset[0].Header()
 	owner := dns.CanonicalName(h.Name)
+	missing := slices.Clone(c.required)
+	var valid *dns.RRSIG
 	var failed error
 	for _, rr := range from {
 		sig, ok := rr.(*dns.RRSIG)
@@ -417,15 +456,30 @@ func (c checks) verifySet(rrset, from []dns.RR, keys []*dns.DNSKEY, zone string)
 			if k.Algorithm != sig.Algorithm || k.KeyTag() != sig.KeyTag {
 				continue
 			}
+			name := algorithmName(k)
+			if len(c.required) > 0 && !slices.Contains(missing, name) {
+				continue
+			}
 			if err := c.st.spendSignature(); err != nil {
 				return nil, err
 			}
 			err := verifyRRSIG(sig, k, rrset, c.at)
-			if err == nil {
-				return sig, nil
+			if err == nil && valid != nil && valid.Labels != sig.Labels {
+				err = fmt.Errorf("the signatures by tags %d and %d are over different owners", valid.KeyTag, sig.KeyTag)
 			}
-			failed = errors.Join(failed, err)
+			if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+			valid = sig
+			missing = slices.DeleteFunc(missing, func(m string) bool { return m == name })
+			if len(missing) == 0 {
+				return valid, nil
+			}
 		}
+	}
+	if len(missing) > 0 {
+		failed = errors.Join(fmt.Errorf("no valid signature of the required %s", strings.Join(missing, ", ")), failed)
 	}
 	if failed == nil {
 		failed = errors.New("no signature by a key of the zone")

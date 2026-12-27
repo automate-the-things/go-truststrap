@@ -46,6 +46,9 @@ type sigAlgorithm struct {
 	// fipsOnly is false for an algorithm the FIPS module lacks: a strict
 	// FIPS build does not check it, so it reads as absent.
 	fipsOnly bool
+	// key reports why a public key, without any object identifier prefix,
+	// is not one of the algorithm.
+	key func(key []byte) error
 	// verify checks sig over data under key, the key and the signature
 	// without any object identifier prefix.
 	verify func(key, data, sig []byte) error
@@ -56,16 +59,16 @@ type sigAlgorithm struct {
 // 17 and 23 among them, is never checked: a signature under it never
 // validates and a zone signed only with it reads insecure.
 var sigAlgorithms = []sigAlgorithm{
-	{name: "RSA-SHA256", number: dns.RSASHA256, fipsOnly: true, verify: verifyRSA(crypto.SHA256)},
-	{name: "RSA-SHA512", number: dns.RSASHA512, fipsOnly: true, verify: verifyRSA(crypto.SHA512)},
-	{name: "ECDSA-P256", number: dns.ECDSAP256SHA256, fipsOnly: true, verify: verifyECDSA(elliptic.P256(), crypto.SHA256)},
-	{name: "ECDSA-P384", number: dns.ECDSAP384SHA384, fipsOnly: true, verify: verifyECDSA(elliptic.P384(), crypto.SHA384)},
-	{name: "Ed25519", number: dns.ED25519, fipsOnly: true, verify: verifyEd25519},
-	{name: "Ed448", number: dns.ED448, verify: verifyEd448},
-	{name: "ML-DSA-44", number: algMLDSA44, fipsOnly: true, verify: verifyMLDSA(mldsa.MLDSA44())},
-	{name: "ECDSA-P521", number: algPrivateOID, oid: oidECDSAP521, fipsOnly: true, verify: verifyECDSA(elliptic.P521(), crypto.SHA512)},
-	{name: "ML-DSA-65", number: algPrivateOID, oid: oidMLDSA65, fipsOnly: true, verify: verifyMLDSA(mldsa.MLDSA65())},
-	{name: "ML-DSA-87", number: algPrivateOID, oid: oidMLDSA87, fipsOnly: true, verify: verifyMLDSA(mldsa.MLDSA87())},
+	{name: "RSA-SHA256", number: dns.RSASHA256, fipsOnly: true, key: checkRSAKey, verify: verifyRSA(crypto.SHA256)},
+	{name: "RSA-SHA512", number: dns.RSASHA512, fipsOnly: true, key: checkRSAKey, verify: verifyRSA(crypto.SHA512)},
+	{name: "ECDSA-P256", number: dns.ECDSAP256SHA256, fipsOnly: true, key: checkECDSAKey(elliptic.P256()), verify: verifyECDSA(elliptic.P256(), crypto.SHA256)},
+	{name: "ECDSA-P384", number: dns.ECDSAP384SHA384, fipsOnly: true, key: checkECDSAKey(elliptic.P384()), verify: verifyECDSA(elliptic.P384(), crypto.SHA384)},
+	{name: "Ed25519", number: dns.ED25519, fipsOnly: true, key: checkKeySize("ed25519", ed25519.PublicKeySize), verify: verifyEd25519},
+	{name: "Ed448", number: dns.ED448, key: checkKeySize("ed448", ed448.PublicKeySize), verify: verifyEd448},
+	{name: "ML-DSA-44", number: algMLDSA44, fipsOnly: true, key: checkMLDSAKey(mldsa.MLDSA44()), verify: verifyMLDSA(mldsa.MLDSA44())},
+	{name: "ECDSA-P521", number: algPrivateOID, oid: oidECDSAP521, fipsOnly: true, key: checkECDSAKey(elliptic.P521()), verify: verifyECDSA(elliptic.P521(), crypto.SHA512)},
+	{name: "ML-DSA-65", number: algPrivateOID, oid: oidMLDSA65, fipsOnly: true, key: checkMLDSAKey(mldsa.MLDSA65()), verify: verifyMLDSA(mldsa.MLDSA65())},
+	{name: "ML-DSA-87", number: algPrivateOID, oid: oidMLDSA87, fipsOnly: true, key: checkMLDSAKey(mldsa.MLDSA87()), verify: verifyMLDSA(mldsa.MLDSA87())},
 }
 
 // The object identifiers of the algorithms checked under number 254.
@@ -117,13 +120,20 @@ func keyAlgorithm(number uint8, key []byte) (*sigAlgorithm, []byte, error) {
 
 // keyChecked reports whether the resolver checks signatures of key's
 // algorithm.
-func keyChecked(key *dns.DNSKEY) bool {
+func keyChecked(key *dns.DNSKEY) bool { return algorithmName(key) != "" }
+
+// algorithmName returns the table's name of key's algorithm, or "" when the
+// resolver does not check it.
+func algorithmName(key *dns.DNSKEY) string {
 	raw, err := keyBytes(key)
 	if err != nil {
-		return false
+		return ""
 	}
-	_, _, err = keyAlgorithm(key.Algorithm, raw)
-	return err == nil
+	a, _, err := keyAlgorithm(key.Algorithm, raw)
+	if err != nil {
+		return ""
+	}
+	return a.name
 }
 
 // numberChecked reports whether the resolver checks an algorithm of this
@@ -267,6 +277,40 @@ func verifyMLDSA(params mldsa.Parameters) func(key, data, sig []byte) error {
 		}
 		if err := mldsa.Verify(pub, data, sig, nil); err != nil {
 			return fmt.Errorf("%s signature: %w", params, err)
+		}
+		return nil
+	}
+}
+
+// checkRSAKey, checkECDSAKey, checkKeySize and checkMLDSAKey report why a key
+// is not one of their algorithm.
+func checkRSAKey(key []byte) error {
+	_, err := parseRSAKey(key)
+	return err
+}
+
+func checkECDSAKey(curve elliptic.Curve) func([]byte) error {
+	return func(key []byte) error {
+		if _, err := ecdsa.ParseUncompressedPublicKey(curve, append([]byte{4}, key...)); err != nil {
+			return fmt.Errorf("%s key: %w", curve.Params().Name, err)
+		}
+		return nil
+	}
+}
+
+func checkKeySize(name string, size int) func([]byte) error {
+	return func(key []byte) error {
+		if len(key) != size {
+			return fmt.Errorf("%s key has the wrong size", name)
+		}
+		return nil
+	}
+}
+
+func checkMLDSAKey(params mldsa.Parameters) func([]byte) error {
+	return func(key []byte) error {
+		if _, err := mldsa.NewPublicKey(params, key); err != nil {
+			return fmt.Errorf("%s key: %w", params, err)
 		}
 		return nil
 	}

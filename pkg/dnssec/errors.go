@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-// ErrIndeterminate marks a lookup that ended without an answer: a timeout, a
+// ErrIndeterminate marks, for a caller that decides whether to try again, a lookup that ended without an answer: a timeout, a
 // server failure, no server of a zone reachable, or a limit reached. It is
 // never an answer that a name or a type does not exist.
 var ErrIndeterminate = errors.New("dnssec: indeterminate")
@@ -32,10 +32,12 @@ func (e *indeterminateError) Unwrap() error { return e.err }
 // Is reports errIndeterminate as matching every indeterminateError.
 func (e *indeterminateError) Is(target error) bool { return target == ErrIndeterminate }
 
-// LimitError is a compiled-in limit a lookup reached. A lookup that reaches
+// LimitError is a compiled-in limit a lookup reached; a caller needs its type to
+// tell which. A lookup that reaches
 // one stops; the limit is named in the error, and the lookup is
 // indeterminate, never an answer.
 type LimitError struct {
+	// Limit is the limit's name.
 	Limit string
 }
 
@@ -53,7 +55,7 @@ func stopsLookup(err error) bool {
 // errLookupDone marks a query that failed because the lookup's context ended.
 var errLookupDone = errors.New("dnssec: lookup ended")
 
-// ErrBogus marks data that does not validate: a signature or a proof that is
+// ErrBogus marks, for a caller that reports a forgery or a broken zone, data that does not validate: a signature or a proof that is
 // missing or false where the chain of trust says there must be one.
 var ErrBogus = errors.New("dnssec: bogus")
 
