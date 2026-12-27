@@ -160,9 +160,9 @@ build-cli: ## Build CLI binary (CGO_ENABLED=0)
 	@$(GO_ENV) $(GO) build $(LDFLAGS) -o $(CLI_BINARY) ./cmd/truststrap
 	@printf "$(GREEN)CLI binary: $(CLI_BINARY)$(NC)\n"
 
-clean: ## Remove bin/ and coverage/ and clear the Go build and test caches
+clean: ## Remove bin/, coverage/ and dist/ and clear the Go build and test caches
 	@printf "$(CYAN)Cleaning...$(NC)\n"
-	@rm -rf $(BUILD_DIR) $(COVERAGE_DIR)
+	@rm -rf $(BUILD_DIR) $(COVERAGE_DIR) dist
 	@$(GO) clean -cache -testcache
 	@printf "$(GREEN)Clean complete$(NC)\n"
 
@@ -245,14 +245,14 @@ test-fips: ## Run build and unit tests in FIPS 140-3 only mode
 ## Coverage
 ## ============================================================================
 
-coverage: ## Require 90% coverage in dane, noiseproto, p256proto, spkipin and truststrap
+coverage: ## Run all unit tests and require 90% coverage in dane, noiseproto, p256proto, spkipin and truststrap
 	@printf "$(CYAN)Running per-package coverage analysis...$(NC)\n"
 	@mkdir -p $(COVERAGE_DIR)
-	@FAIL=0; \
+	@FAIL=0; TEST_FAIL=""; \
 	printf "%-40s %10s %8s\n" "Package" "Coverage" "Status"; \
 	printf "%-40s %10s %8s\n" "-------" "--------" "------"; \
 	for pkg in dane noiseproto p256proto spkipin truststrap; do \
-		$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... 2>/dev/null; \
+		$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/$$pkg.out -covermode=atomic ./pkg/$$pkg/... || TEST_FAIL="$$TEST_FAIL pkg/$$pkg"; \
 		COV=$$($(GO) tool cover -func=$(COVERAGE_DIR)/$$pkg.out 2>/dev/null | grep total | awk '{print $$3}' | tr -d '%'); \
 		if [ -z "$$COV" ]; then COV="0.0"; fi; \
 		INT=$$(echo "$$COV" | cut -d. -f1); \
@@ -264,13 +264,18 @@ coverage: ## Require 90% coverage in dane, noiseproto, p256proto, spkipin and tr
 		fi; \
 	done; \
 	printf "\n"; \
-	$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/coverage.out -covermode=atomic ./... 2>/dev/null; \
+	$(GO) test -count=1 -race -coverprofile=$(COVERAGE_DIR)/coverage.out -covermode=atomic ./... || TEST_FAIL="$$TEST_FAIL ./..."; \
 	TOTAL=$$($(GO) tool cover -func=$(COVERAGE_DIR)/coverage.out | grep total | awk '{print $$3}'); \
 	printf "$(CYAN)Total: %s$(NC)\n" "$$TOTAL"; \
 	$(GO) tool cover -html=$(COVERAGE_DIR)/coverage.out -o $(COVERAGE_DIR)/coverage.html; \
 	printf "$(CYAN)Report: $(COVERAGE_DIR)/coverage.html$(NC)\n"; \
 	if [ "$$FAIL" -eq 1 ]; then \
 		printf "$(RED)Coverage threshold ($(COVERAGE_THRESHOLD)%%) not met for one or more packages$(NC)\n"; \
+	fi; \
+	if [ -n "$$TEST_FAIL" ]; then \
+		printf "$(RED)Tests failed in:%s (the FAIL lines above name each package)$(NC)\n" "$$TEST_FAIL"; \
+	fi; \
+	if [ "$$FAIL" -eq 1 ] || [ -n "$$TEST_FAIL" ]; then \
 		exit 1; \
 	fi; \
 	printf "$(GREEN)All packages meet $(COVERAGE_THRESHOLD)%% coverage threshold$(NC)\n"
@@ -709,13 +714,13 @@ install-tools: install-gosec install-govulncheck install-trivy install-shellchec
 
 docker-build: ## Build Docker image and scan it with Trivy
 	@printf "$(CYAN)Building Docker image $(DOCKER_IMAGE):$(DOCKER_TAG)...$(NC)\n"
-	@docker build -t $(DOCKER_IMAGE):$(DOCKER_TAG) -t $(DOCKER_IMAGE):latest .
+	@$(DOCKER) build -t $(DOCKER_IMAGE):$(DOCKER_TAG) -t $(DOCKER_IMAGE):latest .
 	@printf "$(GREEN)Docker image built$(NC)\n"
 	@$(MAKE) --no-print-directory trivy-image
 
 docker-run: ## Run the image that docker-build made, with no arguments
 	@printf "$(CYAN)Running Docker container...$(NC)\n"
-	@docker run --rm $(DOCKER_IMAGE):$(DOCKER_TAG)
+	@$(DOCKER) run --rm $(DOCKER_IMAGE):$(DOCKER_TAG)
 	@printf "$(GREEN)Docker container exited$(NC)\n"
 
 ## ============================================================================
