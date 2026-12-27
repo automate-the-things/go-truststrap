@@ -120,7 +120,7 @@ case and refuses an unknown value, which there matches nothing.
 | Status | Meaning |
 |--------|---------|
 | 200 | The bundle |
-| 400 | A filter value is unknown |
+| 400 | The query does not parse, a filter value is unknown or empty, or a filter is given twice |
 | 404 | The path is unknown, or no certificate matches the filters |
 | 405 | The method is not `GET` or `HEAD` |
 | 500 | The provider failed, or its bundle is empty, malformed or too large. The cause is in the server's log only. |

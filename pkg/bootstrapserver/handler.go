@@ -50,9 +50,9 @@ type HandlerConfig struct {
 
 // NewHandler returns the server's one HTTP handler. It answers GET on the
 // bundle path with the bundle as PEM. The query parameters store_type and
-// algorithm select certificates, ignoring case. An unknown or empty
-// value and a filter given twice are answered with 400, and a filter that
-// matches nothing with 404.
+// algorithm select certificates, ignoring case. A query that does not parse, an
+// unknown or empty value and a filter given twice are answered with 400, and a
+// filter that matches nothing with 404.
 //
 // Every error is a status and a line of text, never a bundle cut short. The
 // handler does not authenticate the client: that is the TLS configuration's
@@ -141,7 +141,11 @@ var (
 // must not widen or empty the answer, so everything but one known value per
 // filter is an error, whose text is for the client.
 func parseFilters(rawQuery string) (*truststrap.CABundleRequest, error) {
-	query, _ := url.ParseQuery(rawQuery)
+	// URL.Query would leave out a pair that does not parse.
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, errors.New("malformed query")
+	}
 	storeType, err := filterValue(query[queryStoreType], "store type", storeTypes)
 	if err != nil {
 		return nil, err
