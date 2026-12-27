@@ -48,6 +48,9 @@
 - **HTTPS only** (#137). A fetch by any network method fails with
   `spkipin.ErrInsecureURL`, before anything is sent, if the server URL is not
   `https`. `spkipin.NewHTTPSClient` gives your own fetches the same rule.
+- **A fetch that ends closes the connection it was making** (#137), whether the
+  server stalls in the handshake or a proxy does. The connect and the handshake
+  have a limit in every network method.
 - **No fetch follows a redirect** (#137). It fails with `spkipin.ErrRedirect` in Go
   and a `RedirectRefusedException` in Kotlin, and nothing is sent to the
   destination: configure the URL of the server that has the bundle.

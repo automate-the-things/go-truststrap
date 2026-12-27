@@ -4,10 +4,12 @@
 package spkipin
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -125,4 +127,52 @@ func TestNewHTTPSClient_ClosesTheBodyItRefuses(t *testing.T) {
 	require.ErrorIs(t, err, ErrInsecureURL)
 	require.True(t, body.closed)
 	require.Zero(t, requests.Load())
+}
+
+// A request that ends takes its connection with it, wherever the other side
+// stopped answering, although the client's own limits are far away.
+func TestNewHTTPSClient_EndsAConnectionInProgress(t *testing.T) {
+	for name, proxied := range map[string]bool{"stalled handshake": false, "stalled proxy": true} {
+		t.Run(name, func(t *testing.T) {
+			peer := newStalledPeer(t)
+			transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
+			if proxied {
+				proxy, err := url.Parse(strings.Replace(peer.url, "https", "http", 1))
+				require.NoError(t, err)
+				transport.Proxy = http.ProxyURL(proxy)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, peer.url, nil)
+			require.NoError(t, err)
+
+			_, err = NewHTTPSClient(transport, time.Hour).Do(req) //nolint:bodyclose // there is no response
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			peer.requireClosed(t)
+			requireNoGoroutine(t, "net/http.(*Transport)", "net/http.(*persistConn)")
+		})
+	}
+}
+
+// The handshake limit holds without help from the request or its context.
+func TestNewHTTPSClient_LimitsTheHandshake(t *testing.T) {
+	peer := newStalledPeer(t)
+	transport := &http.Transport{TLSHandshakeTimeout: 100 * time.Millisecond}
+	_, err := NewHTTPSClient(transport, 0).Get(peer.url) //nolint:bodyclose // there is no response
+	require.ErrorContains(t, err, "TLS handshake timeout")
+	peer.requireClosed(t)
+
+	for name, tc := range map[string]struct {
+		timeout, want time.Duration
+	}{
+		"the timeout of the request": {time.Minute, time.Minute},
+		"no timeout":                 {0, DefaultConnectTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := &http.Transport{}
+			NewHTTPSClient(transport, tc.timeout)
+			require.Equal(t, tc.want, transport.TLSHandshakeTimeout)
+			require.NotNil(t, transport.DialContext, "the connect has no limit")
+		})
+	}
 }

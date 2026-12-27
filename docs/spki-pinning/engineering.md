@@ -147,7 +147,9 @@ conn, err := dialer.DialContext(ctx, "tcp", "kms.example.com:8443")
 
 A server that has the pinned key but does not ask for the client's certificate runs the one-sided form. The dialer refuses it with `ErrClientCertificateNotRequested` and closes the connection. A `*tls.Config` cannot make this check, so the dialer performs the handshake itself: `DialContext` opens the connection, and `Handshake` runs over one you have.
 
-`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request that is not for an `https://` URL, and every redirect. For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead. `http.Transport` does not end a dial with the request that asked for it, so bound the dial's context and wait for it before you release the private key. `spkipin.Client` does both.
+`NewHTTPSClient(&http.Transport{TLSClientConfig: config}, timeout)` gives an HTTP client that refuses every request that is not for an `https://` URL, and every redirect. It limits the connect and the handshake to `timeout` each, or to 10 seconds if `timeout` is zero, unless the transport sets its own `DialContext` or `TLSHandshakeTimeout`. A request that fails or is cancelled ends the connection that was being made for it.
+
+For the two-sided form, give the transport `DialTLSContext: dialer.DialContext` instead. Those two limits do not apply to it, so bound the dial's context yourself. A cancelled dial can still be signing when the request returns, so wait for it before you release the private key. `spkipin.Client` does both.
 
 `groups` and `MutualConfig.KeyExchangeGroups` limit the key-exchange groups. Empty means the standard library's default.
 

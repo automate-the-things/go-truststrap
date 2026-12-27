@@ -45,7 +45,7 @@ At least one method in the order must have its flags:
 - `--client-cert` and `--client-key` are for `spki`. If `spki` is not configured or not in the order, the command fails instead of ignoring them.
 - Unknown names in `--method-order` are ignored silently, and names are case-sensitive. If no name matches a configured method, the command fails.
 - Without `--server-url`, DANE fetches from `https://<dane-hostname>:<dane-port>`.
-- The SPKI request also has a fixed 10-second limit, so a longer `--per-method-timeout` does not extend it.
+- The SPKI request also has a fixed 10-second limit, so a longer `--per-method-timeout` does not extend it. For DANE and direct, the connect and the TLS handshake have a limit of 10 seconds each.
 
 ### Output
 

@@ -4,6 +4,7 @@
 package spkipin
 
 import (
+	"net"
 	"net/http"
 	"time"
 )
@@ -15,8 +16,24 @@ import (
 // redirect.
 //
 // transport carries the connection settings of the method, its TLS
-// configuration above all. A timeout of zero means no timeout.
+// configuration above all. The client takes it over and completes it: the
+// connect and the handshake each get the limit timeout, unless transport has one
+// or a dialer of its own. A timeout of zero means no timeout for the request, and
+// DefaultConnectTimeout for the connect and the handshake.
+//
+// A request that fails, a cancelled one included, also ends the connections that
+// are still being made for it.
 func NewHTTPSClient(transport *http.Transport, timeout time.Duration) *http.Client {
+	limit := timeout
+	if limit <= 0 {
+		limit = DefaultConnectTimeout
+	}
+	if transport.DialContext == nil {
+		transport.DialContext = (&net.Dialer{Timeout: limit}).DialContext
+	}
+	if transport.TLSHandshakeTimeout == 0 {
+		transport.TLSHandshakeTimeout = limit
+	}
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     httpsOnlyTransport{Transport: transport},
@@ -41,5 +58,11 @@ func (t httpsOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		}
 		return nil, ErrInsecureURL
 	}
-	return t.Transport.RoundTrip(req)
+	resp, err := t.Transport.RoundTrip(req)
+	if err != nil {
+		// http.Transport goes on with the dial of a request that has ended, for
+		// the use of a later one. This cancels the dials nobody waits for.
+		t.CloseIdleConnections()
+	}
+	return resp, err
 }
