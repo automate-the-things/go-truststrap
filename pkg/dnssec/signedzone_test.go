@@ -4,6 +4,7 @@
 package dnssec
 
 import (
+	"crypto/fips140"
 	"net"
 	"slices"
 	"strings"
@@ -45,7 +46,7 @@ func newSignedZone(t *testing.T, origin string, keys []*testKey, records ...stri
 // delegate adds a DS record of digest type digest for each of keys at child.
 func (z *signedZone) delegate(child string, digest uint8, keys ...*testKey) {
 	for _, k := range keys {
-		ds := k.dnskey.ToDS(digest)
+		ds := toDS(k.dnskey, digest)
 		ds.Hdr = dns.RR_Header{Name: child, Rrtype: dns.TypeDS, Class: dns.ClassINET, Ttl: 3600}
 		z.rrs = append(z.rrs, ds)
 	}
@@ -116,6 +117,21 @@ func (z *signedZone) owners() map[string][]uint16 {
 
 const testSalt = "AABB"
 
+// hashName hashes name for an NSEC3 record, as a zone's signer does. The
+// signer is not the resolver, so it hashes with SHA-1 in a strict FIPS build
+// too; the resolver's own code stays under the build's enforcement.
+func hashName(name string) (h string) {
+	fips140.WithoutEnforcement(func() { h = dns.HashName(name, dns.SHA1, 2, testSalt) })
+	return h
+}
+
+// toDS returns the DS record of digest type digest a delegating zone holds
+// for key, SHA-1 in a strict FIPS build too, as hashName does.
+func toDS(key *dns.DNSKEY, digest uint8) (ds *dns.DS) {
+	fips140.WithoutEnforcement(func() { ds = key.ToDS(digest) })
+	return ds
+}
+
 // denialAt returns the signed denial record at name, or the one that covers
 // it.
 func (z *signedZone) denialAt(name string) []dns.RR {
@@ -123,7 +139,7 @@ func (z *signedZone) denialAt(name string) []dns.RR {
 	key := func(n string) string { return n }
 	order := compareNames
 	if z.hashed {
-		key = func(n string) string { return dns.HashName(n, dns.SHA1, 2, testSalt) }
+		key = func(n string) string { return hashName(n) }
 		order = strings.Compare
 	}
 	byKey := map[string][]uint16{}

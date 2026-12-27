@@ -4,6 +4,7 @@
 package dnssec
 
 import (
+	"crypto/fips140"
 	"errors"
 	"strings"
 	"testing"
@@ -139,7 +140,10 @@ func TestNSEC3Proofs(t *testing.T) {
 		for _, n := range tc.from {
 			d.nsec3 = append(d.nsec3, z.denialAt(n)[0].(*dns.NSEC3))
 		}
-		err := tc.prove(d, tc.name)
+		// A strict FIPS build proves nothing with NSEC3
+		// (TestValidatorStrictFIPS), so the proofs run outside it.
+		var err error
+		fips140.WithoutEnforcement(func() { err = tc.prove(d, tc.name) })
 		switch {
 		case tc.why == "" && err != nil:
 			t.Errorf("%s: %v, want proven", tc.what, err)

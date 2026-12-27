@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/fips140"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -31,7 +32,7 @@ func algByName(t testing.TB, name string) *sigAlgorithm {
 	return nil
 }
 
-// TestSigAlgorithmsTable pins the table to the plan's numbers: every checked
+// TestSigAlgorithmsTable pins the table to the numbers of docs/SPEC.md: every checked
 // algorithm, and number 254 only with an object identifier.
 func TestSigAlgorithmsTable(t *testing.T) {
 	want := map[string]uint8{
@@ -63,6 +64,12 @@ func TestVerifyRRSIGEveryCheckedAlgorithm(t *testing.T) {
 			k := newTestKey(t, "Example.", a)
 			rrset := testRRs(t, "WWW.example. 300 IN A 192.0.2.2", "www.example. 300 IN A 192.0.2.1")
 			sig := k.signRRset(t, rrset, now)
+			if !a.fipsOnly && strictFIPS() {
+				if err := verifyRRSIG(sig, k.dnskey, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
+					t.Fatalf("under a strict FIPS build: got %v, want an unchecked algorithm", err)
+				}
+				return
+			}
 			if err := verifyRRSIG(sig, k.dnskey, rrset, now); err != nil {
 				t.Fatalf("a good signature: %v", err)
 			}
@@ -255,12 +262,15 @@ func TestUncheckedAlgorithmsNeverValidate(t *testing.T) {
 		Inception: uint32(now.Add(-time.Hour).Unix()), Expiration: uint32(now.Add(time.Hour).Unix()),
 		KeyTag: key.KeyTag(), SignerName: "example.", Algorithm: dns.RSASHA1,
 	}
-	if err := sig.Sign(k, rrset); err != nil {
-		t.Fatal(err)
-	}
-	if err := sig.Verify(key, rrset); err != nil {
-		t.Fatalf("miekg does not check the number-5 signature, so the test proves nothing: %v", err)
-	}
+	// A strict FIPS build signs nothing with SHA-1; the zone's signer does.
+	fips140.WithoutEnforcement(func() {
+		if err := sig.Sign(k, rrset); err != nil {
+			t.Fatal(err)
+		}
+		if err := sig.Verify(key, rrset); err != nil {
+			t.Fatalf("miekg does not check the number-5 signature, so the test proves nothing: %v", err)
+		}
+	})
 	if err := verifyRRSIG(sig, key, rrset, now); !errors.Is(err, errUncheckedAlgorithm) {
 		t.Fatalf("a number-5 signature: got %v, want an unchecked algorithm", err)
 	}
@@ -284,6 +294,48 @@ func TestStrictFIPSDoesNotCheckEd448(t *testing.T) {
 	}
 	if err := verifyRRSIG(sig25519, ed25519Key.dnskey, rrset, now); err != nil {
 		t.Errorf("Ed25519 under a strict FIPS build: %v", err)
+	}
+}
+
+// TestMalformedKeysNeverVerify refuses keys whose bytes are not a key of
+// their algorithm, and RSA keys of a size the resolver does not check.
+func TestMalformedKeysNeverVerify(t *testing.T) {
+	rsaKey := func(exp []byte, bits int) []byte {
+		mod := make([]byte, bits/8)
+		mod[0], mod[len(mod)-1] = 0x80, 1
+		return append(append([]byte{byte(len(exp))}, exp...), mod...)
+	}
+	e := []byte{1, 0, 1}
+	for _, bits := range []int{minRSABits, maxRSABits} {
+		if _, err := parseRSAKey(rsaKey(e, bits)); err != nil {
+			t.Errorf("an RSA key of %d bits: %v", bits, err)
+		}
+	}
+	long := append([]byte{0, 0, 3}, rsaKey(e, 2048)[1:]...)
+	if k, err := parseRSAKey(long); err != nil || k.E != 65537 {
+		t.Errorf("an RSA key with a three-byte exponent length: %v, %v", k, err)
+	}
+	for what, key := range map[string][]byte{
+		"empty":                    {},
+		"a cut exponent length":    {0, 1},
+		"no exponent":              append([]byte{0, 0, 0}, e...),
+		"an exponent of 5 bytes":   rsaKey([]byte{1, 0, 0, 0, 1}, 2048),
+		"no modulus":               append([]byte{3}, e...),
+		"a leading zero":           rsaKey([]byte{0, 3}, 2048),
+		"a modulus below the size": rsaKey(e, minRSABits-8),
+		"a modulus above the size": rsaKey(e, maxRSABits+8),
+	} {
+		if _, err := parseRSAKey(key); err == nil {
+			t.Errorf("an RSA key with %s was read", what)
+		}
+	}
+	for i := range sigAlgorithms {
+		a := &sigAlgorithms[i]
+		for _, n := range []int{0, 1, 64, 96, 132} {
+			if err := a.verify(make([]byte, n), []byte("data"), make([]byte, n)); err == nil {
+				t.Errorf("%s: a key of %d zero bytes verified", a.name, n)
+			}
+		}
 	}
 }
 
@@ -336,7 +388,7 @@ func TestDSMatches(t *testing.T) {
 			t.Errorf("digest type %d: the key's own DS record does not match", dt)
 		}
 	}
-	if ds := k.dnskey.ToDS(dns.SHA1); dsMatches(ds, k.dnskey) {
+	if ds := toDS(k.dnskey, dns.SHA1); dsMatches(ds, k.dnskey) {
 		t.Error("a SHA-1 DS record is followed")
 	}
 	ds := k.dnskey.ToDS(dns.SHA256)

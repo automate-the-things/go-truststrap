@@ -5,6 +5,7 @@ package dnssec
 
 import (
 	"context"
+	"crypto/fips140"
 	"encoding/asn1"
 	"errors"
 	"strings"
@@ -38,7 +39,19 @@ func wantStatus(t *testing.T, v *validator, name string, qtype uint16, want stat
 	return res
 }
 
-// The five results but indeterminate, in every checked algorithm.
+// hashedDenial is the result of a denial NSEC3 records prove: a secure
+// denial, and indeterminate under a strict FIPS build, which cannot hash with
+// SHA-1.
+func hashedDenial() status {
+	if strictFIPS() {
+		return statusIndeterminate
+	}
+	return statusSecureDenial
+}
+
+// The five results but indeterminate, in every checked algorithm. Under a
+// strict FIPS build a denial by NSEC3 is indeterminate, and Ed448 is not
+// checked, so a tree signed with it is insecure throughout.
 func TestValidatorEveryCheckedAlgorithm(t *testing.T) {
 	for i := range sigAlgorithms {
 		t.Run(sigAlgorithms[i].name, func(t *testing.T) {
@@ -56,10 +69,13 @@ func TestValidatorEveryCheckedAlgorithm(t *testing.T) {
 				{"missing.unsigned.", dns.TypeA, statusInsecure},
 				{"www.bogus.", dns.TypeA, statusBogus},
 				{"missing.signed.", dns.TypeA, statusSecureDenial},
-				{"missing.hashed.", dns.TypeA, statusSecureDenial},
+				{"missing.hashed.", dns.TypeA, hashedDenial()},
 				{"www.signed.", dns.TypeAAAA, statusSecureDenial},
-				{"www.hashed.", dns.TypeAAAA, statusSecureDenial},
+				{"www.hashed.", dns.TypeAAAA, hashedDenial()},
 			} {
+				if !sigAlgorithms[i].fipsOnly && strictFIPS() {
+					tc.want = statusInsecure
+				}
 				wantStatus(t, v, tc.name, tc.qtype, tc.want)
 			}
 		})
@@ -98,8 +114,11 @@ func TestValidatorAnswerShapes(t *testing.T) {
 		{"", dns.TypeDNSKEY, statusSecure, statusSecure, statusSecure},
 	} {
 		wantStatus(t, v, tc.name+"signed.", tc.qtype, tc.nsec)
-		wantStatus(t, v, tc.name+"hashed.", tc.qtype, tc.nsec3)
-		wantStatus(t, v, tc.name+"optout.", tc.qtype, tc.nsec3Opts)
+		// What a strict FIPS build makes of NSEC3 is TestValidatorStrictFIPS.
+		fips140.WithoutEnforcement(func() {
+			wantStatus(t, v, tc.name+"hashed.", tc.qtype, tc.nsec3)
+			wantStatus(t, v, tc.name+"optout.", tc.qtype, tc.nsec3Opts)
+		})
 	}
 	if res := wantStatus(t, v, "alias.signed.", dns.TypeA, statusSecure); res.name != "www.signed." {
 		t.Fatalf("the name that answered is %s, want www.signed.", res.name)
@@ -123,7 +142,7 @@ func TestValidatorRedirectionTakesTheWeakestZone(t *testing.T) {
 	wantStatus(t, v, "plain.links.signed.", dns.TypeA, statusInsecure)
 	wantStatus(t, v, "back.unsigned.", dns.TypeA, statusInsecure)
 	wantStatus(t, v, "bogus.links.signed.", dns.TypeA, statusBogus)
-	wantStatus(t, v, "missing.links.signed.", dns.TypeA, statusSecureDenial)
+	wantStatus(t, v, "missing.links.signed.", dns.TypeA, hashedDenial())
 	wantStatus(t, v, "far.links.signed.", dns.TypeA, statusSecure)
 	wantStatus(t, v, "plain.links.signed.", dns.TypeCNAME, statusSecure)
 }
@@ -138,10 +157,10 @@ func TestValidatorStrictFIPS(t *testing.T) {
 	key := newTestKey(t, "ed448.", algByName(t, "Ed448"))
 	addZone(t, tr, "ed448.", dns.SHA256, key)
 	v := tr.validator()
-	wantStatus(t, v, "www.ed448.", dns.TypeA, statusSecure)
+	fips140.WithoutEnforcement(func() { wantStatus(t, v, "www.ed448.", dns.TypeA, statusSecure) })
 
-	// The servers of this test hash with SHA-1 themselves, so the build is
-	// not strict; only the resolver's own check of it is.
+	// In an ordinary build only the resolver's own check is strict; under
+	// make test-fips the build is too, and only the servers hash with SHA-1.
 	strictFIPS = func() bool { return true }
 	for _, name := range []string{"missing.hashed.", "www.plain.hashed.", "x.wild.hashed.", "missing.optout."} {
 		if res := wantStatus(t, v, name, dns.TypeA, statusIndeterminate); !errors.Is(res.err, errNSEC3Strict) ||
@@ -343,7 +362,15 @@ func TestValidatorBogus(t *testing.T) {
 				z = tr.zones[tc.zone]
 			}
 			tr.change(func() { tc.change(t, tr, z) })
-			if res := wantStatus(t, tr.validator(), tc.name, tc.qtype, statusBogus); !errors.Is(res.err, errBogus) {
+			var res *result
+			look := func() { res = wantStatus(t, tr.validator(), tc.name, tc.qtype, statusBogus) }
+			if z.hashed {
+				// A strict FIPS build reads no NSEC3 proof, false or not.
+				fips140.WithoutEnforcement(look)
+			} else {
+				look()
+			}
+			if !errors.Is(res.err, errBogus) {
 				t.Fatalf("error %v is not bogus", res.err)
 			} else if !strings.Contains(res.err.Error(), tc.why) {
 				t.Fatalf("error %v, want %q", res.err, tc.why)
@@ -389,6 +416,56 @@ func TestValidatorServerFailureIsIndeterminate(t *testing.T) {
 	v := tr.validator()
 	v.walker = n.walker("127.0.0.2")
 	wantStatus(t, v, "www.signed.", dns.TypeA, statusIndeterminate)
+}
+
+// The AD flag is a server's word, and no result rests on it: with the flag
+// set on every answer each result is the one without it.
+func TestValidatorIgnoresADFlag(t *testing.T) {
+	tr := newSignedTree(t, algByName(t, "Ed25519"))
+	v := tr.validator()
+	flagged := map[string]bool{}
+	setAD := func(z *signedZone) {
+		edit := z.edit
+		z.edit = func(q dns.Question, m *dns.Msg) {
+			if edit != nil {
+				edit(q, m)
+			}
+			m.AuthenticatedData = true
+			flagged[q.Name+dns.TypeToString[q.Qtype]] = true
+		}
+	}
+	cases := []struct {
+		name string
+		want status
+	}{
+		{"www.bogus.", statusBogus},
+		{"www.unsigned.", statusInsecure},
+		{"missing.unsigned.", statusInsecure},
+		{"www.plain.signed.", statusInsecure},
+		{"missing.signed.", statusSecureDenial},
+		{"www.signed.", statusSecure},
+		{"www.sub.signed.", statusIndeterminate},
+	}
+	tr.change(func() {
+		tr.zones["sub.signed."].edit = func(_ dns.Question, m *dns.Msg) { m.Rcode = dns.RcodeServerFailure }
+	})
+	for _, tc := range cases {
+		wantStatus(t, v, tc.name, dns.TypeA, tc.want)
+	}
+	tr.change(func() {
+		setAD(tr.root)
+		for _, z := range tr.zones {
+			setAD(z)
+		}
+	})
+	for _, tc := range cases {
+		wantStatus(t, v, tc.name, dns.TypeA, tc.want)
+		tr.change(func() {
+			if !flagged[tc.name+"A"] {
+				t.Errorf("%s: no answer carried the AD flag, so the test proves nothing", tc.name)
+			}
+		})
+	}
 }
 
 // A question with no record set to validate is refused.
