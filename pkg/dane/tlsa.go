@@ -10,33 +10,41 @@ import (
 	"crypto/x509"
 )
 
-// SelectorFunc extracts the relevant data from a certificate based on the
-// TLSA selector type. For SelectorFullCert it returns the full DER-encoded
-// certificate; for SelectorSPKI it returns the DER-encoded SubjectPublicKeyInfo.
+// SelectorFunc returns the part of a certificate that a TLSA selector names. For
+// SelectorFullCert that is the full DER-encoded certificate; for SelectorSPKI it
+// is the DER-encoded SubjectPublicKeyInfo. The result shares memory with the
+// certificate, so the caller must not modify it.
 type SelectorFunc func(cert *x509.Certificate) []byte
 
-// selectorFuncs provides O(1) lookup for TLSA selector operations.
+// selectorFuncs maps each supported selector to its function.
 var selectorFuncs = map[uint8]SelectorFunc{
 	SelectorFullCert: func(c *x509.Certificate) []byte { return c.Raw },
 	SelectorSPKI:     func(c *x509.Certificate) []byte { return c.RawSubjectPublicKeyInfo },
 }
 
-// MatcherFunc computes the hash (or identity) for a TLSA matching type.
-// For MatchingExact it returns the data unchanged; for MatchingSHA256 and
-// MatchingSHA512 it returns the corresponding hash digest.
+// MatcherFunc applies a TLSA matching type to the selected data. For
+// MatchingExact it returns the same slice; for MatchingSHA256 and MatchingSHA512
+// it returns the hash digest in a new slice.
 type MatcherFunc func(data []byte) []byte
 
-// matcherFuncs provides O(1) lookup for TLSA matching type operations.
+// matcherFuncs maps each supported matching type to its function.
 var matcherFuncs = map[uint8]MatcherFunc{
 	MatchingExact:  func(d []byte) []byte { return d },
 	MatchingSHA256: func(d []byte) []byte { h := sha256.Sum256(d); return h[:] },
 	MatchingSHA512: func(d []byte) []byte { h := sha512.Sum512(d); return h[:] },
 }
 
-// ComputeTLSAData computes the TLSA Certificate Association Data for the given
-// certificate using the specified selector and matching type. The selector
-// determines which part of the certificate is used (full cert or SPKI), and
-// the matching type determines the hash algorithm applied.
+// ComputeTLSAData computes the TLSA Certificate Association Data (RFC 6698
+// Section 2.1.4) of a certificate. The selector picks the part of the certificate
+// (full certificate or SPKI), and the matching type says whether that part is
+// used as is or hashed with SHA-256 or SHA-512.
+//
+// cert must be a parsed certificate, as x509.ParseCertificate returns: the data
+// comes from its raw DER fields. With MatchingExact the result shares memory with
+// cert, so the caller must not modify it.
+//
+// It returns ErrInvalidCertificate for a nil cert, and ErrUnsupportedSelector or
+// ErrUnsupportedMatching for an unknown selector or matching type.
 func ComputeTLSAData(cert *x509.Certificate, selector, matchingType uint8) ([]byte, error) {
 	if cert == nil {
 		return nil, ErrInvalidCertificate
@@ -53,10 +61,18 @@ func ComputeTLSAData(cert *x509.Certificate, selector, matchingType uint8) ([]by
 	return matcherFn(selected), nil
 }
 
-// VerifyTLSA verifies a single certificate against a single TLSA record.
-// It computes the expected association data from the certificate using the
-// record's selector and matching type, then compares using constant-time
-// comparison to prevent timing attacks.
+// VerifyTLSA reports whether a certificate matches a TLSA record: nil means it
+// does. It computes the association data with the record's selector and matching
+// type and compares it with record.CertData using subtle.ConstantTimeCompare.
+//
+// Only the association data is compared. The record's usage and the
+// certificate's hostname, validity period and issuer are not checked; use
+// VerifyPeerChain to verify a server.
+//
+// It returns ErrTLSAVerificationFailed when the data differs,
+// ErrInvalidCertificate for a nil cert, ErrInvalidRecord for a nil record, and
+// ErrUnsupportedSelector or ErrUnsupportedMatching when the record has an unknown
+// selector or matching type.
 func VerifyTLSA(cert *x509.Certificate, record *TLSARecord) error {
 	if cert == nil {
 		return ErrInvalidCertificate
@@ -75,9 +91,15 @@ func VerifyTLSA(cert *x509.Certificate, record *TLSARecord) error {
 }
 
 // VerifyTLSABundle verifies that at least one certificate in the bundle matches
-// at least one TLSA record. This supports scenarios where multiple certificates
-// (e.g., a chain) may be presented and any valid match satisfies the DANE policy.
-// Returns nil on success, ErrTLSAVerificationFailed if no match is found.
+// at least one TLSA record, as VerifyTLSA defines a match. One match is enough:
+// success says nothing about the other certificates in the bundle. Like
+// VerifyTLSA it ignores the record's usage, so pass only records of the usages
+// you accept. To verify the chain a TLS server presents, use VerifyPeerChain.
+//
+// Nil certificates, nil records and records with an unknown selector or matching
+// type are skipped. It returns ErrInvalidCertificate when certs is empty,
+// ErrNoTLSARecords when records is empty, and ErrTLSAVerificationFailed when
+// nothing matches.
 func VerifyTLSABundle(certs []*x509.Certificate, records []*TLSARecord) error {
 	if len(certs) == 0 {
 		return ErrInvalidCertificate

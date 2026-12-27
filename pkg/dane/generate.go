@@ -9,8 +9,8 @@ import (
 	"fmt"
 )
 
-// commonRecordParams defines the standard TLSA parameter combinations
-// for record generation: (Usage, Selector, MatchingType).
+// commonRecordParams lists the DANE-TA parameter combinations that
+// GenerateCommonTLSARecords produces: (Usage, Selector, MatchingType).
 var commonRecordParams = []struct {
 	Usage        uint8
 	Selector     uint8
@@ -22,16 +22,28 @@ var commonRecordParams = []struct {
 	{UsageDANETA, SelectorSPKI, MatchingSHA512},     // 2 1 2
 }
 
-// GenerateTLSARecord generates a TLSA record string using recommended defaults:
+// GenerateTLSARecord generates a TLSA record with this package's defaults:
 // Usage=2 (DANE-TA), Selector=1 (SPKI), MatchingType=1 (SHA-256).
-// This is the most common configuration for DANE trust anchor assertions.
+//
+// DANE-TA names a trust anchor, so cert must be the CA certificate, and the
+// server must send that certificate in its TLS chain. With the SPKI selector the
+// record stays valid when the certificate is reissued with the same key.
+//
+// The errors are those of GenerateTLSARecordFull.
 func GenerateTLSARecord(cert *x509.Certificate, hostname string, port uint16) (*TLSARecordString, error) {
 	return GenerateTLSARecordFull(cert, hostname, port, UsageDANETA, SelectorSPKI, MatchingSHA256)
 }
 
-// GenerateTLSARecordFull generates a TLSA record string with full control over
-// all TLSA parameters. It computes the certificate association data and formats
-// the result as a DNS zone file line.
+// GenerateTLSARecordFull generates a TLSA record with the given usage, selector
+// and matching type. The result holds the owner name "_<port>._tcp.<hostname>."
+// (RFC 6698 Section 3), the hex-encoded association data, and both formatted as a
+// DNS zone file line without a TTL. A trailing dot on hostname is optional.
+//
+// It returns ErrInvalidCertificate for a nil cert, ErrInvalidHostname for an
+// empty hostname, ErrInvalidPort for port 0, and ErrUnsupportedSelector or
+// ErrUnsupportedMatching for an unknown selector or matching type. The usage is
+// copied to the record unchecked: pass one of the Usage constants, and a
+// certificate that fits it.
 func GenerateTLSARecordFull(
 	cert *x509.Certificate,
 	hostname string,
@@ -67,10 +79,13 @@ func GenerateTLSARecordFull(
 	}, nil
 }
 
-// GenerateCommonTLSARecords generates TLSA records for all common parameter
-// combinations using DANE-TA (Usage=2). This produces four records covering
-// both selectors (FullCert and SPKI) and both hash algorithms (SHA-256 and
-// SHA-512), allowing DNS operators to publish the most appropriate variant.
+// GenerateCommonTLSARecords generates four DANE-TA (Usage=2) records for the CA
+// certificate cert: both selectors (full certificate and SPKI), each with
+// SHA-256 and SHA-512. In order they are 2 0 1, 2 1 1, 2 0 2 and 2 1 2. One
+// matching record is enough for a client, so publish any or all of them.
+//
+// It returns ErrInvalidCertificate for a nil cert, ErrInvalidHostname for an
+// empty hostname and ErrInvalidPort for port 0.
 func GenerateCommonTLSARecords(cert *x509.Certificate, hostname string, port uint16) ([]*TLSARecordString, error) {
 	if cert == nil {
 		return nil, ErrInvalidCertificate

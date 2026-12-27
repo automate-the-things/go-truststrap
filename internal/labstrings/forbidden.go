@@ -15,13 +15,12 @@ import (
 )
 
 // ForbiddenRule names tracked files that must never reach the public tree,
-// whatever they contain. Content scanning cannot express these: a Gradle test
-// report or an agent's settings file is a leak by what it IS, and the next copy
-// of one will carry whatever the machine that produced it had in its
-// environment.
+// whatever they contain. Content scanning cannot express these: a build tool's
+// test report or a developer tool's settings file is a leak by what it IS, and
+// the next copy of one will carry whatever the machine that produced it had in
+// its environment.
 type ForbiddenRule struct {
-	// Path is a slash-separated pattern, matched exactly as AllowRule.Path
-	// is: `*` within a segment, a `**` segment across any number of them.
+	// Path is a slash-separated pattern with the syntax of AllowRule.Path.
 	Path string
 
 	// Reason says why no file matching Path may be tracked, and what to do
@@ -29,10 +28,8 @@ type ForbiddenRule struct {
 	Reason string
 }
 
-// DefaultForbidden is the set of files this repository must not track. Each
-// entry is an owner ruling on #75 (2026-09-25) or the checklist item it
-// enforces; none has a waiver, because the remedy is always to untrack the
-// file.
+// DefaultForbidden is the set of files this repository must not track. No entry
+// has a waiver, because the remedy is always to untrack the file.
 var DefaultForbidden = []ForbiddenRule{
 	{
 		Path: "CLAUDE.md",
@@ -78,27 +75,34 @@ var DefaultForbidden = []ForbiddenRule{
 	},
 }
 
-// ForbiddenFinding is one tracked file that must be untracked before this tree
-// can be published.
+// ForbiddenFinding is one file that ForbiddenFiles, ShellScripts or Unscannable
+// reports. It must be dealt with before this tree can be published.
 type ForbiddenFinding struct {
 	// Path is slash-separated and relative to the repository root.
 	Path string
 
-	// Rule is the pattern it matched.
+	// Rule says what the file was reported for: the pattern it matched
+	// (ForbiddenFiles), "#!" and the interpreter's name (ShellScripts),
+	// "unscannable" for a binary or oversize file, or ExemptFile for a stale
+	// exemption (Unscannable).
 	Rule string
 
-	// Reason is the rule's explanation.
+	// Reason explains the finding.
 	Reason string
 }
 
-// String renders the finding in the same file-first form as Finding.
+// String renders the finding on one line: the path, the rule and the reason.
 func (f ForbiddenFinding) String() string {
 	return fmt.Sprintf("%s: [forbidden-file] matches %q -- %s", f.Path, f.Rule, f.Reason)
 }
 
-// ForbiddenFiles reports every name in files that matches a rule. Rules are
-// validated first, for the same reason the allow-list is: a malformed pattern
-// matches nothing, and a gate that silently matches nothing is not a gate.
+// ForbiddenFiles reports every name in files that matches a rule, once each, with
+// the first rule it matches. It looks at the names only and opens no file.
+//
+// Rules are validated first, for the same reason the allow-list is: a malformed
+// pattern matches nothing, and a gate that silently matches nothing is not a
+// gate. A rule with no path, no reason or a malformed pattern gives an
+// *AllowRuleError.
 func ForbiddenFiles(files []string, rules []ForbiddenRule) ([]ForbiddenFinding, error) {
 	for i, r := range rules {
 		if r.Path == "" {
@@ -127,8 +131,8 @@ func ForbiddenFiles(files []string, rules []ForbiddenRule) ([]ForbiddenFinding, 
 	return findings, nil
 }
 
-// shellInterpreters are the interpreters whose scripts the #75 ruling removed.
-// A name rule cannot find them all: an init script or a build wrapper carries no
+// shellInterpreters are the interpreters whose scripts this repository does not
+// carry. A name rule cannot find them all: an init script or a build wrapper carries no
 // extension, so ShellScripts reads the interpreter line instead.
 var shellInterpreters = map[string]bool{
 	"sh": true, "ash": true, "dash": true, "bash": true, "ksh": true,
@@ -149,6 +153,9 @@ const maxShebang = 256
 // DefaultForbidden, which cannot see a script with no extension. A file listed
 // but absent from the work tree, a symlink and anything that is not a regular
 // file are skipped: none of them is a script this tree ships.
+//
+// files are slash-separated and relative to root. Only the first 256 bytes of
+// each are read. A file that cannot be read gives a *ReadError and no findings.
 func ShellScripts(root string, files []string) ([]ForbiddenFinding, error) {
 	var findings []ForbiddenFinding
 	for _, name := range files {
