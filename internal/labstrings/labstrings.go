@@ -2,37 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package labstrings is the release gate that keeps this repository publicly
-// releasable. It reports two things about the files in the git index:
+// releasable. It checks the files in the git index in two ways:
 //
-//   - a line that names a host, an address or a filesystem path belonging to
-//     the private development fleet (Scan, ScanRepo); and
-//   - a tracked file that must never reach the public tree at all -- agent
-//     working files, build output, shell scripts, internal-only workflows
-//     (ForbiddenFiles).
+//   - by line: Scan and ScanRepo report each match of a pattern for a host, an
+//     address or a filesystem path that belongs to the private development
+//     environment; and
+//   - by file: ForbiddenFiles reports files that must never be tracked (tool
+//     configuration, build output, shell scripts, internal-only workflows),
+//     ShellScripts reports shell scripts whatever their name, and Unscannable
+//     reports binary and oversize files that nobody has accepted in writing.
 //
-// WHY THIS IS A GATE AND NOT A CONVENTION. go-truststrap ships publicly: the
-// public GitHub commit for a release is byte-identical to the Gitea tag's tree
-// (version-control.md section 5a), so the Go module zip, the source tarball and
-// the browsable repository are all exactly what is tracked here. Anything
-// committed is published, and publication-time rewriting is ruled out because
-// it would break that content identity. The release-readiness audit (#75) found
-// the private forge address in the CI workflow's comments and in a release
-// helper, a fleet hostname in actionlint's configuration, Gradle test reports
-// carrying lab references, and agent configuration full of owner paths. None of
-// it was load-bearing and nothing prevented any of it. This is what prevents
-// the repeat. The rule and its model are go-quicbaas's
-// docs/release/public-releasability.md; this repository's copy of the page is
+// WHY THIS IS A GATE AND NOT A CONVENTION. This repository ships publicly: the
+// Go module zip, the source tarball and the browsable repository are what is
+// tracked here, so anything committed is published. The rule is described in
 // docs/public-releasability/engineering.md.
 //
 // WHAT IS REPORTED, and why each class is a leak rather than a style problem:
 //
-//   - ClassLabAddress -- an address on the fleet's subnet. Unreachable for every
+//   - ClassLabAddress -- a private network address. Unreachable for every
 //     public reader, so a copy-pasteable example containing one is broken
 //     documentation, and it publishes the operator's network layout.
-//   - ClassLabHost -- a fleet hostname. Same, plus it names the machines an
+//   - ClassLabHost -- a private hostname. Same, plus it names the machines an
 //     attacker would go looking for.
-//   - ClassOwnerPath -- a path under the owner's home directory or the lab's NFS
-//     mount. Meaningless off that one machine, and it leaks the account name.
+//   - ClassOwnerPath -- a path under a private home directory or network mount.
+//     Meaningless off that one machine, and it can leak the account name.
+//
+// The patterns file (below) decides what matches, and may add classes.
 //
 // WHAT TO DO WITH A FINDING. In order of preference:
 //
@@ -41,7 +36,7 @@
 //     *.example, *.invalid), or a role rather than a machine (`ci-runner-01`,
 //     `forge.example.com`).
 //   - Move the value out of the tree: a forge address belongs in a CI
-//     repository variable, a fleet address in the private infra repository.
+//     repository variable, a machine's address in private configuration.
 //   - If the value IS the point -- provenance for a benchmark, the host a
 //     captured log came from -- waive the line in place (below).
 //
@@ -55,28 +50,35 @@
 //     carry a comment. Each entry carries the classes it accepts and a reason;
 //     see allowlist.go.
 //
-// A forbidden FILE has no waiver: the fix is to untrack it.
+// A forbidden FILE has no waiver: the fix is to untrack it. A binary or oversize
+// file is accepted by an entry with a reason in ExemptFile.
 //
 // THE PATTERNS FILE. The lab's own values cannot be written down in the tree
 // this gate keeps them out of, so the patterns live in an untracked file whose
 // path is in the LABSTRINGS_PATTERNS environment variable (PatternsEnv). It is
-// read once, at startup. Each line is
+// read once, when the package is initialized. The path must be absolute and name
+// a regular file, not a symlink, of at most 1 MiB. Each line is
 //
 //	class<TAB>regexp
 //
 // where class is a label (a lowercase letter, then up to 31 lowercase letters,
 // digits or hyphens) and regexp is RE2 syntax (regexp.Compile). The file states
 // the classes: lab-address, lab-host and owner-path are the ones this package
-// names, with specific guidance, and any other class carries defaultGuidance. Blank lines and lines starting with # are skipped. The
-// literal every match must contain, which the cheap pre-scan searches for, is
-// derived from the regexp. A malformed line is an error naming its line
-// number, and Scan and ScanRepo return it. With the variable unset there are
-// no lab patterns and ScanRepo reports nothing.
+// names, with specific guidance, and any other class carries general guidance.
+// Blank lines and lines starting with # are skipped. A regexp that can match
+// more than 1042 bytes is refused. The literal every match must contain, which
+// the cheap pre-scan searches for, is derived from the regexp.
+//
+// A file that cannot be loaded makes Scan and ScanRepo fail; for a malformed
+// line the error is a *PatternsFileError with the line number. With the variable
+// unset or empty there are no patterns, and Scan and ScanRepo report nothing: a
+// pass then says nothing about the content of the tree. The checks by file do
+// not need the patterns.
 //
 // WHERE THIS LIVES. A package under internal/ because it is repository tooling
-// that no consumer of this library may import, and because `make test` runs
-// `go test ./...`, so the gate runs on every unit-test pass with no Makefile
-// target to remember and no target list to fall off.
+// that no consumer of this library may import, and because `make test` tests
+// every package, so the gate runs on every unit-test pass. `make
+// check-releasability` runs it alone.
 //
 // RESOLUTION is textual, deliberately: it needs no build tags, no module
 // loading and no parser, so it runs on every tree state including one that does
@@ -107,14 +109,14 @@ import (
 type Class string
 
 const (
-	// ClassLabAddress is an IP address on the development fleet's subnet.
+	// ClassLabAddress is an address on the private development network.
 	ClassLabAddress Class = "lab-address"
 
-	// ClassLabHost is a hostname belonging to the development fleet.
+	// ClassLabHost is the hostname of a private development machine.
 	ClassLabHost Class = "lab-host"
 
-	// ClassOwnerPath is a filesystem path that exists only on the owner's
-	// machine or on the lab's network mount.
+	// ClassOwnerPath is a filesystem path that exists only on a private
+	// machine or network mount.
 	ClassOwnerPath Class = "owner-path"
 )
 
@@ -153,7 +155,7 @@ type Pattern struct {
 	Expr *regexp.Regexp
 
 	// Needle is a lowercase literal that every string Expr can match must
-	// contain. It is the cheap precondition the sieve uses: a substring
+	// contain once lowercased. It is the cheap precondition the sieve uses: a substring
 	// search runs at memory bandwidth where this regexp runs at a few
 	// megabytes a second, and the whole tree has to be read on every unit
 	// test pass. needleOf derives it from Expr itself, so it cannot drift
@@ -161,12 +163,12 @@ type Pattern struct {
 	// Needle, which the sieve never skips.
 	Needle string
 
-	// Guidance is what the engineer who tripped this rule should do instead.
+	// Guidance is what to do about a match. Report prints it.
 	Guidance string
 }
 
-// PatternsEnv names the environment variable that holds the path of the
-// patterns file. The file is not tracked: the lab's own values are exactly
+// PatternsEnv names the environment variable that holds the absolute path of the
+// patterns file. It is read once, when the package is initialized. The file is not tracked: the lab's own values are exactly
 // what this gate keeps out of the public tree, so they cannot be written
 // down in it.
 const PatternsEnv = "LABSTRINGS_PATTERNS"
@@ -181,7 +183,7 @@ const maxPatternsFileSize = 1 << 20
 // Note what does not belong in that file: 192.168.0.0/16 at large. Tests
 // across this tree use RFC 1918 literals as opaque addresses that are never
 // dialed, and banning the whole space would bury the real findings under
-// hundreds of them. Name the fleet subnet precisely instead.
+// hundreds of them. Name the private subnet precisely instead.
 var patterns, patternsErr = loadPatterns(os.Getenv(PatternsEnv))
 
 // sieveNeedles is every pattern's Needle, in the form the sieve wants them.
@@ -238,13 +240,17 @@ func setPatterns(ps []Pattern) (restore func()) {
 	}
 }
 
-// PatternsFileError reports a malformed line in the patterns file.
+// PatternsFileError reports a malformed line in the patterns file. Scan and
+// ScanRepo return it. Path is the file as PatternsEnv gives it, Line is 1-based,
+// and Problem says what is wrong. Problem does not quote the line, which may hold
+// a private value.
 type PatternsFileError struct {
 	Path    string
 	Line    int
 	Problem string
 }
 
+// Error names the file, the line and the problem.
 func (e *PatternsFileError) Error() string {
 	return fmt.Sprintf("labstrings: patterns file %s:%d: %s", e.Path, e.Line, e.Problem)
 }
@@ -437,7 +443,11 @@ func mayContainLabValue(content []byte) bool {
 	return false
 }
 
-// Finding is one line that must change before this tree can be published.
+// Finding is one match of a pattern, on a line that must change before this tree
+// can be published. A line with several matches gives several findings.
+//
+// Match and Excerpt hold the private value itself: do not print them where the
+// output can become public. String and Report leave them out.
 type Finding struct {
 	// Path is slash-separated and relative to the scan root.
 	Path string
@@ -451,8 +461,10 @@ type Finding struct {
 	// Match is the offending text exactly as it appears.
 	Match string
 
-	// Excerpt is the whole line, trimmed and truncated: a finding with no
-	// context around it costs the reader a second trip to the file.
+	// Excerpt is the start of the line, trimmed of surrounding space and cut
+	// to 160 bytes plus " ...". For a line too long to scan in one piece it is
+	// taken from the text around the match instead. Control characters other
+	// than a tab, and bytes that are not UTF-8, are shown as '.'.
 	Excerpt string
 
 	// Guidance is the pattern's remediation advice.
@@ -474,7 +486,7 @@ const excerptLimit = 160
 // readChunk is the most of any one file the scanner holds in memory at once.
 // Every tracked file is read to its end whatever its size or content -- a gate
 // that skipped large or binary files would pass a tracked capture or blob whose
-// metadata names the fleet -- so the file is streamed, and a line longer than
+// metadata names a private machine -- so the file is streamed, and a line longer than
 // this is scanned as overlapping windows of it.
 const readChunk = 64 << 10
 
@@ -490,9 +502,11 @@ const windowLookahead = 1044
 // that a `\b` at the region's first byte sees the real byte in front of it.
 const windowLookbehind = 64
 
-// ScanRepo is the gate: it enumerates the tracked files under root and reports
-// every one that names a lab value and is neither waived in place nor covered by
-// DefaultAllowList.
+// ScanRepo is the content half of the gate: it lists the tracked files under root
+// and reports every pattern match in them that is neither waived in place nor
+// covered by DefaultAllowList. It returns the errors of TrackedFiles and Scan.
+//
+// With no patterns file named in PatternsEnv it reports nothing.
 func ScanRepo(root string) ([]Finding, error) {
 	files, err := TrackedFiles(root)
 	if err != nil {
@@ -501,9 +515,13 @@ func ScanRepo(root string) ([]Finding, error) {
 	return Scan(root, files, DefaultAllowList)
 }
 
-// TrackedFiles lists the files git has in the index at root, slash-separated and
-// relative to it. The index is the right manifest: a file is published because
-// it is tracked, and untracked working-tree litter is nobody's release problem.
+// TrackedFiles lists the files git has in the index at root, sorted,
+// slash-separated and relative to root. The index is the right manifest: a file
+// is published because it is tracked, and untracked working-tree litter is
+// nobody's release problem.
+//
+// It runs git, which must be on PATH. If git cannot be run or fails, for example
+// because root is not in a work tree, the error is a *ListError.
 func TrackedFiles(root string) ([]string, error) {
 	// The root goes in Dir rather than `-C`: every argument stays a constant,
 	// so nothing a caller passes can become a git option.
@@ -525,15 +543,22 @@ func TrackedFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// Scan reports the lab values in the named files, which are interpreted relative
-// to root. Rules are validated first: an allow-list that does not say why it
-// allows something is a defect in the gate, not a pass.
+// Scan reports the pattern matches in the named files, which are slash-separated
+// and relative to root, in the order the files are given. Matches on a line that
+// carries a waiver, on the line right after one, or of a class that rules accept
+// for the file are left out.
 //
-// Every file is read to its end, text or binary, however large: memory stays
-// bounded because the file is streamed. A file listed in the index but absent
-// from the working tree is skipped -- a deletion in progress has no content to
-// publish -- and anything else that cannot be read is a *ReadError, never a
-// pass.
+// It returns an error, and no findings, when the patterns file could not be
+// loaded, when a rule is unusable (*AllowRuleError; see ValidateAllowList) or
+// when a file cannot be read (*ReadError).
+//
+// A file is read to its end, text or binary, however large: memory stays
+// bounded because the file is streamed. For a symlink the target path is
+// scanned, not the file it points to. Three kinds of file are skipped: one
+// absent from the working tree, because a deletion in progress has no content to
+// publish; one that is neither a regular file nor a symlink, such as a
+// submodule; and one for which rules accept every class of the loaded patterns.
+// With no patterns loaded, that last case is every file, and nothing is read.
 func Scan(root string, files []string, rules []AllowRule) ([]Finding, error) {
 	if patternsErr != nil {
 		return nil, patternsErr
@@ -738,10 +763,10 @@ func excerpt(line string) string {
 	return trimmed[:excerptLimit] + " ..."
 }
 
-// Report writes the findings in a form an engineer can act on without opening
-// this file, and returns whether anything was written. Findings are the gate's
-// product: a gate whose output does not say what to do next gets waived
-// wholesale by the next person who trips it.
+// Report writes the findings to w, each with its path, line, class and guidance,
+// followed by the ways to resolve them. It never writes the matched text. It
+// returns whether there were findings; with none it writes nothing. If the write
+// fails it returns true and a *ReportError.
 func Report(w io.Writer, findings []Finding) (bool, error) {
 	if len(findings) == 0 {
 		return false, nil
