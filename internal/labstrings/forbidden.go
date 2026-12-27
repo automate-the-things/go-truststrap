@@ -33,45 +33,45 @@ type ForbiddenRule struct {
 var DefaultForbidden = []ForbiddenRule{
 	{
 		Path: "CLAUDE.md",
-		Reason: "agent context stays out of the published tree (#75); it is kept " +
+		Reason: "agent context stays out of the published tree; it is kept " +
 			"locally and ignored by .gitignore",
 	},
 	{
 		Path:   ".claude/**",
-		Reason: "agent configuration stays out of the published tree (#75)",
+		Reason: "agent configuration stays out of the published tree",
 	},
 	{
 		Path:   ".serena/**",
-		Reason: "agent working notes stay out of the published tree (#75)",
+		Reason: "agent working notes stay out of the published tree",
 	},
 	{
 		Path: "**/*.sh",
-		Reason: "this repository carries no shell scripts (#75): write the tool " +
+		Reason: "this repository carries no shell scripts: write the tool " +
 			"in Go, or as a Makefile recipe",
 	},
 	{
 		Path: "**/*.bat",
-		Reason: "a Windows command script is a shell script too (#75): write " +
+		Reason: "a Windows command script is a shell script too: write " +
 			"the tool in Go, or as a Makefile recipe",
 	},
 	{
 		Path: "**/*.cmd",
-		Reason: "a Windows command script is a shell script too (#75): write " +
+		Reason: "a Windows command script is a shell script too: write " +
 			"the tool in Go, or as a Makefile recipe",
 	},
 	{
 		Path: "sdk/*/build/**",
 		Reason: "SDK build output is generated, and its test reports carry the " +
-			"building machine's environment (#75)",
+			"building machine's environment",
 	},
 	{
 		Path:   "sdk/*/.gradle/**",
-		Reason: "Gradle's per-checkout cache is generated state, not source (#75)",
+		Reason: "Gradle's per-checkout cache is generated state, not source",
 	},
 	{
 		Path: ".github/workflows/task-worker.yml",
-		Reason: "an internal-only workflow; the label-driven fabric it served " +
-			"was retired (labels.md section 3)",
+		Reason: "this workflow serves a private automation system and is of no " +
+			"use in the published tree",
 	},
 }
 
@@ -140,7 +140,7 @@ var shellInterpreters = map[string]bool{
 }
 
 // shellScriptReason is printed with every ShellScripts finding.
-const shellScriptReason = "this repository carries no shell scripts (#75), " +
+const shellScriptReason = "this repository carries no shell scripts, " +
 	"whatever their name: write the tool in Go, or as a Makefile recipe"
 
 // maxShebang bounds how much of a file ShellScripts uses, in bytes. Linux itself
