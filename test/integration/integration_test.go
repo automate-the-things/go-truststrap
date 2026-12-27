@@ -400,10 +400,11 @@ func TestDANEVerifyServerCert(t *testing.T) {
 		t.Fatalf("expected successful verification:\n%s", stdout)
 	}
 
-	// The host name must be in the output. This does not prove that the subject
-	// is shown, because the heading of the record list has the same name.
-	if !strings.Contains(stdout, "example.com") {
-		t.Errorf("expected example.com in certificate subject:\n%s", stdout)
+	// Check the subject line itself: the heading of the record list also has the
+	// host name.
+	wantSubject := "CN=" + metaHostname
+	if subject := extractValue(t, stdout, "Subject:"); subject != wantSubject {
+		t.Errorf("certificate subject: got %q, want %q", subject, wantSubject)
 	}
 }
 
@@ -447,7 +448,7 @@ func TestDANEVerifyMismatch(t *testing.T) {
 	// Port 8443 has DANE-EE (server cert hash).
 	// Verifying the CA cert against it must fail, because the SPKI hash differs.
 	caCert := filepath.Join(testdataDir, "ca.pem")
-	_, stderr, err := runCLI(t, "dane", "verify",
+	stdout, stderr, err := runCLI(t, "dane", "verify",
 		"--hostname", metaHostname,
 		"--port", "8443",
 		"--cert-file", caCert,
@@ -458,10 +459,18 @@ func TestDANEVerifyMismatch(t *testing.T) {
 		t.Fatal("dane verify with wrong cert should have failed but succeeded")
 	}
 
-	// The CLI also reports a failed TLSA lookup as "verification failed", so this
-	// text alone does not show that the hashes were compared.
-	if !strings.Contains(stderr, "verification failed") {
-		t.Fatalf("expected 'verification failed' in error output:\n%s", stderr)
+	// The CLI also reports a failed TLSA lookup as "verification failed". The
+	// record in the output shows that the lookup worked, and the FAIL line that
+	// the certificate was compared with it.
+	wantRecord := "[1] Usage=3 Selector=1 MatchingType=1 Data=" + metaDANEEEHash
+	if !strings.Contains(stdout, wantRecord) {
+		t.Errorf("expected the TLSA record %q in output:\n%s", wantRecord, stdout)
+	}
+	if !strings.Contains(stdout, "[1] FAIL: dane: TLSA verification failed") {
+		t.Errorf("expected a FAIL line for the TLSA record in output:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "not all TLSA records matched the certificate") {
+		t.Errorf("expected the mismatch in error output:\n%s", stderr)
 	}
 }
 
