@@ -427,15 +427,17 @@ check-insecure-tls: ## Enforce InsecureSkipVerify allowlist (fails on unapproved
 # major so a stale distro package fails loudly instead of half-building.
 GRADLE ?= gradle
 GRADLE_MIN_MAJOR := 9
+# GRADLE_FLAGS=-PtestJavaVersion=25 tests on a Java that has the TLS exporter.
+GRADLE_FLAGS ?=
 
-test-sdk-kotlin: ## Build and test the Kotlin SDK with the host's Gradle (>= 9)
+test-sdk-kotlin: build-cli ## Build the Kotlin SDK and test it against the Go server (Gradle >= 9)
 	@command -v $(GRADLE) >/dev/null 2>&1 || { \
 		printf "$(RED)$(GRADLE) not found: install Gradle $(GRADLE_MIN_MAJOR)+ and a JDK 17+$(NC)\n"; exit 1; }
 	@major=$$($(GRADLE) --version 2>/dev/null | awk '/^Gradle /{split($$2, v, "."); print v[1]; exit}'); \
 	if [ -z "$$major" ] || [ "$$major" -lt $(GRADLE_MIN_MAJOR) ]; then \
 		printf "$(RED)Gradle $(GRADLE_MIN_MAJOR)+ required, found '%s'$(NC)\n" "$$major"; exit 1; \
 	fi
-	@$(GRADLE) --project-dir sdk/kotlin --no-daemon test
+	@$(GRADLE) --project-dir sdk/kotlin --no-daemon $(GRADLE_FLAGS) test
 
 # The public-releasability gate (docs/public-releasability/engineering.md). `make
 # test` already runs it as part of ./...; this target runs it alone, which is
