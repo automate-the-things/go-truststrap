@@ -21,7 +21,7 @@ func TestCheckPEM_FindsEveryCut(t *testing.T) {
 	for n := range len(data) + 1 {
 		err := CheckPEM([]byte(data[:n]))
 		begin := strings.LastIndex(data[:min(n+len("-----BEGIN "), len(data))], "\n-----BEGIN ")
-		inside := begin >= 0 && n > begin+1 && !whole[n] && !(n >= len(first) && begin < len(first))
+		inside := begin >= 0 && n > begin+1 && !whole[n] && (n < len(first) || begin >= len(first))
 		if inside {
 			assert.ErrorIs(t, err, ErrMalformedPEM, "cut at %d", n)
 		} else {
