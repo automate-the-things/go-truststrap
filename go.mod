@@ -3,13 +3,11 @@ module github.com/jeremyhahn/go-truststrap
 go 1.27.5
 
 require (
-	github.com/flynn/noise v1.1.0
 	github.com/jeremyhahn/go-enclave v0.13.19-alpha
 	github.com/miekg/dns v1.1.72
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.11.1
-	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/time v0.15.0
 )
@@ -35,5 +33,6 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
+	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

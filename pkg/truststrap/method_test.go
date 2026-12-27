@@ -22,12 +22,6 @@ func TestAttemptError_Error(t *testing.T) {
 			expected: "truststrap method dane: dns lookup failed",
 		},
 		{
-			name:     "noise method error",
-			method:   MethodNoise,
-			err:      errors.New("connection refused"),
-			expected: "truststrap method noise: connection refused",
-		},
-		{
 			name:     "spki method error",
 			method:   MethodSPKI,
 			err:      errors.New("pin mismatch"),
@@ -67,7 +61,7 @@ func TestAttemptError_Unwrap(t *testing.T) {
 }
 
 func TestAttemptError_Unwrap_NilErr(t *testing.T) {
-	ae := &AttemptError{Method: MethodNoise, Err: nil}
+	ae := &AttemptError{Method: MethodSPKI, Err: nil}
 
 	unwrapped := ae.Unwrap()
 	if unwrapped != nil {
@@ -93,13 +87,12 @@ func TestAggregateError_Error_MultipleAttempts(t *testing.T) {
 	agg := &AggregateError{
 		Attempts: []AttemptError{
 			{Method: MethodDANE, Err: errors.New("dns failed")},
-			{Method: MethodNoise, Err: errors.New("timeout")},
 			{Method: MethodSPKI, Err: errors.New("pin mismatch")},
 			{Method: MethodDirect, Err: errors.New("500")},
 		},
 	}
 
-	expected := "truststrap: all methods failed: [dane: dns failed, noise: timeout, spki: pin mismatch, direct: 500]"
+	expected := "truststrap: all methods failed: [dane: dns failed, spki: pin mismatch, direct: 500]"
 	got := agg.Error()
 	if got != expected {
 		t.Errorf("AggregateError.Error() = %q, want %q", got, expected)
@@ -139,7 +132,6 @@ func TestMethodConstants(t *testing.T) {
 		expected string
 	}{
 		{MethodDANE, "dane"},
-		{MethodNoise, "noise"},
 		{MethodSPKI, "spki"},
 		{MethodDirect, "direct"},
 	}
@@ -154,11 +146,11 @@ func TestMethodConstants(t *testing.T) {
 }
 
 func TestDefaultMethodOrder(t *testing.T) {
-	if len(DefaultMethodOrder) != 4 {
-		t.Fatalf("DefaultMethodOrder length = %d, want 4", len(DefaultMethodOrder))
+	if len(DefaultMethodOrder) != 3 {
+		t.Fatalf("DefaultMethodOrder length = %d, want 3", len(DefaultMethodOrder))
 	}
 
-	expected := []Method{MethodDANE, MethodNoise, MethodSPKI, MethodDirect}
+	expected := []Method{MethodDANE, MethodSPKI, MethodDirect}
 	for i, m := range expected {
 		if DefaultMethodOrder[i] != m {
 			t.Errorf("DefaultMethodOrder[%d] = %q, want %q", i, DefaultMethodOrder[i], m)
