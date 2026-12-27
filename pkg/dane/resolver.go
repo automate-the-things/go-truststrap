@@ -35,8 +35,9 @@ type Resolver struct {
 
 // NewResolver creates a new DANE resolver with the given configuration.
 // It validates the configuration and applies sensible defaults for any
-// unset fields (timeout defaults to 5 seconds, RequireAD defaults to true
-// for a zero-value config).
+// unset fields: the timeout defaults to 5 seconds, and an empty Server is
+// replaced by the first nameserver in /etc/resolv.conf. RequireAD has no such
+// default: it is off unless the caller sets it.
 func NewResolver(cfg *ResolverConfig) (*Resolver, error) {
 	if cfg == nil {
 		return nil, ErrResolverConfig

@@ -6,6 +6,8 @@ Description=truststrap Noise_NK bootstrap server
 Documentation=https://github.com/jeremyhahn/go-truststrap
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -23,8 +25,6 @@ ExecStart=/usr/local/bin/truststrap serve \
 
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=60
-StartLimitBurst=5
 
 KillSignal=SIGTERM
 TimeoutStopSec=15

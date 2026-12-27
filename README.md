@@ -437,6 +437,7 @@ assets/                      logo.svg, the project logo
 ## Documentation
 
 - [Documentation index](docs/README.md)
+- [Specification](docs/SPEC.md)
 - [Roadmap](ROADMAP.md)
 - [Standards reference](docs/reference/README.md)
 
