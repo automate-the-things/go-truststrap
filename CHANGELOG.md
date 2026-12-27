@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - **The licence is Apache-2.0** (#138). Version 0.7.1-alpha and earlier were
   released under the MIT licence.
+- **CI installs its own tools at pinned versions** (#107): gosec v2.30.0,
+  govulncheck v1.9.0 and actionlint v1.7.12. `make install-tools` installs gosec
+  and govulncheck at `@latest`.
 
 ### Security
 
@@ -46,8 +49,9 @@ file in it reads `0.7.0-alpha`.
 - **Go 1.27.1 → 1.27.3** (#96, #102) in `go.mod`, the workflows and the
   `golang:` image bases. `golang.org/x/sys` moves from v0.48.0 to v0.49.0.
 - **`make lint` lints the workflows** (#98). After golangci-lint it runs
-  actionlint with `.github/actionlint.yaml`, and it requires shellcheck on PATH,
-  because without it actionlint silently skips its SC* rules.
+  actionlint with `.github/actionlint.yaml`. It requires actionlint and
+  shellcheck on PATH, because without shellcheck actionlint silently skips its
+  SC* rules.
 - The automerge workflow runs its sweep every 30 minutes instead of every 10, and
   a repository variable can replace its list of approvers.
 - The pages under `docs/` carry a status banner and the date they were last
@@ -108,7 +112,8 @@ that pass enclaves to these functions must build against go-enclave v0.8.0-alpha
   installer verifies against upstream's published checksums file), actionlint
   note v1.7.7 → v1.7.12, and Go 1.27.0 → 1.27.1 in `go.mod`, the Dockerfiles,
   the workflows and the integration guide. govulncheck, gosec and staticcheck
-  install at `@latest` and need no pin.
+  install at `@latest` and need no pin. `make install-tools` installs the pinned
+  golangci-lint, shellcheck and trivy.
 - **The repository carries no shell scripts** (#75). Each one was replaced by Go
   or a Makefile recipe with the same behaviour: `make install-trivy` and `make
   install-shellcheck` (pinned version, SHA-256 verified before anything runs,
@@ -174,6 +179,40 @@ formats are unchanged.
   material nor weakens the forward secrecy that clearing the handshake state
   provides.
 
+- **`truststrap.NoiseConfig` can use the FIPS-approved P-256 suite** (#51).
+  - `ServerP256StaticKey` is the server's uncompressed P-256 public key in hex.
+  - `Suite` pins `truststrap.SuiteNoiseNK` or `truststrap.SuiteP256AESGCM`. The
+    zero value selects Noise where X25519 is available and `ServerStaticKey` is
+    set, and P-256 otherwise.
+  - A malformed key, or a pinned suite without its key, is refused by
+    `NewNoiseBootstrapper` with a `NoiseConfigError` that names the field and
+    wraps `ErrInvalidConfig`.
+  - If no configured suite is available, `FetchCABundle` fails before it connects,
+    with a `NoiseFetchError` that wraps `ErrFetchFailed` and
+    `bootstrap.ErrFIPSUnsupported`. A pinned suite is never replaced by another.
+
+- **`NoiseBootstrapper.Close` ends a fetch in flight** (#51), while it dials, in
+  the handshake or while it waits for the response. The fetch then fails with the
+  new `truststrap.ErrClosed`, wrapped in `ErrFetchFailed`. Cancelling the context
+  ends the fetch in the same way, with the context's error. When the interrupted
+  step had failed, a `NoiseInterruptedError` also carries the transport's error.
+  The bootstrapper can be used again after `Close`.
+
+- **`bootstrap.Client.Close` ends a `Connect` or `GetCABundle` in flight** (#51)
+  and is safe to call from any goroutine. The interrupted call returns the new
+  `bootstrap.ErrClientClosed`. A closed client may `Connect` again.
+
+- **Typed client errors in `pkg/noiseproto/bootstrap`** (#51). When `Connect` or
+  `GetCABundle` fails at a stage of the exchange, the error is a `ClientError`
+  with the stage, a sentinel and the cause. An error the server reports is a
+  `ServerError` with its message. `ErrAlreadyConnected` and
+  `ErrHandshakeIncomplete` are new sentinels. A suite refused before the dial,
+  and `GetCABundle` without a connection, still return a sentinel error and no
+  `ClientError`.
+
+- **`make test-release-alpha` tests the release recipe** (#24) against throwaway
+  repositories, with no network and no signing key. CI and `make ci-local` run it.
+
 - **`truststrap serve` listen address is configurable by file, environment and
   flag** (#30, supersedes #26). The command now carries a viper surface --
   `SetEnvPrefix("TRUSTSTRAP")`, `SetEnvKeyReplacer(".", "_")`, `AutomaticEnv`,
@@ -186,7 +225,104 @@ formats are unchanged.
   `.`, `$HOME/.truststrap` and `/etc/truststrap`, and its absence is not an
   error. Sample: `configs/truststrap.yaml.example`.
 
+### Changed — BREAKING
+
+- **`pkg/p256proto` holds its keys in go-enclave instead of memguard** (#19).
+  When locked memory runs out, the package now returns an error for that one
+  handshake. memguard wiped every protected buffer in the process and panicked.
+
+  **What changed in the API.**
+  - `NewStaticKey`, `EncodeStaticKey` and `DecodeStaticKey` take an
+    `*enclave.MemoryEnclave` where they took a `*memguard.LockedBuffer`.
+  - `SetMaxConcurrentResponders`, `MaxConcurrentResponders`,
+    `DefaultMaxConcurrentResponders` and `ErrResourceExhausted` are removed. The
+    process's locked-memory budget replaces the cap on concurrent responders.
+  - `ErrProtectedMemory` is new. It wraps go-enclave's own error, so `errors.Is`
+    also matches `enclave.ErrBudgetExhausted`,
+    `enclave.ErrLockedMemoryUnavailable` or `enclave.ErrEnclaveDestroyed`.
+
+  **What changed in behaviour.**
+  - The scalar of a `StaticKey` is frozen read-only, so a write through a slice
+    kept too long faults instead of changing the key.
+  - A responder whose static key was destroyed after `NewResponder` fails the
+    handshake with `ErrProtectedMemory`.
+  - A responder's key schedule is one locked region instead of two, which halves
+    the locked memory it needs before the peer is authenticated.
+
+  **Who sets the budget.** `RLIMIT_MEMLOCK` applies to the whole process, so this
+  package never calls `enclave.SetAllocator` or `enclave.WipeAll`. Your program
+  may call both. Without a call to `SetAllocator`, the budget is the discovered
+  `RLIMIT_MEMLOCK`. The `truststrap` command uses three quarters of the limit, or
+  64 MiB when there is no limit. When it exits, it wipes what is left and logs
+  any memory corruption that go-enclave found.
+
+- **`pkg/noiseproto` holds Noise static keys in go-enclave, and memguard is no
+  longer a dependency** (#7). The private key is in locked memory, counted
+  against the process's locked-memory budget and frozen read-only. When the
+  budget is used up, the call returns `noiseproto.ErrProtectedMemory`, which
+  wraps go-enclave's own error.
+
+  **What changed in the API.**
+  - `StaticKey` no longer embeds `noise.DHKey`, so it has no `Private` or `Public`
+    field. Use `PublicBytes()` for a copy of the public key, and
+    `WithDHKey(func(noise.DHKey) error) error` to use the key pair during one
+    callback.
+  - `SessionConfig.LocalStaticKey` and `bootstrap.ServerConfig.StaticKey` take a
+    `*noiseproto.StaticKey` where they took a `*noise.DHKey`. `NewServer` refuses
+    a destroyed key.
+  - `Session.LocalStaticPrivateKey()` is removed.
+  - `Session.Destroy()` is new. It releases a static key that the session
+    generated, and never one that the caller supplied. Afterwards `InitHandshake`
+    and `HandshakeMessage` return the new `ErrSessionDestroyed`, and `Encrypt`,
+    `Decrypt` and `ChannelBinding` return `ErrSessionNotReady`.
+  - `EncodeStaticKey` on a destroyed key returns `ErrProtectedMemory` instead of
+    `ErrInvalidKeySize`.
+
+  **What changed in behaviour.** `NewSession` generates a static key only for a
+  role that needs one, so the client side of Noise_NK no longer creates one. If
+  the server's key is destroyed while it runs, each Noise connection fails with an
+  error that wraps `enclave.ErrEnclaveDestroyed`, and the server keeps running.
+
+  **What remains.** Each X25519 operation still leaves one copy of the private key
+  on the ordinary heap, made by `crypto/ecdh`. The
+  [Noise engineering page](docs/noise/engineering.md) lists every secret of the
+  Noise path and where it is held.
+
+- **The facade's FIPS refusal is `bootstrap.ErrFIPSUnsupported`** (#51). Code that
+  tests `errors.Is(err, noiseproto.ErrFIPSUnsupported)` on the result of
+  `NoiseBootstrapper.FetchCABundle` must change. `ErrFetchFailed` still wraps the
+  error. The [FIPS engineering page](docs/fips/engineering.md) lists which
+  function returns which error.
+
 ### Changed
+
+- **Noise is refused only where X25519 does not work** (#51). Client and server
+  now try an X25519 key generation. They refuse Noise in a `-tags fips` build and
+  under `GODEBUG=fips140=only`, and allow it under `GODEBUG=fips140=on`, where it
+  was refused before.
+
+- **Container builds can fetch modules that need git credentials** (#27). The
+  `Dockerfile` and `test/integration/Dockerfile` read an optional BuildKit
+  secret, `gomodauth`, for the `go mod download` step only. The credential does
+  not reach a layer or the image metadata. Without the secret, the build uses the
+  public module proxy.
+
+- **`make release-alpha` takes the version and refuses an unsafe release** (#24).
+  Run `make release-alpha VERSION=vX.Y.Z-alpha`; it no longer picks the next
+  PATCH version itself. The recipe is in `make/release-alpha.mk`.
+  - Before it creates the tag, it checks the form of the version, that the
+    branch is `main`, that the tree is clean, that the remote resolves, that the
+    tag exists neither locally nor on the remote, and that `CHANGELOG.md` has a
+    section for the version.
+  - The release commit and the annotated tag go through the signing wrapper named
+    by `AGENT_GIT`, which is looked up on `PATH`.
+  - It pushes the release commit and that one tag in one atomic push, and no
+    other local tag. `RELEASE_REMOTE` names the remote and defaults to `dev`.
+  - A `$(shell ...)` text in one of its inputs is not executed.
+
+- **The Makefile's build version variable is `BUILD_VERSION`** (#24). `VERSION`
+  is now only the argument of `make release-alpha`. The `VERSION` file and its
+  format did not change.
 
 - **Go 1.27.0 across every declaration** (#14). The `go` directive, both
   workflow `GO_VERSION` pins and all three `golang:` bases move together, so no
@@ -262,6 +398,10 @@ formats are unchanged.
   `"$GITHUB_OUTPUT"` in the registry-resolution step (SC2086 ×2). The coverage
   gate in `ci.yml` quotes its command substitution (SC2046). All three are
   behaviour-preserving.
+
+- **The architecture tree in `README.md` matches the repository** (#54). It no
+  longer lists two removed files of `pkg/noiseproto/bootstrap`, and it lists
+  `changelog.d/`.
 
 ## [0.4.0-alpha] - 2026-08-24
 
