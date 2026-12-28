@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -134,6 +136,59 @@ func TestParseExemptions_RefusesAnUnusableEntry(t *testing.T) {
 	}
 }
 
+// TestExemptions_APathTheListCannotName: a line for a path with white space names
+// only the part before it, and a line for a path that starts with "#" is a
+// comment. Neither exempts the file, so its finding says to rename it first. The
+// renamed file can be listed.
+func TestExemptions_APathTheListCannotName(t *testing.T) {
+	const rename = "rename it so that its path has no white space and does not start with \"#\", " +
+		"then list it with a one-line reason in " + ExemptFile
+	cases := map[string]struct {
+		path   string
+		parsed []Exemption
+	}{
+		"space":       {"assets/my logo.png", []Exemption{{Path: "assets/my", Reason: "logo.png the logo"}}},
+		"tab":         {"assets/my\tlogo.png", []Exemption{{Path: "assets/my", Reason: "logo.png the logo"}}},
+		"number sign": {"#logo.png", nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			exempt, err := ParseExemptions(strings.NewReader(tc.path + " the logo\n"))
+			if err != nil {
+				t.Fatalf("ParseExemptions: %v", err)
+			}
+			if !slices.Equal(exempt, tc.parsed) {
+				t.Errorf("parsed %+v, want %+v", exempt, tc.parsed)
+			}
+			root, files := writeTree(t, map[string]string{tc.path: "\x00"})
+			findings, err := Unscannable(root, files, exempt)
+			if err != nil {
+				t.Fatalf("Unscannable: %v", err)
+			}
+			if len(findings) != 1+len(tc.parsed) {
+				t.Fatalf("got %d findings, want %d: %v", len(findings), 1+len(tc.parsed), findings)
+			}
+			if f := findings[0]; f.Path != tc.path || !strings.HasSuffix(f.Fix, rename) {
+				t.Errorf("finding %q does not say to rename %q", f.String(), tc.path)
+			}
+		})
+	}
+
+	// A "#" that does not start the path is an ordinary character.
+	exempt, err := ParseExemptions(strings.NewReader("assets/#logo.png the logo\n"))
+	if err != nil {
+		t.Fatalf("ParseExemptions: %v", err)
+	}
+	root, files := writeTree(t, map[string]string{"assets/#logo.png": "\x00"})
+	findings, err := Unscannable(root, files, exempt)
+	if err != nil {
+		t.Fatalf("Unscannable: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("a listed file was reported: %v", findings)
+	}
+}
+
 // TestLoadExemptions_AMissingListFailsClosed: the list is committed
 // configuration, so its absence is an error rather than an empty list.
 func TestLoadExemptions_AMissingListFailsClosed(t *testing.T) {
@@ -163,5 +218,44 @@ func TestScan_OwnerPathsMatchInAnyCase(t *testing.T) {
 		if f.Class != ClassOwnerPath {
 			t.Errorf("finding %v is not %s", f, ClassOwnerPath)
 		}
+	}
+}
+
+// TestOwnerPathGuidance_NamesAcceptedPaths: the gate accepts each path that the
+// owner-path guidance offers, under the patterns of testPatternsFile, and the
+// table of the documentation page offers the same paths.
+func TestOwnerPathGuidance_NamesAcceptedPaths(t *testing.T) {
+	useTestPatterns(t)
+	absolute := regexp.MustCompile(`/[a-z]+(?:/[a-z]+)*`)
+	offered := absolute.FindAllString(classGuidance[ClassOwnerPath], -1)
+	if len(offered) == 0 {
+		t.Fatal("the owner-path guidance names no path")
+	}
+	for _, p := range offered {
+		root, files := writeTree(t, map[string]string{"a.md": "See " + p + "/project.\n"})
+		findings, err := Scan(root, files, nil)
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		if len(findings) != 0 {
+			t.Errorf("the gate reports %s, which its guidance offers: %v", p, findings)
+		}
+	}
+
+	page, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "public-releasability", "engineering.md"))
+	if err != nil {
+		t.Fatalf("read the page: %v", err)
+	}
+	_, row, found := strings.Cut(string(page), "| `owner-path` |")
+	if !found {
+		t.Fatal("the page has no owner-path row")
+	}
+	row, _, _ = strings.Cut(row, "\n")
+	documented := regexp.MustCompile("`/[^`]+`").FindAllString(row, -1)
+	for i, p := range documented {
+		documented[i] = strings.Trim(p, "`")
+	}
+	if !slices.Equal(documented, offered) {
+		t.Errorf("the page offers %v, the guidance %v", documented, offered)
 	}
 }
