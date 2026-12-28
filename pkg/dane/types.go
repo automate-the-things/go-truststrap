@@ -71,16 +71,21 @@ type ResolverConfig struct {
 	// When empty, the system resolver from /etc/resolv.conf is used.
 	Server string
 
-	// UseTLS enables DNS-over-TLS (DoT) on port 853.
+	// UseTLS enables DNS-over-TLS (DoT). A host name or IPv4 address in
+	// Server without a port uses port 853. An IPv6 address gets no default
+	// port: write it with brackets and a port, such as "[2001:db8::1]:853".
+	// When Server is empty, the port from /etc/resolv.conf is used.
 	UseTLS bool
 
 	// TLSServerName is the TLS Server Name Indication (SNI) value
 	// for DNS-over-TLS connections. Only used when UseTLS is true.
 	TLSServerName string
 
-	// RequireAD requires the Authenticated Data (AD) flag in DNS responses,
-	// indicating the resolver has validated DNSSEC signatures.
-	// Default: true.
+	// RequireAD refuses a DNS response without the Authenticated Data (AD)
+	// flag, by which the resolver states that it validated the DNSSEC
+	// signatures. This package reads the flag and validates no signature
+	// itself, so the flag is only as good as the resolver and the path to it.
+	// Default: false, which accepts responses without the flag.
 	RequireAD bool
 
 	// Timeout is the maximum duration for a DNS query.

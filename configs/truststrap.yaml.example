@@ -5,8 +5,11 @@
 # directory, $HOME/.truststrap or /etc/truststrap, or name it explicitly with
 # `truststrap serve --config <path>`.
 #
-# Precedence, lowest to highest: built-in defaults, this file, TRUSTSTRAP_
-# environment variables, command-line flags.
+# serve.listen is the only setting that truststrap reads from this file or from
+# the environment. Every other setting is a command-line flag.
+#
+# Precedence, lowest to highest: built-in default, this file,
+# TRUSTSTRAP_SERVE_LISTEN, --listen.
 
 serve:
   # TCP listen address for the Noise_NK bootstrap server.

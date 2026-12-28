@@ -49,10 +49,15 @@ type DANEConfig struct {
 	Port uint16
 
 	// DNSServer is the DNS resolver address (e.g., "8.8.8.8:53").
-	// When empty, the system resolver is used.
+	// The resolver built from it does not require the AD flag; set Resolver
+	// for that. When DNSServer is empty and Resolver is nil, there is no
+	// fallback to the system resolver and FetchCABundle fails.
 	DNSServer string
 
-	// DNSOverTLS enables DNS-over-TLS (DoT) on port 853.
+	// DNSOverTLS enables DNS-over-TLS (DoT) to DNSServer. A host name or IPv4
+	// address in DNSServer without a port uses port 853. An IPv6 address gets
+	// no default port: write it with brackets and a port, such as
+	// "[2001:db8::1]:853". Ignored when Resolver is set.
 	DNSOverTLS bool
 
 	// DNSTLSServerName is the TLS Server Name Indication (SNI) value
@@ -62,8 +67,10 @@ type DANEConfig struct {
 	// ConnectTimeout is the HTTP request timeout. Default: 10s.
 	ConnectTimeout time.Duration
 
-	// Resolver overrides the default TLSA resolver for testing.
-	// When nil, a production resolver is created from the DNS config fields.
+	// Resolver looks up the TLSA records and takes precedence over the DNS
+	// config fields. Pass one built with dane.ResolverConfig.RequireAD to
+	// refuse answers without the AD flag. When nil, a resolver is created
+	// from the DNS config fields if DNSServer is set.
 	Resolver TLSAResolver
 
 	// Logger for structured logging. If nil, slog.Default() is used.
@@ -79,9 +86,11 @@ type DANEConfig struct {
 // the TLSA records), and additionally verifies the retrieved certificates
 // against the DANE-TA TLSA records.
 //
-// DNSSEC validation is always required. DANE without DNSSEC provides no
-// security guarantees, so this bootstrapper unconditionally requires the
-// Authenticated Data (AD) flag in DNS responses.
+// DNSSEC validation is not required by default. DANE without DNSSEC gives no
+// protection against forged DNS answers, so set DANEConfig.Resolver to a
+// resolver built with dane.ResolverConfig.RequireAD, pointed at a validating
+// DNS resolver over a trusted path. Without it, answers that lack the
+// Authenticated Data (AD) flag are accepted.
 type DANEBootstrapper struct {
 	serverURL  string
 	hostname   string
@@ -94,8 +103,7 @@ type DANEBootstrapper struct {
 
 // NewDANEBootstrapper creates a new DANE/TLSA bootstrapper. The server URL
 // is required; hostname and port are extracted from the URL if not specified.
-// DNSSEC validation is always enforced; DANE bootstrap without DNSSEC
-// undermines the entire security model.
+// It does not enforce DNSSEC validation; see DANEBootstrapper.
 func NewDANEBootstrapper(cfg *DANEConfig) (*DANEBootstrapper, error) {
 	if cfg == nil {
 		return nil, ErrInvalidConfig
