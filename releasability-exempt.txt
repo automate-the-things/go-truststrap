@@ -5,7 +5,9 @@
 #
 #   <repository-relative path> <one-line reason>
 #
-# The path ends at the first white space. An entry with no reason, a duplicate,
-# or an entry naming a file that is not tracked binary/oversize content also
-# fails the gate. Blank lines and lines starting with # are ignored. This file
-# must exist even when it lists nothing. To check it: make check-releasability.
+# The path ends at the first white space, and blank lines and lines that start
+# with # are skipped. So a path that contains white space or starts with # cannot
+# be listed: rename the file first. An entry with no reason, a duplicate, or an
+# entry naming a file that is not tracked binary/oversize content also fails the
+# gate. This file must exist even when it lists nothing. To check it:
+# make check-releasability.
