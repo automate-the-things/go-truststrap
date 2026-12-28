@@ -76,9 +76,7 @@ func (c *Connection) NewRequest(opts RequestOptions) (*Request, error) {
 	// RFC 9261 section 4: the context is unique on the connection and
 	// unpredictable to the peer.
 	context := make([]byte, contextSize)
-	if _, err := rand.Read(context); err != nil {
-		return nil, fmt.Errorf("exportedauth: random context: %w", err)
-	}
+	rand.Read(context) // never returns an error: it ends the program instead
 	return c.newRequest(context, opts)
 }
 
