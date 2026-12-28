@@ -13,7 +13,7 @@ go-truststrap ships publicly. Everything tracked in this repository is published
 |-------|----------------|-------------|
 | `lab-address` | A private network address | An RFC 5737 documentation address: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` |
 | `lab-host` | A private host name | The role, not the machine: `ci-runner-01`, `truststrap.example.com` |
-| `owner-path` | A path that exists only on a private machine | A repository-relative path, or `/var/lib`, `/srv` |
+| `owner-path` | A path that exists only on a private machine | A repository-relative path, or `/var/lib`, `/srv`, `/home/agent` |
 
 The values themselves are not in this repository. See [The patterns file](#the-patterns-file).
 
@@ -101,7 +101,7 @@ A pattern scan is weak evidence for a binary or very large file. `Unscannable` t
 assets/example.png the project logo, a PNG with no metadata chunks
 ```
 
-The path ends at the first white space, so a path that contains white space cannot be listed. Blank lines and lines that start with `#` are skipped. An exemption does not turn off the content scan of the file.
+The path ends at the first white space, and blank lines and lines that start with `#` are skipped. So a path that contains white space or starts with `#` cannot be listed: rename the file first. An exemption does not turn off the content scan of the file.
 
 The gate fails on an entry that has no reason, is listed twice, or names a file that is not tracked binary or oversize content. The file must exist. It has no entries today.
 

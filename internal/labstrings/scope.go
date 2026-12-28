@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // ExemptFile is the name of the committed list of binary and oversize tracked
@@ -33,8 +34,9 @@ const MaxTextSize = 1 << 20
 // published although the gate cannot vouch for its content.
 type Exemption struct {
 	// Path is slash-separated and relative to the repository root. In
-	// ExemptFile it ends at the first white space, so a path that contains
-	// white space cannot be listed.
+	// ExemptFile it ends at the first white space, and a line that starts with
+	// "#" is a comment. So a path that contains white space or starts with "#"
+	// cannot be listed: the file has to be renamed first.
 	Path string
 
 	// Reason is the one-line justification. It is required.
@@ -117,12 +119,15 @@ func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFi
 			used[name] = true
 			continue
 		}
+		fix := "remove it from the index with `git rm --cached`, or, to publish it, "
+		if !listable(name) {
+			fix += "rename it so that its path has no white space and does not start with \"#\", then "
+		}
 		findings = append(findings, ForbiddenFinding{
 			Path:   name,
 			Rule:   "unscannable",
 			Reason: why + ", so the gate cannot vouch for it as text",
-			Fix: "remove it from the index with `git rm --cached`, or, to publish it, " +
-				"list it with a one-line reason in " + ExemptFile,
+			Fix:    fix + "list it with a one-line reason in " + ExemptFile,
 		})
 	}
 	for _, e := range exempt {
@@ -136,6 +141,13 @@ func Unscannable(root string, files []string, exempt []Exemption) ([]ForbiddenFi
 		}
 	}
 	return findings, nil
+}
+
+// listable reports whether a line of ExemptFile can name the tracked path name.
+// ParseExemptions ends a path at the first white space and skips a line that
+// starts with "#".
+func listable(name string) bool {
+	return !strings.HasPrefix(name, "#") && !strings.ContainsFunc(name, unicode.IsSpace)
 }
 
 // unscannableReason says why the file at p cannot be vouched for as text, or ""
