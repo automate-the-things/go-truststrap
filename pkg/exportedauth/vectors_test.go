@@ -265,8 +265,7 @@ func writeVectors(t *testing.T) {
 	t.Helper()
 	random := func(n int) []byte {
 		out := make([]byte, n)
-		_, err := rand.Read(out)
-		require.NoError(t, err)
+		rand.Read(out) // never returns an error: it ends the program instead
 		return out
 	}
 	file := vectorFile{Description: "RFC 9261 exported authenticators over TLS 1.3. Byte strings are hexadecimal; " +
